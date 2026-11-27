@@ -455,6 +455,14 @@ pub struct Scan {
     errors: AtomicU64,
     /// được thử đọc MFT khi `root` là gốc một ổ
     mft: bool,
+    /// đọc MFT: số khối phải đọc / đã đọc (0 = không đọc MFT) -> thanh tiến độ thật của trang Ổ cứng
+    mft_total: AtomicU64,
+    mft_done: AtomicU64,
+}
+
+/// Phần đã đọc của lần quét bằng MFT: None khi không đọc MFT (`total` = 0) hoặc đã xong.
+fn read_fraction(total: u64, read: u64, done: bool) -> Option<f32> {
+    (total > 0 && !done).then(|| (read as f32 / total as f32).min(1.0))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -472,6 +480,9 @@ pub struct Progress {
     pub elapsed_ms: u64,
     pub done: bool,
     pub cancelled: bool,
+    /// phần đã đọc (0..1) khi quét cả ổ bằng MFT – biết trước tổng nên có thanh tiến độ; liệt kê thư mục thì không có
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fraction: Option<f32>,
 }
 
 #[derive(Serialize)]
@@ -578,6 +589,8 @@ impl Scan {
             bytes: AtomicU64::new(0),
             errors: AtomicU64::new(0),
             mft,
+            mft_total: AtomicU64::new(0),
+            mft_done: AtomicU64::new(0),
         });
         let s = scan.clone();
         std::thread::Builder::new()
@@ -608,7 +621,8 @@ impl Scan {
                     if !e.is_empty() {
                         super::util::log_line(&format!("du: không đọc được MFT của ổ {l}: ({e}) -> liệt kê từng thư mục"));
                     }
-                    // số đếm của lần đọc dở được tính lại từ đầu
+                    // số đếm của lần đọc dở được tính lại từ đầu; không còn thanh tiến độ
+                    self.mft_total.store(0, Ordering::Relaxed);
                     self.files.store(0, Ordering::Relaxed);
                     self.dirs.store(0, Ordering::Relaxed);
                     self.bytes.store(0, Ordering::Relaxed);
@@ -739,6 +753,7 @@ impl Scan {
             elapsed_ms: if done { self.elapsed_ms.load(Ordering::Relaxed) } else { self.started.elapsed().as_millis() as u64 },
             done,
             cancelled: self.cancel.load(Ordering::Relaxed),
+            fraction: read_fraction(self.mft_total.load(Ordering::Relaxed), self.mft_done.load(Ordering::Relaxed), done),
         }
     }
 
@@ -1676,6 +1691,8 @@ mod tests {
                 bytes: AtomicU64::new(0),
                 errors: AtomicU64::new(0),
                 mft: false,
+                mft_total: AtomicU64::new(0),
+                mft_done: AtomicU64::new(0),
             }
         };
         assert_eq!(idle.resync_files(0), SyncResult::Busy);
@@ -1739,6 +1756,20 @@ mod tests {
         assert_eq!(label(tp), Some("tệp tạm người dùng"));
         assert_eq!(label(nm), Some(""));
         assert_eq!(label(pnm), Some("thư viện Node, cài lại được"));
+    }
+
+    #[test]
+    fn progress_fraction_only_while_reading_the_mft() {
+        assert_eq!(read_fraction(0, 0, false), None, "liệt kê thư mục: không có thanh tiến độ");
+        assert_eq!(read_fraction(8, 2, false), Some(0.25));
+        assert_eq!(read_fraction(8, 9, false), Some(1.0));
+        assert_eq!(read_fraction(8, 8, true), None, "xong: giao diện hiện kết quả");
+        // quét thư mục thường (không phải gốc ổ) không bao giờ có phần trăm
+        let dir = tmp("fraction");
+        let s = Scan::start(9, &dir.to_string_lossy()).unwrap();
+        wait(&s);
+        assert!(s.progress().fraction.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

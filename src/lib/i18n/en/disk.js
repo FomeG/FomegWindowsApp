@@ -69,6 +69,7 @@ export default {
   'disk.card.folder': 'A folder…',
   'disk.card.folder_hint': 'Scan only the folder you choose',
   'disk.status.scanning': 'Scanning {root}',
+  'disk.status.building': 'building the folder tree…',
   'disk.status.cancelled': 'Stopped – figures cover only what was scanned',
   'disk.status.done': 'Scan finished in {time}',
   'disk.status.stats': '· {files} files · {dirs} folders · {bytes}',

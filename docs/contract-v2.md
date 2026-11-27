@@ -237,7 +237,7 @@ Those paths are not re-measured again in this call. Application sizes and leftov
 `cleanup_apply` also syncs an open Disk scan: for each cleaned item's root that is in the scan, its branch is re-measured with the same
 rules (8 s each, 20 s in total). If there are more than 10 such roots, none are re-measured. The result does not report `inexact`.
 
-`Progress`: `{ scan, root, files, dirs, bytes, errors, elapsed_ms, done, cancelled }`, emitted as event `du` every 250 ms
+`Progress`: `{ scan, root, files, dirs, bytes, errors, elapsed_ms, done, cancelled, fraction? }` (`fraction` 0..1 only while a whole NTFS drive is read from the MFT – the UI shows a progress bar; absent for listing scans and when done), emitted as event `du` every 250 ms
 while scanning and once at the end.
 
 `Node`: `{ id, name, size, alloc, files, dirs, own_files, own_size, own_alloc, mtime (ms), done, denied?, link?, kids }`.

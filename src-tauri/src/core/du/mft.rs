@@ -455,6 +455,7 @@ fn worker(s: &Scan, letter: char, g: &Geo, pieces: &[Piece], records: u64, next:
             }
         }
         out.files.extend(by_parent.drain().map(|(p, (n, sz, al))| (p, n, sz, al)));
+        s.mft_done.fetch_add(1, Ordering::Relaxed);
         s.dirs.fetch_add(nd, Ordering::Relaxed);
         s.files.fetch_add(nf, Ordering::Relaxed);
         s.bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -589,6 +590,8 @@ pub(super) fn scan(s: &Scan, letter: char, threads: usize) -> Result<Tree, Strin
         return Err("MFT quá lớn".into());
     }
     let pieces = pieces(&runs, &g, records);
+    s.mft_done.store(0, Ordering::Relaxed);
+    s.mft_total.store(pieces.len() as u64, Ordering::Relaxed);
     let next = AtomicUsize::new(0);
     let results: Vec<Result<Out, String>> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..threads)

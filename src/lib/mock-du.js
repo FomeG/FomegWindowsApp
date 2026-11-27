@@ -101,7 +101,9 @@ export function createDuMock(emit) {
     const f = frac(s);
     const root = s.nodes[0];
     const done = f >= 1 || s.cancelled != null;
-    return { scan: s.id, root: s.root, files: Math.round(root.files * f), dirs: Math.round(root.files * f / 6), bytes: Math.round(root.size * f), errors: /^c:/i.test(s.root) ? 107 : 0, elapsed_ms: Math.round(Math.min(Date.now(), s.t0 + s.dur) - s.t0), done, cancelled: s.cancelled != null && s.cancelled < 1 };
+    // quét gốc một ổ: như backend đọc MFT, có phần đã đọc (thanh tiến độ)
+    const whole = s.root.length === 3 && s.root.endsWith(':\\');
+    return { ...(whole && !done ? { fraction: Math.min(1, f) } : {}), scan: s.id, root: s.root, files: Math.round(root.files * f), dirs: Math.round(root.files * f / 6), bytes: Math.round(root.size * f), errors: /^c:/i.test(s.root) ? 107 : 0, elapsed_ms: Math.round(Math.min(Date.now(), s.t0 + s.dur) - s.t0), done, cancelled: s.cancelled != null && s.cancelled < 1 };
   }
 
   /** Câu trả lời giả lập của trợ lý khi có kèm kết quả quét (dùng trong mock-v2 ai_send). */

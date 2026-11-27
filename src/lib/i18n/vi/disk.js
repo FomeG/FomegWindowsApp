@@ -67,6 +67,7 @@ export default {
   'disk.card.folder': 'Một thư mục…',
   'disk.card.folder_hint': 'Chỉ quét thư mục bạn chọn',
   'disk.status.scanning': 'Đang quét {root}',
+  'disk.status.building': 'đang dựng cây thư mục…',
   'disk.status.cancelled': 'Đã dừng – số liệu chỉ gồm phần đã quét',
   'disk.status.done': 'Quét xong trong {time}',
   'disk.status.stats': '· {files} tệp · {dirs} thư mục · {bytes}',

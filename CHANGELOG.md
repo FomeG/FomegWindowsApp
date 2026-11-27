@@ -11,6 +11,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 ### Changed
 
 - **Lighter startup.** Only the Overview page is loaded at launch; the other pages, the AI assistant panel and the proposal popup load on first use. The UI code loaded at startup dropped from 583 KB to about 263 KB.
+- **Whole-drive scans show progress.** When scanning the root of an NTFS drive, the Disk page's status line shows the percentage read instead of only a spinner.
 
 ### Fixed
 
