@@ -8,6 +8,15 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Lighter startup.** Only the Overview page is loaded at launch; the other pages, the AI assistant panel and the proposal popup load on first use. The UI code loaded at startup dropped from 583 KB to about 263 KB.
+
+### Fixed
+
+- **Long AI replies no longer stutter.** Streamed text is batched and drawn at most about 16 times a second instead of re-drawing the whole reply after every chunk.
+- **The window no longer freezes on disk checks.** Checking a path (e.g. a Path entry on a disconnected network drive), expanding folders during a Disk scan, closing a scan and opening the log no longer run on the window's thread.
+
 ## [0.3.1] - 2026-11-27
 
 Adds the Environment variables and What’s new pages, per-app cleanup, and whole-drive scans about 10× faster.

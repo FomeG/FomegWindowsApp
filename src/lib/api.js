@@ -3,6 +3,10 @@ import { errText } from './format.js';
 
 export const isTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
+// Bản build của Tauri (CLI đặt TAURI_ENV_PLATFORM khi chạy beforeBuildCommand) không bao giờ dùng backend giả lập
+// -> không đóng mock.js (~97 KB) vào exe. `npm run dev` / `npm run build` chạy tay vẫn có mock cho trình duyệt.
+const NO_MOCK = import.meta.env.PROD && !!import.meta.env.TAURI_ENV_PLATFORM;
+
 let backendP = null;
 function backend() {
   if (!backendP) {
@@ -11,7 +15,9 @@ function backend() {
           invoke: core.invoke,
           listen: ev.listen,
         }))
-      : import('./mock.js').then((m) => m.createMockBackend());
+      : NO_MOCK
+        ? Promise.reject(new Error('Tauri backend not available'))
+        : import('./mock.js').then((m) => m.createMockBackend());
   }
   return backendP;
 }

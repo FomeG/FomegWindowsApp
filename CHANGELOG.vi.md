@@ -8,6 +8,15 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Mở app nhẹ hơn.** Lúc mở chỉ nạp trang Tổng quan; các trang khác, panel trợ lý AI và popup đề xuất nạp khi dùng lần đầu. Mã giao diện phải nạp lúc khởi động giảm từ 583 KB còn khoảng 263 KB.
+
+### Sửa lỗi
+
+- **Trợ lý AI trả lời dài không còn giật.** Chữ đang chạy được gom lại và vẽ tối đa khoảng 16 lần mỗi giây thay vì vẽ lại cả câu trả lời sau từng mẩu chữ.
+- **Cửa sổ không còn khựng khi hỏi ổ đĩa.** Kiểm tra đường dẫn (ví dụ mục Path trỏ tới ổ mạng đã ngắt), mở nhánh trong lúc quét Ổ cứng, đóng kết quả quét và mở log không còn chạy trên luồng của cửa sổ.
+
 ## [0.3.1] - 2026-11-27
 
 Thêm trang Biến môi trường và Có gì mới, dọn dẹp theo từng ứng dụng và quét cả ổ nhanh hơn khoảng 10 lần.

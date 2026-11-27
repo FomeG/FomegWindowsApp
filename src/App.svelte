@@ -6,30 +6,62 @@
   import { ai } from './lib/ai.svelte.js';
   import Sidebar from './lib/Sidebar.svelte';
   import Dashboard from './lib/Dashboard.svelte';
-  import StartupPage from './lib/StartupPage.svelte';
-  import ServicesPage from './lib/ServicesPage.svelte';
-  import ProcessesPage from './lib/ProcessesPage.svelte';
-  import PerformancePage from './lib/PerformancePage.svelte';
-  import SettingsPage from './lib/SettingsPage.svelte';
-  import ChangesPage from './lib/ChangesPage.svelte';
-  import DiskPage from './lib/DiskPage.svelte';
-  import CleanupPage from './lib/CleanupPage.svelte';
-  import AppsPage from './lib/AppsPage.svelte';
-  import EnvPage from './lib/EnvPage.svelte';
-  import { env } from './lib/env.svelte.js';
-  import { apps } from './lib/apps.svelte.js';
-  import AiPanel from './lib/AiPanel.svelte';
   import StatusBar from './lib/StatusBar.svelte';
-  import PortsPage from './lib/PortsPage.svelte';
   import CleanupProgress from './lib/CleanupProgress.svelte';
   import UpdateBar from './lib/UpdateBar.svelte';
   import { updater } from './lib/update.svelte.js';
   import ConfirmModal from './lib/ConfirmModal.svelte';
-  import ActionReview from './lib/ActionReview.svelte';
   import Toasts from './lib/Toasts.svelte';
   import Glyph from './lib/Glyph.svelte';
   import { isTauri } from './lib/api.js';
   import { t } from './lib/i18n.svelte.js';
+  import { toasts } from './lib/toasts.svelte.js';
+  import { errText } from './lib/format.js';
+
+  // Trang Tổng quan vẽ ngay; các trang khác, panel AI và popup đề xuất là chunk riêng, chỉ tải (và phân tích) khi mở
+  // lần đầu -> mở app nhanh hơn, WebView giữ ít mã hơn cho người chỉ dùng vài trang. Tải từ đĩa nên chỉ vài ms.
+  const PAGES = {
+    processes: () => import('./lib/ProcessesPage.svelte'),
+    performance: () => import('./lib/PerformancePage.svelte'),
+    apps: () => import('./lib/AppsPage.svelte'),
+    startup: () => import('./lib/StartupPage.svelte'),
+    services: () => import('./lib/ServicesPage.svelte'),
+    ports: () => import('./lib/PortsPage.svelte'),
+    disk: () => import('./lib/DiskPage.svelte'),
+    cleanup: () => import('./lib/CleanupPage.svelte'),
+    env: () => import('./lib/EnvPage.svelte'),
+    changes: () => import('./lib/ChangesPage.svelte'),
+    settings: () => import('./lib/SettingsPage.svelte'),
+  };
+
+  const pageId = $derived(store.page === 'dashboard' || PAGES[store.page] ? store.page : 'settings');
+  let loaded = $state.raw({}); // id -> component đã tải
+  // trang đang vẽ: giữ trang cũ tới khi trang mới tải xong (không nháy trắng)
+  let shown = $state('dashboard');
+  const loading = new Set();
+  function lazy(id, load, done) {
+    if (loading.has(id)) return;
+    loading.add(id);
+    load()
+      .then((m) => done(m.default))
+      .catch((e) => toasts.error(t('shell.ui_error'), [errText(e)]))
+      .finally(() => loading.delete(id));
+  }
+  $effect(() => {
+    const id = pageId;
+    if (id === 'dashboard' || loaded[id]) shown = id;
+    else lazy(id, PAGES[id], (c) => (loaded = { ...loaded, [id]: c }));
+  });
+
+  let AiPanel = $state.raw(null);
+  $effect(() => {
+    if (prefs.aiOpen && !AiPanel) lazy('ai', () => import('./lib/AiPanel.svelte'), (c) => (AiPanel = c));
+  });
+  // popup xem lại đề xuất (kèm reviewKinds.js): tải khi có đề xuất đầu tiên, rồi giữ lại
+  let ActionReview = $state.raw(null);
+  $effect(() => {
+    if (ai.review && !ActionReview) lazy('review', () => import('./lib/ActionReview.svelte'), (c) => (ActionReview = c));
+  });
 
   onMount(() => {
     store.init();
@@ -48,8 +80,9 @@
     if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && k === 'r')) {
       e.preventDefault();
       if (store.page === 'startup' || store.page === 'services' || store.page === 'dashboard') store.scan();
-      else if (store.page === 'apps') apps.load({ force: true });
-      else if (store.page === 'env') env.load();
+      // store của trang đang mở đã được tải cùng trang -> import() trả về ngay
+      else if (store.page === 'apps') import('./lib/apps.svelte.js').then((m) => m.apps.load({ force: true }));
+      else if (store.page === 'env') import('./lib/env.svelte.js').then((m) => m.env.load());
     }
   }
 
@@ -70,37 +103,18 @@
       <div class="banner info">{t('shell.banner.mock')}</div>
     {/if}
     <div class="content">
-      {#if store.page === 'dashboard'}
+      {#if shown === 'dashboard'}
         <Dashboard />
-      {:else if store.page === 'processes'}
-        <ProcessesPage />
-      {:else if store.page === 'performance'}
-        <PerformancePage />
-      {:else if store.page === 'apps'}
-        <AppsPage />
-      {:else if store.page === 'startup'}
-        <StartupPage />
-      {:else if store.page === 'services'}
-        <ServicesPage />
-      {:else if store.page === 'ports'}
-        <PortsPage />
-      {:else if store.page === 'disk'}
-        <DiskPage />
-      {:else if store.page === 'cleanup'}
-        <CleanupPage />
-      {:else if store.page === 'env'}
-        <EnvPage />
-      {:else if store.page === 'changes'}
-        <ChangesPage />
       {:else}
-        <SettingsPage />
+        {@const Page = loaded[shown]}
+        <Page />
       {/if}
     </div>
-    {#if store.page === 'cleanup'}<CleanupProgress />{/if}
+    {#if shown === 'cleanup'}<CleanupProgress />{/if}
   </main>
-  {#if prefs.aiOpen}<AiPanel />{/if}
+  {#if prefs.aiOpen && AiPanel}<AiPanel />{/if}
   <StatusBar />
 </div>
 <ConfirmModal />
-<ActionReview />
+{#if ActionReview}<ActionReview />{/if}
 <Toasts />
