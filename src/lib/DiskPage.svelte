@@ -397,7 +397,7 @@
         <span>{sp[0]}<b>{du.root}</b>{sp[1]}</span>
         {#if p.fraction != null}
           <!-- quét cả ổ bằng bảng tệp: biết trước tổng -> thanh tiến độ thật (cây hiện khi đọc xong) -->
-          <span class="cp-track du-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(p.fraction * 100)}><span class="cp-fill" style="transform:scaleX({p.fraction})"></span></span>
+          <span class="cp-track du-scan-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(p.fraction * 100)}><span class="cp-fill" style="transform:scaleX({p.fraction})"></span></span>
           <span class="mono">{p.fraction >= 1 ? t('disk.status.building') : `${Math.round(p.fraction * 100)} %`}</span>
         {/if}
       {:else if p?.cancelled}

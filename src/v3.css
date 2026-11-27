@@ -640,4 +640,4 @@ table.tools td:last-child { width: 1%; }
 .clt-file .ellipsis { flex: 1; min-width: 0; }
 .cl-foot { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, 0.35); }
 .nowrap { white-space: nowrap; }
-.du-bar { flex: 0 0 140px; }
+.du-scan-bar { flex: 0 0 140px; }
