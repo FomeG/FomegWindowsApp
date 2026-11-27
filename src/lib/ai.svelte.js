@@ -24,6 +24,9 @@ let seq = 0;
 const PORTS_TTL = 60000;
 const newChatId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
+/** Nhịp đưa chữ đang stream lên giao diện (ms). */
+const FLUSH_MS = 60;
+
 class Ai {
   cfg = $state(null);
   loadError = $state('');
@@ -285,12 +288,20 @@ class Ai {
       return;
     }
     const m = this.#cur;
+    // mọi sự kiện khác chữ: đưa chữ đang chờ vào tin nhắn trước, để thứ tự hiển thị đúng
+    if (e.kind !== 'delta') this.#flush();
     switch (e.kind) {
       case 'thinking':
         if (m) m.thinking = true;
         break;
       case 'delta':
-        if (m) { m.thinking = false; m.text += e.text || ''; }
+        // Backend gửi một sự kiện cho mỗi mẩu chữ (hàng chục lần / giây). Mỗi lần đổi `m.text`, AiPanel phải dựng lại
+        // markdown của CẢ câu trả lời -> gom chữ lại, cập nhật tối đa ~16 lần / giây (mắt vẫn thấy chữ chạy đều).
+        if (m) {
+          if (m.thinking) m.thinking = false;
+          this.#buf += e.text || '';
+          if (!this.#flushTimer) this.#flushTimer = setTimeout(() => this.#flush(), FLUSH_MS);
+        }
         break;
       case 'tool': {
         // trợ lý tự tra cứu bằng tool chỉ đọc: start -> đang xem, done -> xong (ok / lỗi)
@@ -330,7 +341,19 @@ class Ai {
     }
   }
 
+  // chữ đã nhận nhưng chưa đưa vào tin nhắn đang chạy (xem case 'delta')
+  #buf = '';
+  #flushTimer = 0;
+  #flush() {
+    clearTimeout(this.#flushTimer);
+    this.#flushTimer = 0;
+    const text = this.#buf;
+    this.#buf = '';
+    if (text && this.#cur) this.#cur.text += text;
+  }
+
   #fail(msg) {
+    this.#flush();
     this.#diskPending = null;
     this.#portsPending = false;
     this.#cleanupPending = '';
@@ -356,6 +379,7 @@ class Ai {
 
   async cancel() {
     const id = this.chatId;
+    this.#flush(); // giữ phần chữ đã nhận tới lúc bấm Dừng
     // kết thúc phía giao diện ngay, không phụ thuộc backend có gửi `done` hay không
     const m = this.#cur;
     if (m) {
