@@ -340,26 +340,34 @@ pub struct McpInfo {
 }
 
 /// Bản release nhúng sẵn fomeg-windows-app-mcp.exe và tự giải ra %LOCALAPPDATA%\fomeg-windows-app (`embedded`); bản dev tìm cạnh exe.
+// Lệnh không `async` chạy trên LUỒNG CHÍNH (luồng xử lý kéo / bấm của cửa sổ): chỉ để vậy khi lệnh chỉ đọc / ghi một
+// biến. Lệnh đụng ổ đĩa, chạy tiến trình, sắp xếp hay chép dữ liệu lớn phải `async` + `blocking`.
 #[tauri::command]
-pub fn mcp_info() -> McpInfo {
-    let embedded = crate::MCP_EXE.get().is_some_and(|b| !b.is_empty());
-    let path = if embedded {
-        crate::core::mcp::installed_path()
-    } else {
-        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("fomeg-windows-app-mcp.exe")))
-    }
-    .unwrap_or_default();
-    McpInfo { exists: path.is_file(), embedded, path: path.to_string_lossy().into_owned() }
+pub async fn mcp_info() -> Result<McpInfo, String> {
+    blocking(|| {
+        let embedded = crate::MCP_EXE.get().is_some_and(|b| !b.is_empty());
+        let path = if embedded {
+            crate::core::mcp::installed_path()
+        } else {
+            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("fomeg-windows-app-mcp.exe")))
+        }
+        .unwrap_or_default();
+        McpInfo { exists: path.is_file(), embedded, path: path.to_string_lossy().into_owned() }
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn open_log() -> Result<(), String> {
-    let p = util::log_path().ok_or_else(|| tr!("app.err.no_log_dir"))?;
-    if !p.exists() {
-        util::log_line("Tạo file log.");
-    }
-    std::process::Command::new("notepad.exe").arg(p).spawn().map_err(|e| e.to_string())?;
-    Ok(())
+pub async fn open_log() -> Result<(), String> {
+    blocking(|| {
+        let p = util::log_path().ok_or_else(|| tr!("app.err.no_log_dir"))?;
+        if !p.exists() {
+            util::log_line("Tạo file log.");
+        }
+        std::process::Command::new("notepad.exe").arg(p).spawn().map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await?
 }
 
 #[derive(Serialize)]
@@ -369,9 +377,13 @@ pub struct RamHistory {
 }
 
 #[tauri::command]
-pub fn ram_history(state: St<'_>) -> RamHistory {
-    let points = state.history.lock().map(|h| h.iter().map(|p| (p.t, p.mem)).collect()).unwrap_or_default();
-    RamHistory { total: state.total_mem.load(Ordering::Relaxed), points }
+pub async fn ram_history(state: St<'_>) -> Result<RamHistory, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let points = state.history.lock().map(|h| h.iter().map(|p| (p.t, p.mem)).collect()).unwrap_or_default();
+        RamHistory { total: state.total_mem.load(Ordering::Relaxed), points }
+    })
+    .await
 }
 
 // ---------------------------------------------------------------------------
@@ -399,8 +411,9 @@ pub async fn system_info() -> Result<SystemInfoOut, String> {
 }
 
 #[tauri::command]
-pub fn metrics_history(state: St<'_>) -> MetricsHistory {
-    state.history_columns()
+pub async fn metrics_history(state: St<'_>) -> Result<MetricsHistory, String> {
+    let state = state.inner().clone();
+    blocking(move || state.history_columns()).await
 }
 
 #[tauri::command]
@@ -830,10 +843,11 @@ pub fn du_progress(state: St<'_>) -> Option<du::Progress> {
 
 /// Con của nhiều thư mục cùng lúc (các nút đang mở) – một lần gọi mỗi nhịp làm mới.
 #[tauri::command(rename_all = "snake_case")]
-pub fn du_children(state: St<'_>, scan: u64, ids: Vec<u32>, sort: String, desc: bool, limit: usize) -> Result<Vec<du::ChildrenOut>, String> {
+pub async fn du_children(state: St<'_>, scan: u64, ids: Vec<u32>, sort: String, desc: bool, limit: usize) -> Result<Vec<du::ChildrenOut>, String> {
     let s = du_current(&state, scan)?;
     let limit = limit.clamp(1, 5000);
-    Ok(ids.into_iter().filter_map(|id| s.children(id, &sort, desc, limit)).collect())
+    // sắp xếp con của mọi nút đang mở + chờ khoá của cây (lần quét đang ghi): không làm trên luồng chính
+    blocking(move || ids.into_iter().filter_map(|id| s.children(id, &sort, desc, limit)).collect()).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -850,10 +864,15 @@ pub fn du_cancel(state: St<'_>) {
 
 /// Đóng kết quả quét, giải phóng bộ nhớ của cây.
 #[tauri::command(rename_all = "snake_case")]
-pub fn du_close(state: St<'_>) {
-    if let Some(s) = state.du.lock().ok().and_then(|mut g| g.take()) {
-        s.cancel();
-    }
+pub async fn du_close(state: St<'_>) -> Result<(), String> {
+    let taken = state.du.lock().ok().and_then(|mut g| g.take());
+    // huỷ + giải phóng cây (hàng chục MB) ở luồng nền
+    blocking(move || {
+        if let Some(s) = taken {
+            s.cancel();
+        }
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -1067,8 +1086,9 @@ pub async fn du_delete_paths(state: St<'_>, paths: Vec<String>, permanent: bool)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn du_exists(path: String) -> bool {
-    shell::exists(&path)
+pub async fn du_exists(path: String) -> Result<bool, String> {
+    // hỏi ổ đĩa: đường dẫn trên ổ mạng đã ngắt có thể chờ vài giây
+    blocking(move || shell::exists(&path)).await
 }
 
 /// Mở trong Explorer: thư mục -> mở thư mục; tệp -> mở thư mục chứa và chọn tệp.
