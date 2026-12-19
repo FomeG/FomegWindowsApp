@@ -1,7 +1,11 @@
-// vi – tự cập nhật (UpdateBar, update.svelte.js, Cài đặt → Thông tin). Khoá dạng 'update.xxx'.
+// vi – tự cập nhật (UpdateDialog, update.svelte.js, Cài đặt → Thông tin). Khoá dạng 'update.xxx'.
 export default {
-  'update.bar.available': 'Có bản mới {v} (bạn đang dùng {cur})',
-  'update.bar.notes': 'Có gì mới',
+  'update.dlg.title': 'Có bản cập nhật mới',
+  'update.dlg.current': 'Bản đang dùng',
+  'update.dlg.new': 'Bản mới',
+  'update.dlg.whats_new': 'Có gì mới trong bản này',
+  'update.dlg.note': 'App sẽ tải bản mới, cài đặt rồi tự mở lại. Việc đang chạy dở (dọn dẹp, gỡ ứng dụng…) sẽ bị dừng.',
+  'update.dlg.install': 'Cập nhật ngay',
   'update.bar.downloading': 'Đang tải bản mới {got} / {total}',
   'update.bar.downloading_unknown': 'Đang tải bản mới {got}',
   'update.bar.installing': 'Đang cài {v}… App sẽ tự đóng và mở lại.',
@@ -19,8 +23,6 @@ export default {
   'changes.current': 'Đang dùng',
   'changes.loading': 'Đang tải…',
   'changes.empty': 'Chưa có ghi chú phát hành nào.',
-  'update.confirm.title': 'Cập nhật lên {v}?',
-  'update.confirm.message': 'App sẽ tải bản mới, đóng lại, cài đè rồi tự mở lại (Windows hỏi quyền Admin như mỗi lần mở app). Việc đang chạy (dọn dẹp, gỡ ứng dụng, câu trả lời của trợ lý) sẽ dừng giữa chừng.',
   'update.toast.latest': 'Đang dùng bản mới nhất ({v})',
   'update.toast.check_failed': 'Không kiểm tra được bản mới',
   'update.toast.install_failed': 'Không cập nhật được',

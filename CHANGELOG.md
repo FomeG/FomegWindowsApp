@@ -19,12 +19,14 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Overview no longer has the "RAM over time" chart.** The chart is still on the Performance page.
 - **Lighter startup.** Only the Overview page is loaded at launch; the other pages, the AI assistant panel and the proposal popup load on first use. The UI code loaded at startup dropped from 583 KB to about 263 KB.
 - **Whole-drive scans show progress.** When scanning the root of an NTFS drive, the Disk page's status line shows the percentage read instead of only a spinner.
+- **New versions are announced in a popup.** When an update is found, a popup shows the versions, what changed and the buttons Update now / Later / Skip this version; the download progress is shown right in the popup.
 - **Easier default sources for the Startup page.** In Settings → Pages, tick the sources you want to see when the page opens (with the presets "Like Task Manager" and "All sources") instead of the old switch; the Startup page's "Reset to default" button returns to this choice.
 
 ### Fixed
 
 - **Long AI replies no longer stutter.** Streamed text is batched and drawn at most about 16 times a second instead of re-drawing the whole reply after every chunk.
 - **The window no longer freezes on disk checks.** Checking a path (e.g. a Path entry on a disconnected network drive), expanding folders during a Disk scan, closing a scan and opening the log no longer run on the window's thread.
+- **The app reopens after updating.** It used to stay closed after an update and had to be started by hand.
 
 ## [0.3.1] - 2026-11-27
 

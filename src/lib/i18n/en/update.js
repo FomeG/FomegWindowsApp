@@ -1,7 +1,11 @@
-// en – auto update (UpdateBar, update.svelte.js, Settings → About). Keys 'update.xxx'.
+// en – auto update (UpdateDialog, update.svelte.js, Settings → About). Keys 'update.xxx'.
 export default {
-  'update.bar.available': 'Version {v} is available (you have {cur})',
-  'update.bar.notes': "What's new",
+  'update.dlg.title': 'A new version is available',
+  'update.dlg.current': 'Installed version',
+  'update.dlg.new': 'New version',
+  'update.dlg.whats_new': 'What’s new in this version',
+  'update.dlg.note': 'The app downloads the new version, installs it and reopens by itself. Work in progress (cleanup, uninstalling…) will be stopped.',
+  'update.dlg.install': 'Update now',
   'update.bar.downloading': 'Downloading update {got} / {total}',
   'update.bar.downloading_unknown': 'Downloading update {got}',
   'update.bar.installing': 'Installing {v}… The app will close and reopen.',
@@ -19,8 +23,6 @@ export default {
   'changes.current': 'Current',
   'changes.loading': 'Loading…',
   'changes.empty': 'No release notes yet.',
-  'update.confirm.title': 'Update to {v}?',
-  'update.confirm.message': 'The app will download the new version, close, install it and reopen (Windows asks for admin rights as on every launch). Anything still running (cleanup, uninstall, an assistant reply) stops midway.',
   'update.toast.latest': "You're on the latest version ({v})",
   'update.toast.check_failed': 'Could not check for updates',
   'update.toast.install_failed': 'Update failed',

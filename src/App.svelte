@@ -8,7 +8,6 @@
   import Dashboard from './lib/Dashboard.svelte';
   import StatusBar from './lib/StatusBar.svelte';
   import CleanupProgress from './lib/CleanupProgress.svelte';
-  import UpdateBar from './lib/UpdateBar.svelte';
   import { updater } from './lib/update.svelte.js';
   import ConfirmModal from './lib/ConfirmModal.svelte';
   import Toasts from './lib/Toasts.svelte';
@@ -57,6 +56,11 @@
   $effect(() => {
     if (prefs.aiOpen && !AiPanel) lazy('ai', () => import('./lib/AiPanel.svelte'), (c) => (AiPanel = c));
   });
+  // popup "Có bản cập nhật mới": tải khi có bản mới cần báo
+  let UpdateDialog = $state.raw(null);
+  $effect(() => {
+    if (updater.show && updater.avail && !UpdateDialog) lazy('update', () => import('./lib/UpdateDialog.svelte'), (c) => (UpdateDialog = c));
+  });
   // popup xem lại đề xuất (kèm reviewKinds.js): tải khi có đề xuất đầu tiên, rồi giữ lại
   let ActionReview = $state.raw(null);
   $effect(() => {
@@ -98,7 +102,6 @@
         <Glyph name="warning" size={14} /> {t('shell.banner.no_admin')}
       </div>
     {/if}
-    <UpdateBar />
     {#if !isTauri}
       <div class="banner info">{t('shell.banner.mock')}</div>
     {/if}
@@ -117,4 +120,5 @@
 </div>
 <ConfirmModal />
 {#if ActionReview}<ActionReview />{/if}
+{#if UpdateDialog}<UpdateDialog />{/if}
 <Toasts />

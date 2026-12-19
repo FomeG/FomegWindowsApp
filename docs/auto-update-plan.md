@@ -36,10 +36,9 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
 ## 3. Người dùng thấy gì
 
 1. Mở app. 10 giây sau app kiểm tra bản mới ở nền, rồi cứ 6 giờ một lần, **chỉ khi cửa sổ đang hiện** và người dùng bật "Tự kiểm tra bản mới" (mặc định bật).
-2. Có bản mới → dải `UpdateBar` ở đầu vùng nội dung: "Có bản mới 0.3.1 (bạn đang dùng 0.3.0) · Có gì mới ▾ · [Bỏ qua bản này] [Để sau] [Cập nhật]".
-   - **Có gì mới**: nội dung Release, hiển thị bằng `markdown.js`.
+2. Có bản mới → popup `UpdateDialog` giữa cửa sổ: phiên bản đang dùng → bản mới, ghi chú của bản đó (theo ngôn ngữ đang chọn, vẽ bằng `markdown.js`), rồi [Bỏ qua bản này] [Để sau] [Cập nhật ngay].
    - **Để sau**: ẩn tới lần mở app sau. **Bỏ qua bản này**: không báo bản đó nữa (`update:skip`); bản sau báo lại.
-   - **Cập nhật**: hỏi lại (`store.confirm`, vì việc đang chạy sẽ dừng), rồi thanh tiến trình 4 px "Đang tải 4.2 / 9.8 MB" → "Đang cài…".
+   - **Cập nhật ngay**: chính là bước xác nhận (không hỏi lần nữa); popup chuyển thành thanh tiến trình "Đang tải 4.2 / 9.8 MB" → "Đang cài…". Cài xong bộ cài tự mở lại app (`src-tauri/windows/hooks.nsh`).
 3. App đóng; bộ cài chạy chế độ passive (`/P /UPDATE /R`: chỉ có thanh tiến trình) rồi tự mở lại app. Windows hỏi UAC như mỗi lần mở app.
 4. **Cài đặt → Thông tin**: công tắc "Tự kiểm tra bản mới", dòng "Kiểm tra bản mới" (trạng thái + nút **Kiểm tra ngay**, kiểm tra tay vẫn báo bản đã Bỏ qua, có nút Cập nhật khi có bản mới). Bản tự build: công tắc bị khoá, ghi "Bản tự build, không tự cập nhật".
 
@@ -59,7 +58,7 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
 
 ### Frontend
 - `src/lib/update.svelte.js` (store `updater`): `info`, `avail`, `checking`, `error`, `lastCheck`, `phase`, `got`, `total`, `hidden`; `init()` (gọi trong `App.svelte`), `check({ manual })`, `later()`, `skip()`, `install()`.
-- `src/lib/UpdateBar.svelte`: dải `.banner.update-bar` + thanh `.cp-track`/`.cp-fill` (transform, không hoạt ảnh liên tục). Glyph `download`.
+- `src/lib/UpdateDialog.svelte`: popup `.modal.upd` + thanh `.cp-track`/`.cp-fill` (transform, không hoạt ảnh liên tục), tải khi cần (`App.svelte`). Nút Cập nhật ở trang khác gọi `updater.open()`.
 - Chữ: `src/lib/i18n/{vi,en}/update.js`. Tuỳ chọn: `prefs.updateAuto` (`ui:updateAuto`). Mock (`mock-v2.js`) giả lập bản 0.3.1 + tiến trình tải.
 
 ### Version: một nguồn duy nhất

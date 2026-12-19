@@ -5,7 +5,7 @@ description: Write or update the bilingual changelog (CHANGELOG.vi.md + CHANGELO
 
 # Changelog (Keep a Changelog 1.1.0, two files)
 
-The notes are read by `src/lib/changelog.js` (app: Settings → Có gì mới, the toast after an update, the update bar) and
+The notes are read by `src/lib/changelog.js` (app: Settings → Có gì mới, the toast after an update, the update popup) and
 `scripts/release-notes.mjs` (GitHub Release body: Vietnamese on top, English below, then install steps + SHA-256).
 Both files MUST keep the same versions, the same sections and the same number of lines, in the same order.
 

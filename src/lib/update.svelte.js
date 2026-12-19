@@ -3,7 +3,6 @@
 // Bản tự build (không có repo / khoá do CI nhúng) -> info.enabled = false, không kiểm tra gì.
 import * as api from './api.js';
 import { prefs, loadPref, savePref } from './prefs.svelte.js';
-import { store } from './store.svelte.js';
 import { toasts } from './toasts.svelte.js';
 import { errText } from './format.js';
 import { t, i18n } from './i18n.svelte.js';
@@ -25,14 +24,16 @@ class Updater {
   phase = $state('idle');
   got = $state(0);
   total = $state(0);
-  /** "Để sau": ẩn dải thông báo tới lần mở app sau */
+  /** "Để sau": ẩn popup tới lần mở app sau */
   hidden = $state(false);
+  /** phiên bản đã bấm "Bỏ qua bản này" (nhớ trong `update:skip`); là $state để popup mở lại được bằng open() */
+  skipped = $state(loadPref('update:skip', ''));
   #timer = 0;
   #started = false;
 
-  /** dải thông báo có hiện không */
+  /** popup "Có bản cập nhật mới" (UpdateDialog) có hiện không */
   get show() {
-    return !!this.avail && (this.phase !== 'idle' || (!this.hidden && this.avail.version !== loadPref('update:skip', '')));
+    return !!this.avail && (this.phase !== 'idle' || (!this.hidden && this.avail.version !== this.skipped));
   }
 
   async init() {
@@ -94,7 +95,7 @@ class Updater {
       if (manual) {
         if (a) {
           this.hidden = false;
-          if (a.version === loadPref('update:skip', '')) savePref('update:skip', '');
+          if (a.version === this.skipped) this.#setSkip('');
         } else {
           toasts.success(t('update.toast.latest', { v: this.info.version }));
         }
@@ -107,31 +108,25 @@ class Updater {
     }
   }
 
+  #setSkip(v) {
+    this.skipped = v;
+    savePref('update:skip', v);
+  }
+
   later() {
     this.hidden = true;
   }
 
   skip() {
-    if (this.avail) savePref('update:skip', this.avail.version);
+    if (this.avail) this.#setSkip(this.avail.version);
     this.hidden = true;
   }
 
-  /** Hỏi xác nhận rồi cài (đang dọn dẹp / gỡ ứng dụng thì app đóng giữa chừng). Mọi nút "Cập nhật" dùng hàm này. */
-  async confirmInstall(retry = true) {
-    if (!this.avail || this.phase !== 'idle') return;
-    const v = this.avail.version;
-    const ok = await store.confirm({
-      title: t('update.confirm.title', { v }),
-      message: t('update.confirm.message'),
-      okLabel: t('update.btn.install'),
-    });
-    if (!ok) return;
-    // Trong lúc hỏi, một lần kiểm tra có thể đã thấy bản khác: không cài bản người dùng chưa xác nhận.
-    if (this.avail?.version !== v) {
-      if (retry && this.avail) this.confirmInstall(false);
-      return;
-    }
-    this.install();
+  /** Mở popup của bản mới (nút "Cập nhật" ở Có gì mới / Cài đặt → Thông tin); kể cả bản đã "Bỏ qua" / "Để sau". */
+  open() {
+    if (!this.avail) return;
+    if (this.avail.version === this.skipped) this.#setSkip('');
+    this.hidden = false;
   }
 
   async install() {
