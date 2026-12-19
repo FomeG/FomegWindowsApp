@@ -546,17 +546,6 @@ export function createMockBackend() {
     for (const cb of listeners) cb({ event: 'ram', payload });
   }, 2000);
 
-  const history = [];
-  {
-    const now = Date.now();
-    let u = 8.4 * GB;
-    for (let t = now - 3600_000; t <= now; t += 2000) {
-      u = Math.min(TOTAL * 0.9, Math.max(TOTAL * 0.38, u + (rand() - 0.49) * 0.08 * GB + Math.sin(t / 400000) * 0.01 * GB));
-      history.push([t, Math.round(u)]);
-    }
-    used = u;
-  }
-
   const strip = (o) => {
     const c = clone(o);
     delete c._mb; delete c._group;
@@ -686,7 +675,6 @@ export function createMockBackend() {
     },
     async open_port({ port }) { await sleep(80); console.info('[mock] open_port', `http://localhost:${port}`); return null; },
     async open_tool({ name }) { await sleep(80); console.info('[mock] open_tool', name); return null; },
-    async ram_history() { await sleep(80); return { total: TOTAL, points: history.slice() }; },
   };
 
   // Bus sự kiện chung cho v2 ('metrics', 'procs', 'ai').

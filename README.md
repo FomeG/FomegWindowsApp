@@ -27,7 +27,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 | --- | --- |
 | [Tổng quan](#tổng-quan) | Xem nhanh tình trạng máy và thao tác ngay bằng các widget tự sắp xếp |
 | [Tiến trình](#tiến-trình) | Xem và kết thúc tiến trình, kiểu Task Manager |
-| [Hiệu năng](#hiệu-năng) | Biểu đồ CPU, bộ nhớ, đĩa, mạng, GPU, pin, tối đa 60 phút |
+| [Hiệu năng](#hiệu-năng) | Biểu đồ CPU, bộ nhớ, đĩa, mạng, GPU, pin, xem tới 6 giờ |
 | [Ứng dụng](#ứng-dụng) | Ứng dụng đã cài, dung lượng thật, lần dùng cuối, gỡ cài đặt, phần còn sót |
 | [Khởi động](#khởi-động) | Mọi thứ tự chạy cùng Windows, bật / tắt từng mục |
 | [Dịch vụ](#dịch-vụ) | Chạy / dừng dịch vụ, đổi kiểu khởi động |
@@ -76,7 +76,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
   - Từng đĩa và từng card mạng.
   - Từng GPU: các engine đo cùng cách với Task Manager, kèm bộ nhớ GPU.
   - Pin, trên máy có pin.
-- Chọn xem 1, 2, 5, 15 hoặc 60 phút gần nhất. App giữ lịch sử 1 giờ, kể cả khi cửa sổ ẩn (xem [Nhẹ và nhanh](#nhẹ-và-nhanh)).
+- Chọn xem 1, 2, 5, 15 phút, 1 giờ, 3 giờ hoặc 6 giờ gần nhất, tới độ dài lịch sử đã chọn ở **Cài đặt → Cập nhật & hiệu năng** (15 phút – 6 giờ, mặc định 1 giờ; mỗi lựa chọn ghi kèm RAM ước tính). App giữ lịch sử cả khi cửa sổ ẩn (xem [Nhẹ và nhanh](#nhẹ-và-nhanh)); 15 phút gần nhất giữ từng mẫu, phần cũ hơn gộp mỗi 5 giây và giữ giá trị cao nhất nên các đỉnh ngắn vẫn hiện.
 
 <!-- ảnh: screenshots/hieu-nang.png – trang Hiệu năng đang xem CPU (biểu đồ từng CPU logic) -->
 
@@ -183,7 +183,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 Các nhóm cài đặt:
 
 - **Giao diện**: chủ đề Tối / Sáng, ngôn ngữ, thu gọn thanh bên, độ rộng panel trợ lý.
-- **Cập nhật & hiệu năng**: chu kỳ cập nhật số liệu, app làm gì khi cửa sổ ẩn, có tự đo dung lượng thật ở trang Ứng dụng hay không.
+- **Cập nhật & hiệu năng**: chu kỳ cập nhật số liệu, app làm gì khi cửa sổ ẩn, giữ lịch sử hiệu năng bao lâu (15 phút – 6 giờ, kèm RAM ước tính), có tự đo dung lượng thật ở trang Ứng dụng hay không.
 - **Các trang**: nguồn hiện mặc định ở trang Khởi động, hỏi lại trước khi kết thúc tiến trình, ngưỡng "Lâu không dùng".
 - **Trợ lý AI**: nhà cung cấp, khoá, model, mức suy nghĩ, những gì trợ lý được xem.
 - **Agent (MCP)**: hướng dẫn nối MCP cho từng ứng dụng AI.
@@ -206,7 +206,7 @@ Mở trợ lý bằng **Ctrl+J** ở bất kỳ trang nào. Bạn cũng có th�
   - **Tùy chỉnh (OpenAI-compatible)**: mọi dịch vụ tương thích OpenAI (LM Studio, Ollama, OpenRouter, proxy…). Cần nhập Base URL, API key không bắt buộc.
 
   Bấm **Tải danh sách model** để chọn model, và **Kiểm tra kết nối** để thử khoá / địa chỉ.
-- **Tự tra cứu máy.** Trợ lý có 20 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng 1 giờ, khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
+- **Tự tra cứu máy.** Trợ lý có 20 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng (tới 6 giờ), khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
 - **Gửi kèm tình trạng máy** là tuỳ chọn: nếu bật, mỗi câu hỏi gửi kèm CPU, RAM và các tiến trình nặng.
 - Trợ lý trả lời bằng ngôn ngữ giao diện đang chọn.
 
@@ -239,7 +239,7 @@ App kèm sẵn `fomeg-windows-app-mcp.exe`, một máy chủ MCP **chỉ đọc*
 
 - Máy chủ giao tiếp qua stdio, không mở cổng mạng và không hỏi UAC. Ứng dụng AI tự chạy nó khi cần.
 - Mỗi lần mở, app giải nén (hoặc cập nhật) tệp này vào `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe`.
-- Khi app đang mở, máy chủ dùng dữ liệu sống của app (lịch sử 1 giờ, kết quả quét Ổ cứng và Dọn dẹp). Kết nối đi qua một named pipe mà chỉ tài khoản của bạn (và SYSTEM) mở được. Khi app đóng, máy chủ tự đo.
+- Khi app đang mở, máy chủ dùng dữ liệu sống của app (lịch sử hiệu năng, kết quả quét Ổ cứng và Dọn dẹp). Kết nối đi qua một named pipe mà chỉ tài khoản của bạn (và SYSTEM) mở được. Khi app đóng, máy chủ tự đo.
 - Vào **Cài đặt → Agent (MCP)** và chọn ứng dụng bạn dùng. App hiện các bước, tệp cấu hình, và lệnh / JSON / TOML đã điền đúng đường dẫn trên máy bạn. Có hướng dẫn cho Claude Code, Claude Desktop, Codex (CLI / tiện ích IDE), Google Antigravity, Gemini CLI, Cursor, VS Code (Copilot) và Windsurf.
 
 Ví dụ với Claude Code (PowerShell):
@@ -298,7 +298,7 @@ Số đo trên máy thử:
   - Bảng (danh sách ảo) và biểu đồ (canvas, chỉ vẽ lại khi có số liệu mới) đều tự viết. Icon lấy từ font Segoe Fluent Icons có sẵn của Windows.
   - Lúc mở, app chỉ nạp trang Tổng quan: mã giao diện cần nạp khoảng 263 KB thay vì 583 KB. Các trang khác nạp khi dùng lần đầu.
 - **Không làm gì khi bạn không nhìn.**
-  - Khi cửa sổ ẩn, thu nhỏ hoặc tạm dừng, app không vẽ lại giao diện. App chỉ lấy mẫu 5 giây một lần để giữ lịch sử, hoặc 15 giây, 1 phút, hay không lấy mẫu.
+  - Khi cửa sổ ẩn, thu nhỏ hoặc tạm dừng, app không vẽ lại giao diện. App chỉ lấy mẫu 5 giây một lần để giữ lịch sử, hoặc 15 giây, 1 phút, hay không lấy mẫu. Mở lại cửa sổ thì biểu đồ hiện cả phần đã đo trong lúc ẩn.
   - Trang Cổng chỉ làm mới khi đang mở.
   - Biểu đồ RAM của mục khởi động chỉ chạy khi đang hiện.
 - **Không quét lại vô ích.** Dữ liệu của từng trang được giữ khi chuyển trang. Thông tin ít thay đổi (danh sách ứng dụng, nhà phát hành) được nhớ lại. App chỉ đọc lại khi một phép kiểm tra rất nhanh thấy có thay đổi, hoặc khi chính app vừa thay đổi nó.

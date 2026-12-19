@@ -9,6 +9,7 @@ export default {
   'perf.range.label': 'Khoảng thời gian',
   'perf.range.60s': '60 giây',
   'perf.range.min': '{n} phút',
+  'perf.range.h': '{n} giờ',
   'perf.util': 'Sử dụng',
   'perf.speed': 'Tốc độ',
   'perf.processes': 'Tiến trình',
@@ -92,6 +93,7 @@ export default {
   'perf.toast.metrics_fail': 'Không nhận được số liệu hệ thống',
   'perf.toast.interval_fail': 'Không đổi được chu kỳ cập nhật',
   'perf.toast.idle_fail': 'Không đổi được chu kỳ khi ẩn',
+  'perf.toast.history_fail': 'Không đổi được độ dài lịch sử',
 
   // Tổng quan (Dashboard)
   'perf.dash.title': 'Tổng quan',

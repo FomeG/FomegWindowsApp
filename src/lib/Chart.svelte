@@ -6,7 +6,7 @@
   // Kích thước canvas chỉ đặt lại khi khung đổi kích thước (bind:clientWidth dùng ResizeObserver).
   // Khi số điểm > 2× số pixel thì gộp theo cột pixel (lấy max) để giữ đỉnh.
   import { prefs } from './prefs.svelte.js';
-  import { fmtTime } from './format.js';
+  import { fmtTime, lowerBound } from './format.js';
   import * as L from './i18n.svelte.js'; // prop `t` (mảng thời gian) trùng tên hàm t()
 
   let {
@@ -50,15 +50,6 @@
     const r = v / p;
     const m = r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10;
     return m * p;
-  }
-
-  function lowerBound(a, x) {
-    let lo = 0, hi = a.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (a[mid] < x) lo = mid + 1; else hi = mid;
-    }
-    return lo;
   }
 
   function draw() {

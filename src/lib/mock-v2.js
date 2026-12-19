@@ -342,7 +342,9 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     };
   }
 
-  // Lịch sử dạng cột: 5 phút gần nhất ở 1 s
+  // Lịch sử dạng cột: 5 phút gần nhất ở 1 s, giữ tới histMs (set_history_len). Không giả lập hai tầng của state.rs:
+  // giao diện tự gộp mảng của nó.
+  let histMs = 3600_000; // khai báo trước khối tạo dữ liệu bên dưới (gọi pushHist)
   const hist = { t: [], cpu: [], mem: [], disks: { 0: { active: [], read: [], write: [] } }, nets: { [NET_ID]: { rx: [], tx: [] } }, gpus: { 0: [], 1: [] } };
   function pushHist(m) {
     hist.t.push(m.t);
@@ -353,7 +355,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     const n = hist.nets[NET_ID];
     n.rx.push(m.nets[0].rx); n.tx.push(m.nets[0].tx);
     hist.gpus[0].push(m.gpus[0].util); hist.gpus[1].push(m.gpus[1].util);
-    const cut = m.t - 3600_000;
+    const cut = m.t - histMs;
     if (hist.t.length > 100 && hist.t[0] < cut) {
       let k = 0;
       while (hist.t[k] < cut) k++;
@@ -544,7 +546,14 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
 
   return {
     async system_info() { await sleep(40); return structuredClone(info); },
-    async metrics_history() { await sleep(60); return structuredClone(hist); },
+    async metrics_history({ since } = {}) {
+      await sleep(60);
+      if (since == null) return structuredClone(hist);
+      const i = hist.t.findIndex((x) => x > since);
+      const k = i < 0 ? hist.t.length : i;
+      const cut = (o) => (Array.isArray(o) ? o.slice(k) : Object.fromEntries(Object.entries(o).map(([key, v]) => [key, cut(v)])));
+      return cut(hist);
+    },
     async set_interval({ ms }) {
       if (![0, 500, 1000, 2000, 5000].includes(ms)) throw 'Chu kỳ không hợp lệ';
       interval = ms;
@@ -574,6 +583,11 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     },
     async set_idle_interval({ ms }) {
       if (![0, 5000, 15000, 60000].includes(ms)) throw 'Chu kỳ khi ẩn không hợp lệ';
+      return null;
+    },
+    async set_history_len({ ms }) {
+      if (![900000, 1800000, 3600000, 10800000, 21600000].includes(ms)) throw 'Độ dài lịch sử không hợp lệ';
+      histMs = ms;
       return null;
     },
     async relaunch_admin() { await sleep(200); throw 'Bản xem thử không mở lại được bằng quyền Admin.'; },

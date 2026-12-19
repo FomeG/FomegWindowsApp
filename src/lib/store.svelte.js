@@ -1,4 +1,4 @@
-// Store trung tâm: danh sách mục, dịch vụ, RAM, lịch sử, cài đặt, trạng thái quét.
+// Store trung tâm: danh sách mục, dịch vụ, RAM, cài đặt, trạng thái quét.
 //
 // Nguyên tắc hiệu năng:
 // - `startup` / `services` là $state.raw: mỗi thay đổi thay bằng mảng mới, mục không đổi giữ nguyên
@@ -6,15 +6,13 @@
 // - RAM sống nằm trong SvelteMap `ram` (id -> MB), theo dõi theo từng key: mỗi tick chỉ ô RAM
 //   của id thay đổi được cập nhật; danh sách lọc/sắp xếp không phụ thuộc RAM sống.
 // - Sắp xếp/lọc theo RAM dùng `ramSnap` (Map thường) + bộ đếm `snapVersion`.
-// - Lịch sử RAM là mảng thường + bộ đếm `histVersion` (không tạo lại mảng mỗi tick).
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import * as api from './api.js';
-import { loadPref, prefs } from './prefs.svelte.js';
+import { prefs } from './prefs.svelte.js';
 import { toasts, summarize } from './toasts.svelte.js';
 import { START_LABELS, errText, CRITICAL } from './format.js';
 import { t } from './i18n.svelte.js';
 
-const HIST_MS = 60 * 60 * 1000;
 /** Bộ nguồn "như Task Manager" (mặc định của app). Mặc định của NGƯỜI DÙNG: `prefs.startupKinds` (Cài đặt → Các trang). */
 export const DEFAULT_KINDS = ['Run', 'Folder'];
 const isAutoMode = (m) => m === 'auto' || m === 'delayed';
@@ -45,8 +43,6 @@ class Store {
   ramUsed = $state(0);
   ramTotal = $state(0);
   top = $state.raw([]);
-  history = [];
-  histVersion = $state(0);
 
   // trạng thái thao tác
   pending = new SvelteSet(); // id đang xử lý
@@ -72,19 +68,6 @@ class Store {
     api.getSettings()
       .then((s) => { this.settings = { ...this.settings, ...s }; this.settingsLoaded = true; })
       .catch((e) => toasts.error(t('startup.err.settings'), [errText(e)]));
-    api.ramHistory()
-      .then((h) => {
-        if (!h) return;
-        if (h.total && !this.ramTotal) this.ramTotal = h.total;
-        const pts = Array.isArray(h.points) ? h.points : [];
-        // ghép với các điểm đã nhận qua sự kiện (nếu có)
-        const lastT = pts.length ? pts[pts.length - 1][0] : 0;
-        const extra = this.history.filter((p) => p[0] > lastT);
-        this.history = pts.concat(extra);
-        if (!this.ramUsed && this.history.length) this.ramUsed = this.history[this.history.length - 1][1];
-        this.histVersion++;
-      })
-      .catch(() => {});
     this.scan();
     api.listen('ram', (p) => this.onRam(p)).catch((e) => toasts.error(t('startup.err.ram'), [errText(e)]));
   }
@@ -146,15 +129,6 @@ class Store {
       if (this.ramSnap.size === 0) this.snapshotRam();
     } else {
       for (const [id, mb] of items) this.ram.set(id, mb);
-    }
-    if (p.t && p.used != null) {
-      const h = this.history;
-      if (!h.length || p.t > h[h.length - 1][0]) h.push([p.t, p.used]);
-      const cutoff = p.t - HIST_MS;
-      let k = 0;
-      while (k < h.length && h[k][0] < cutoff) k++;
-      if (k) h.splice(0, k);
-      this.histVersion++;
     }
   }
 

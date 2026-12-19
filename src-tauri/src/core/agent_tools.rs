@@ -6,7 +6,7 @@
 //
 // Hiệu năng: không có vòng lấy mẫu riêng. Tiến trình / CPU / GPU được lấy mẫu khi một tool cần (hai mẫu cách 0,5 s để có
 // tốc độ, dùng lại trong 2 s); danh sách khởi động / dịch vụ quét một lần và dùng lại 60 s. Dữ liệu chỉ app có (lịch sử
-// 1 giờ, kết quả quét ổ đĩa, kết quả dọn dẹp) đến qua `AppData` khi chạy trong app.
+// hiệu năng, kết quả quét ổ đĩa, kết quả dọn dẹp) đến qua `AppData` khi chạy trong app.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -109,7 +109,7 @@ impl<'a> Toolbox<'a> {
         vec![
             tool("system_overview", "Current CPU, memory, GPU, disk and network load, uptime, battery, and the busiest processes (by CPU and by memory, grouped by app). Start here for 'why is my PC slow'.", none()),
             tool("hardware", "Hardware and OS: CPU model and cores, RAM size and modules, GPUs, physical disks (SSD/HDD), motherboard, Windows version, boot time.", none()),
-            tool("metrics_history", "CPU / memory / disk / network over the last minutes (min, average, max, peaks). Only while the app is open.", json!({ "type": "object", "properties": { "minutes": { "type": "integer", "minimum": 1, "maximum": 60 } } })),
+            tool("metrics_history", "CPU / memory / disk / network over the last minutes (min, average, max, peaks). Only while the app is open. The app keeps 15 min to 6 h of history (user setting, default 1 h); data older than 15 min is stored as 5-second points that keep the highest value. The answer says how much history exists.", json!({ "type": "object", "properties": { "minutes": { "type": "integer", "minimum": 1, "maximum": 360 } } })),
             tool("list_processes", "Processes sorted by cpu, memory, disk or gpu, optionally filtered by part of the name. group=true sums processes of the same app (e.g. all chrome.exe). Each line has the PID and parent PID (PIDs or image names go in a `ket_thuc` proposal).", json!({
                 "type": "object",
                 "properties": {
@@ -170,7 +170,7 @@ impl<'a> Toolbox<'a> {
             tool("app_folders", "Folders that belong to ONE installed app (install folder + data folders in AppData, ProgramData, Program Files, profile dot-folders found by the app's name / exe / publisher), measured, with folders also used by another installed app marked shared. Use it before advising to uninstall, or to say what stays after uninstalling.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Part of the app name as listed by installed_apps" } }, "required": ["name"] })),
             tool("leftovers", "What uninstalled apps left behind: folders of apps that were removed (the app remembers apps it saw before), data of Store apps that are no longer installed, and WindowsApps folders no longer used by this account (packages of other accounts, old versions, orphans – those are only reported). Measured sizes. Folders can be proposed for deletion in an `xoa` block. Takes up to ~15 s.", none()),
             tool("environment_variables", "Windows environment variables of the user and of the system, read from the registry like the Environment Variables dialog: raw value (with %VAR% unexpanded) and its expansion, REG_EXPAND_SZ, list variables (Path, PSModulePath, PATHEXT…) split into entries marked missing folder / duplicate / already in the system variable, effective PATH length. Values of variables whose name looks secret (KEY, TOKEN, PASSWORD…) are hidden – never ask for them. Changes are proposed in a `bien_moi_truong` block, never made by you.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Only variables whose name contains this (e.g. path)" } } })),
-            tool("app_info", "This app: version, running as administrator or not, update interval, and whether it starts with Windows (its logon task).", none()),
+            tool("app_info", "This app: version, running as administrator or not, update interval, performance history length, and whether it starts with Windows (its logon task).", none()),
         ]
     }
 
@@ -180,7 +180,7 @@ impl<'a> Toolbox<'a> {
             "system_overview" => self.overview(),
             "hardware" => Ok(hardware()),
             "metrics_history" => {
-                let m = arg_u64(args, "minutes").unwrap_or(10).clamp(1, 60) as u32;
+                let m = arg_u64(args, "minutes").unwrap_or(10).clamp(1, 360) as u32;
                 self.app.and_then(|a| a.history(m)).ok_or_else(|| "Lịch sử hiệu năng chỉ có khi ứng dụng đang mở.".to_owned())
             }
             "list_processes" => self.list_processes(args),
@@ -929,6 +929,37 @@ mod tests {
             assert!(d["inputSchema"]["type"] == "object", "{name}");
             assert_ne!(label(name), "dữ liệu máy", "{name}");
         }
+    }
+
+    /// AppData giả: ghi lại số phút tool metrics_history hỏi.
+    struct Rec(std::cell::Cell<u32>);
+    impl AppData for Rec {
+        fn history(&self, minutes: u32) -> Option<String> {
+            self.0.set(minutes);
+            Some("ok".into())
+        }
+        fn disk_summary(&self, _: Option<&str>) -> Option<String> {
+            None
+        }
+        fn cleanup_summary(&self) -> Option<String> {
+            None
+        }
+        fn app_info(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn metrics_history_accepts_up_to_six_hours() {
+        let rec = Rec(std::cell::Cell::new(0));
+        let mut t = Toolbox::new(Some(&rec));
+        for (args, want) in [(json!({ "minutes": 500 }), 360), (json!({ "minutes": 360 }), 360), (json!({ "minutes": 0 }), 1), (json!({}), 10)] {
+            assert_eq!(t.run("metrics_history", &args).unwrap(), "ok");
+            assert_eq!(rec.0.get(), want, "{args}");
+        }
+        let schema = t.tools().into_iter().find(|d| d["name"] == "metrics_history").unwrap();
+        assert_eq!(schema["inputSchema"]["properties"]["minutes"]["maximum"], 360);
+        assert!(Toolbox::new(None).run("metrics_history", &json!({ "minutes": 5 })).is_err());
     }
 
     #[test]

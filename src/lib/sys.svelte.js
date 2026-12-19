@@ -3,17 +3,48 @@
 // Hiệu năng:
 // - `m` là $state.raw: mỗi tick thay một đối tượng, component chỉ đọc trường cần.
 // - Lịch sử `h` là các mảng thường (không reactive) + bộ đếm `hv`; biểu đồ vẽ lại khi `hv` đổi.
-//   Cắt bớt đầu mảng theo lô (≥ 60 điểm) để không splice mỗi tick.
+// - Độ dài lịch sử = prefs.historyMs (Cài đặt → Cập nhật & hiệu năng, 15 phút – 6 giờ). Như state.rs::History: 15 phút
+//   gần nhất giữ mọi mẫu, phần cũ hơn gộp mỗi ô 5 s (giá trị cao nhất, `#thin`). Cắt và gộp theo lô (chỉ khi phần cần xử lý
+//   đã quá ≥ 1 phút) để không splice mỗi tick.
 // - Mọi chuỗi trong lịch sử có cùng độ dài với `h.t`; thiết bị/chuỗi chỉ có từ sự kiện sống
 //   (từng lõi, engine GPU, VRAM) được đệm NaN cho phần lịch sử cũ (biểu đồ bỏ qua NaN).
+// - Cửa sổ ẩn / thu nhỏ / tạm dừng thì không có sự kiện `metrics`; mẫu sống đầu tiên sau khoảng trống lấy phần backend đã
+//   đo trong lúc đó bằng metrics_history({ since }) (`#fill`). Lịch sử còn trống (lần tải đầu lỗi / quá sớm) thì lấy hết.
 import * as api from './api.js';
 import { prefs, loadPref, savePref } from './prefs.svelte.js';
 import { toasts } from './toasts.svelte.js';
-import { errText } from './format.js';
+import { errText, lowerBound } from './format.js';
 import { t } from './i18n.svelte.js';
 
-const KEEP_MS = 60 * 60 * 1000;
 export const INTERVALS = [500, 1000, 2000, 5000, 0];
+/** Độ dài lịch sử chọn được (ms): 15 phút, 30 phút, 1 giờ (mặc định), 3 giờ, 6 giờ – cùng danh sách với state.rs. */
+export const HISTORY_CHOICES = [900_000, 1_800_000, 3_600_000, 10_800_000, 21_600_000];
+export const HISTORY_DEFAULT = 3_600_000;
+// Giống state.rs: 15 phút gần nhất giữ mọi mẫu, cũ hơn gộp mỗi ô 5 s (giá trị cao nhất, như Chart gộp theo cột pixel).
+const FINE_MS = 15 * 60_000;
+const COARSE_MS = 5000;
+const BATCH_MS = 60_000; // cắt / gộp theo lô: chỉ khi phần cần xử lý đã quá ≥ 1 phút
+const GAP_MS = 10_000; // mẫu sống cách mẫu trước hơn mức này = vừa ẩn / thu nhỏ / tạm dừng -> lấy phần thiếu từ backend
+
+/** Độ dài lịch sử đang chọn (ms); giá trị lưu sai -> 1 giờ. */
+export function historyLen() {
+  return HISTORY_CHOICES.includes(prefs.historyMs) ? prefs.historyMs : HISTORY_DEFAULT;
+}
+/** Số điểm lịch sử giữ trong `ms` nếu cửa sổ mở suốt, ở chu kỳ hiện tại (tạm dừng: chu kỳ khi ẩn). */
+export function historyPoints(ms) {
+  const step = prefs.interval > 0 ? prefs.interval : prefs.idleMs || COARSE_MS;
+  return Math.min(ms, FINE_MS) / step + Math.max(0, ms - FINE_MS) / Math.max(step, COARSE_MS);
+}
+/**
+ * Byte cho một điểm lịch sử trên máy này: backend (HistPoint + Vec + chuỗi id, state.rs: ~150 B + ~80 B mỗi đĩa / card mạng /
+ * GPU) + các mảng của giao diện (8 B mỗi số × ~1,25 dư của mảng, gồm cả từng lõi, engine GPU, VRAM).
+ */
+export function historyPointBytes() {
+  const m = sys.m;
+  const D = m?.disks?.length ?? 2, N = m?.nets?.length ?? 2, G = m?.gpus?.length ?? 1, L = m?.cpu?.cores?.length ?? 8;
+  const E = m?.gpus ? m.gpus.reduce((s, g) => s + (g.engines?.length || 0), 0) : 4;
+  return 150 + 80 * (D + N + G) + 10 * (3 + L + 3 * D + 2 * N + 3 * G + E);
+}
 
 function pad(n) {
   return new Array(n).fill(NaN);
@@ -33,6 +64,8 @@ class Sys {
   #trayHint = false; // vừa thu xuống khay lần đầu: nhắc một lần khi cửa sổ hiện lại
   #histLoaded = false;
   #pending = []; // mẫu sống nhận trước khi có metrics_history
+  #coarseEnd = 0; // h.t[0..#coarseEnd) đã gộp theo ô 5 s
+  #filling = false; // đang lấp khoảng trống bằng metrics_history({ since })
 
   init() {
     if (this.#started) return;
@@ -45,6 +78,8 @@ class Sys {
       .catch(() => this.#loadHistory(null));
     if (prefs.interval !== 1000) this.setInterval(prefs.interval, true);
     if (prefs.idleMs !== 5000) this.setIdle(prefs.idleMs, true);
+    // Backend mặc định 1 giờ, không lưu: gửi lại độ dài đã chọn (giá trị lưu sai được đưa về 1 giờ ở setHistory).
+    if (prefs.historyMs !== HISTORY_DEFAULT) this.setHistory(prefs.historyMs, true);
     // Nút đóng thu xuống khay hệ thống (tuỳ chọn ở Cài đặt → Windows). Backend mặc định tắt cho tới khi được báo.
     api.setCloseToTray(prefs.trayOnClose).catch(() => {});
     api.listen('tray', (e) => {
@@ -95,6 +130,21 @@ class Sys {
     }
   }
 
+  /** Đổi độ dài lịch sử (Cài đặt → Cập nhật & hiệu năng). Ngắn hơn = giao diện bỏ ngay phần cũ, backend ở lần đo tới. */
+  async setHistory(ms, silent = false) {
+    if (!HISTORY_CHOICES.includes(ms)) ms = HISTORY_DEFAULT;
+    const prev = historyLen();
+    prefs.set('historyMs', ms);
+    try {
+      await api.setHistoryLen(ms);
+      const ts = this.h.t;
+      if (this.#dropOlder((ts.length ? ts[ts.length - 1] : Date.now()) - ms)) this.hv++;
+    } catch (e) {
+      prefs.set('historyMs', prev);
+      if (!silent) toasts.error(t('perf.toast.history_fail'), [errText(e)]);
+    }
+  }
+
   // ---------- lịch sử ----------
   #series(arr) {
     this.#all.push(arr);
@@ -121,6 +171,7 @@ class Sys {
     }
     this.#histLoaded = true;
     const last = h.t.length ? h.t[h.t.length - 1] : 0;
+    if (last) this.#dropOlder(last - historyLen()); // backend có thể còn giữ dài hơn (chưa nhận set_history_len)
     for (const m of this.#pending) if (m.t > last) this.#push(m);
     this.#pending = [];
     this.hv++;
@@ -135,14 +186,18 @@ class Sys {
       this.#pending.push(m);
       return;
     }
+    // Vừa ẩn / thu nhỏ / tạm dừng (không có sự kiện trong lúc đó): lấy phần backend đã đo trong khoảng trống.
+    // Chưa có lịch sử (metrics_history lỗi hoặc gọi trước mẫu đầu tiên của monitor): lấy hết những gì backend đang giữ.
+    const n = this.h.t.length, last = n ? this.h.t[n - 1] : null;
+    if (!this.#filling && (!n || m.t - last > Math.max(GAP_MS, 3 * (prefs.interval || 1000)))) this.#fill(last);
     this.#push(m);
     this.hv++;
   }
 
   #push(m) {
     const h = this.h;
+    if (h.t.length && m.t <= h.t[h.t.length - 1]) this.#dropNewer(m.t);
     const n = h.t.length;
-    if (n && m.t <= h.t[n - 1]) return;
     h.t.push(m.t);
     h.cpu.push(m.cpu?.total ?? NaN);
     h.mem.push(m.mem?.used ?? NaN);
@@ -176,16 +231,98 @@ class Sys {
     // chuỗi không có trong mẫu này (thiết bị biến mất) -> đệm để giữ thẳng hàng
     const len = n + 1;
     for (const a of this.#all) if (a.length < len) a.push(NaN);
-    // cắt theo lô
-    const cut = m.t - KEEP_MS;
-    if (h.t[0] < cut && h.t.length > 120) {
-      let k = 0;
-      while (k < h.t.length && h.t[k] < cut) k++;
-      if (k >= 60) {
-        h.t.splice(0, k);
-        for (const a of this.#all) a.splice(0, k);
+    // cắt phần quá độ dài + gộp phần quá 15 phút, theo lô (như state.rs::History::push)
+    const keepCut = m.t - historyLen();
+    if (h.t[0] < keepCut - BATCH_MS) this.#dropOlder(keepCut);
+    const fineCut = m.t - FINE_MS;
+    if (h.t[this.#coarseEnd] < fineCut - BATCH_MS) this.#thin(this.#coarseEnd, lowerBound(h.t, fineCut));
+  }
+
+  /** Bỏ các điểm có t < cut ở mọi chuỗi. Trả true nếu có bỏ. */
+  #dropOlder(cut) {
+    const h = this.h, k = lowerBound(h.t, cut);
+    if (!k) return false;
+    h.t.splice(0, k);
+    for (const a of this.#all) a.splice(0, k);
+    this.#coarseEnd = Math.max(0, this.#coarseEnd - k);
+    return true;
+  }
+
+  // Đồng hồ máy lùi: bỏ các điểm có t >= tm (như state.rs) thay vì bỏ qua mọi mẫu sống tới khi đồng hồ đuổi kịp.
+  #dropNewer(tm) {
+    const h = this.h, k = lowerBound(h.t, tm);
+    h.t.length = k;
+    for (const a of this.#all) if (a.length > k) a.length = k;
+    this.#coarseEnd = Math.min(this.#coarseEnd, k);
+  }
+
+  // Gộp h.t[a..b) (đã cũ hơn 15 phút) thành một điểm mỗi ô 5 s, nối tiếp điểm gộp a - 1: giữ t của mẫu đầu ô và giá trị
+  // cao nhất của từng chuỗi (NaN bị bỏ qua). Gộp lại một điểm đã gộp không đổi gì.
+  #thin(a, b) {
+    const h = this.h, all = [h.t, ...this.#all];
+    let w = a - 1, slot = w >= 0 ? Math.floor(h.t[w] / COARSE_MS) : NaN;
+    for (let i = a; i < b; i++) {
+      const s = Math.floor(h.t[i] / COARSE_MS);
+      if (s !== slot) {
+        w++;
+        slot = s;
+        if (w !== i) for (const arr of all) arr[w] = arr[i];
+      } else {
+        for (const arr of this.#all) {
+          const v = arr[i];
+          if (v > arr[w] || arr[w] !== arr[w]) arr[w] = v;
+        }
       }
     }
+    const drop = b - (w + 1);
+    if (drop > 0) for (const arr of all) arr.splice(w + 1, drop);
+    this.#coarseEnd = Math.max(0, w + 1);
+  }
+
+  // from = t của điểm cuối trước khoảng trống; null = chưa có lịch sử -> lấy hết.
+  async #fill(from) {
+    this.#filling = true;
+    try {
+      this.#insert(from ?? -Infinity, await api.metricsHistory(from));
+    } catch {
+      // không lấp được: giữ khoảng trống
+    } finally {
+      this.#filling = false;
+    }
+  }
+
+  // Chèn các điểm backend đo trong lúc không có sự kiện (from < t < mẫu sống đầu tiên sau khoảng trống).
+  // Chuỗi chỉ có từ sự kiện sống (từng lõi, engine GPU, VRAM) nhận NaN = biểu đồ ngắt đoạn.
+  #insert(from, hist) {
+    const h = this.h;
+    if (!Array.isArray(hist?.t) || !hist.t.length) return;
+    const p = lowerBound(h.t, from + 1);
+    const end = p < h.t.length ? h.t[p] : Infinity;
+    const a = lowerBound(hist.t, from + 1), b = lowerBound(hist.t, end), k = b - a;
+    if (k <= 0) return;
+    const n = h.t.length, src = new Map();
+    const col = (local, remote) => {
+      if (Array.isArray(remote) && remote.length === hist.t.length) src.set(local, remote);
+    };
+    col(h.cpu, hist.cpu);
+    col(h.mem, hist.mem);
+    for (const [id, d] of Object.entries(hist.disks || {})) {
+      const s = (h.disks[id] ??= { active: this.#series(pad(n)), read: this.#series(pad(n)), write: this.#series(pad(n)) });
+      col(s.active, d?.active); col(s.read, d?.read); col(s.write, d?.write);
+    }
+    for (const [id, d] of Object.entries(hist.nets || {})) {
+      const s = (h.nets[id] ??= { rx: this.#series(pad(n)), tx: this.#series(pad(n)) });
+      col(s.rx, d?.rx); col(s.tx, d?.tx);
+    }
+    for (const [id, u] of Object.entries(hist.gpus || {})) {
+      const s = (h.gpus[id] ??= { util: this.#series(pad(n)), eng: {}, ded: this.#series(pad(n)), shared: this.#series(pad(n)) });
+      col(s.util, u);
+    }
+    const nan = pad(k);
+    h.t.splice(p, 0, ...hist.t.slice(a, b));
+    for (const arr of this.#all) arr.splice(p, 0, ...(src.get(arr)?.slice(a, b) ?? nan));
+    this.#coarseEnd = 0; // lần đẩy tới gộp lại từ đầu (điểm đã gộp giữ nguyên)
+    this.hv++;
   }
 }
 

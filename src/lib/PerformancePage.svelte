@@ -1,7 +1,7 @@
 <script>
   // Trang Hiệu năng kiểu Task Manager / RustWTM: cột trái là danh sách tài nguyên (sparkline + giá trị),
   // bên phải là biểu đồ lớn của tài nguyên đang chọn + lưới thông số.
-  import { sys } from './sys.svelte.js';
+  import { sys, historyLen } from './sys.svelte.js';
   import { prefs } from './prefs.svelte.js';
   import { C } from './colors.js';
   import { fmtPct, fmtRate, fmtBits, fmtGB, fmtBytes, fmtInt, fmtUptime, fmtGHz, memModuleLines, memSpec } from './format.js';
@@ -9,7 +9,7 @@
   import Glyph from './Glyph.svelte';
   import { t } from './i18n.svelte.js';
 
-  const RANGES = [1, 2, 5, 15, 60];
+  const RANGE_STEPS = [1, 2, 5, 15, 60, 180, 360]; // phút; hiện tới độ dài lịch sử đã chọn ở Cài đặt
   const m = $derived(sys.m);
   const info = $derived(sys.info);
   const h = sys.h;
@@ -29,8 +29,14 @@
     return resources.find((r) => r.id === id) || resources.find((r) => r.kind === String(id).split(':')[0]) || resources[0];
   });
 
-  const rangeMs = $derived(prefs.perfRange * 60000);
-  const rangeLabel = $derived(prefs.perfRange === 1 ? t('perf.range.60s') : t('perf.range.min', { n: prefs.perfRange }));
+  // Khoảng xem: các bước ≤ độ dài lịch sử, cộng chính độ dài đó (30 phút). Khoảng đang xem = nút lớn nhất ≤ lựa chọn đã lưu;
+  // không ghi đè lựa chọn đó, nên tăng độ dài lại thì khoảng cũ trở lại.
+  const histMin = $derived(historyLen() / 60000);
+  const ranges = $derived([...new Set([...RANGE_STEPS.filter((r) => r <= histMin), histMin])].sort((a, b) => a - b));
+  const range = $derived(ranges.reduce((best, r) => (r <= prefs.perfRange ? r : best), ranges[0]));
+  const rangeMs = $derived(range * 60000);
+  const rangeText = (n) => (n >= 60 && n % 60 === 0 ? t('perf.range.h', { n: n / 60 }) : t('perf.range.min', { n }));
+  const rangeLabel = $derived(range === 1 ? t('perf.range.60s') : rangeText(range));
 
   // Giá trị sống theo tài nguyên
   const disk = (id) => m?.disks?.find((d) => d.id === id);
@@ -121,11 +127,10 @@
           {:else if sel.kind === 'net'}{sel.dev}
           {:else if sel.kind === 'gpu'}{gpuOf(sel.dev)?.name || ''}{/if}
         </span>
-        <span class="grow"></span>
         {#if sel.kind !== 'bat'}
           <div class="seg" role="radiogroup" aria-label={t('perf.range.label')}>
-            {#each RANGES as r (r)}
-              <button type="button" role="radio" aria-checked={prefs.perfRange === r} class:active={prefs.perfRange === r} onclick={() => prefs.set('perfRange', r)}>{t('perf.range.min', { n: r })}</button>
+            {#each ranges as r (r)}
+              <button type="button" role="radio" aria-checked={range === r} class:active={range === r} onclick={() => prefs.set('perfRange', r)}>{rangeText(r)}</button>
             {/each}
           </div>
         {/if}

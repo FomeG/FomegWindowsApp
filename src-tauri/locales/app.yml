@@ -24,6 +24,9 @@ app.err.bad_interval:
 app.err.bad_idle_interval:
   vi: 'Chu kỳ khi ẩn không hợp lệ.'
   en: 'Invalid background interval.'
+app.err.bad_history_len:
+  vi: 'Độ dài lịch sử không hợp lệ.'
+  en: 'Invalid history length.'
 app.err.relaunch_admin:
   vi: 'Không mở lại được bằng quyền Admin: %{e}'
   en: 'Could not restart as administrator: %{e}'

@@ -49,17 +49,19 @@ export const openLog = () => call('open_log');
 export const setLogDir = (dir) => call('set_log_dir', { dir });
 /** MCP server chỉ đọc (fomeg-windows-app-mcp.exe cạnh exe của app): { path, exists }. */
 export const mcpInfo = () => call('mcp_info');
-export const ramHistory = () => call('ram_history');
 
 // ---------- v2: hiệu năng, tiến trình, AI (xem docs/contract-v2.md) ----------
 // Sự kiện: 'metrics' (mỗi tick), 'procs' (khi set_watch procs=true), 'ai' (luồng trả lời).
 export const systemInfo = () => call('system_info');
-export const metricsHistory = () => call('metrics_history');
+/** lịch sử dạng cột (độ dài: setHistoryLen); since (ms) = chỉ các điểm t > since (lấp khoảng trống sau khi ẩn) */
+export const metricsHistory = (since = null) => call('metrics_history', { since });
 /** ms ∈ {500, 1000, 2000, 5000}, 0 = tạm dừng */
 export const setTickInterval = (ms) => call('set_interval', { ms });
 export const setVisible = (visible) => call('set_visible', { visible });
 /** chu kỳ lấy mẫu khi cửa sổ ẩn: 5000 (mặc định), 15000, 60000, 0 = không lấy mẫu */
 export const setIdleInterval = (ms) => call('set_idle_interval', { ms });
+/** độ dài lịch sử hiệu năng: 900000, 1800000, 3600000 (mặc định), 10800000, 21600000 ms */
+export const setHistoryLen = (ms) => call('set_history_len', { ms });
 /** ngôn ngữ của backend (thông báo lỗi, trợ lý AI): 'vi' | 'en' */
 export const setLocale = (locale) => call('set_locale', { locale });
 /** Nút đóng (X) thu cửa sổ xuống khay hệ thống thay vì thoát. Sự kiện 'tray' { hidden } khi ẩn / hiện từ khay. */

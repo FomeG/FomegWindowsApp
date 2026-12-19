@@ -1,5 +1,5 @@
 // Named pipe nối MCP server (fomeg-windows-app-mcp.exe) với app đang mở, để agent bên ngoài thấy dữ liệu SỐNG của app: lịch sử
-// hiệu năng 1 giờ, kết quả quét ổ đĩa và dọn dẹp đang có. App không mở thì MCP tự đo tại chỗ như trước.
+// hiệu năng, kết quả quét ổ đĩa và dọn dẹp đang có. App không mở thì MCP tự đo tại chỗ như trước.
 //
 // An toàn:
 // - Pipe chỉ nhận lời gọi tool của Toolbox (core/agent_tools.rs), vốn CHỈ ĐỌC. Không có lệnh thao tác nào qua pipe.

@@ -76,6 +76,16 @@ export function fmtInt(n) {
   return nf0.format(n || 0);
 }
 
+/** Chỉ số đầu tiên có a[i] >= x trong mảng số tăng dần (tìm nhị phân). Dùng chung: Chart.svelte, sys.svelte.js. */
+export function lowerBound(a, x) {
+  let lo = 0, hi = a.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (a[mid] < x) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
 export function fmtTime(t, seconds = true) {
   const d = new Date(t);
   const p = (n) => String(n).padStart(2, '0');

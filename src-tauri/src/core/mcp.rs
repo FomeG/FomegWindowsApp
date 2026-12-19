@@ -1,7 +1,7 @@
 // MCP server (Model Context Protocol) qua stdin/stdout, CHỈ ĐỌC: Claude Code / Claude Desktop / coding agent khác khởi chạy
 // `fomeg-windows-app-mcp.exe` và hỏi máy này đang làm gì bằng cùng bộ tool với trợ lý trong app (core/agent_tools.rs).
 // Không nghe mạng, không có tool thao tác. Theo RustWTM crates/wtm-cli/src/mcp.rs.
-// App đang mở thì mỗi lời gọi tool đi qua named pipe (core/agent_pipe.rs) để dùng dữ liệu SỐNG của app (lịch sử 1 giờ,
+// App đang mở thì mỗi lời gọi tool đi qua named pipe (core/agent_pipe.rs) để dùng dữ liệu SỐNG của app (lịch sử hiệu năng,
 // kết quả quét ổ đĩa / dọn dẹp); app đóng thì tự đo tại chỗ. Bản release của app nhúng sẵn exe này và tự giải ra
 // %LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe (`install`).
 //

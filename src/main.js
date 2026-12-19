@@ -5,6 +5,7 @@ import App from './App.svelte';
 import { i18n, t } from './lib/i18n.svelte.js';
 import { toasts } from './lib/toasts.svelte.js';
 import { prefs } from './lib/prefs.svelte.js';
+import { historyLen, HISTORY_DEFAULT } from './lib/sys.svelte.js';
 import * as api from './lib/api.js';
 
 // Áp dụng theme trước khi mount để tránh nháy màu.
@@ -70,7 +71,8 @@ await i18n.init();
 
 // Mở cùng Windows (--autostart, core/autostart.rs): cửa sổ nằm ẩn ở khay. Chưa vẽ giao diện, chưa quét gì cho tới lần đầu
 // cửa sổ hiện (bấm icon khay / menu khay / mở app lần nữa -> sự kiện 'tray' { hidden: false }). Trong lúc chờ chỉ báo backend
-// các tuỳ chọn có tác dụng khi ẩn: nhịp lấy mẫu khi ẩn và nút đóng thu xuống khay (ngôn ngữ menu khay đã gửi trong i18n.init).
+// các tuỳ chọn có tác dụng khi ẩn: nhịp lấy mẫu khi ẩn, độ dài lịch sử hiệu năng và nút đóng thu xuống khay (ngôn ngữ menu
+// khay đã gửi trong i18n.init). sys.init gửi lại khi giao diện đã vẽ (vô hại).
 async function waitUntilShown() {
   try {
     let shown;
@@ -79,6 +81,7 @@ async function waitUntilShown() {
     const l = await api.launchInfo();
     if (l?.hidden) {
       if (prefs.idleMs !== 5000) api.setIdleInterval(prefs.idleMs).catch(() => {});
+      if (historyLen() !== HISTORY_DEFAULT) api.setHistoryLen(historyLen()).catch(() => {}); // backend mặc định 1 giờ
       api.setCloseToTray(prefs.trayOnClose).catch(() => {});
       await visible;
     }

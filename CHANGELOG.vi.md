@@ -14,6 +14,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Dọn nhanh từ Tổng quan.** Nút "Dọn nhanh…" quét rồi mở danh sách các mục an toàn kèm dung lượng; bạn tích chọn và xác nhận rồi app mới xoá.
 - **Thu xuống khay hệ thống.** Đóng cửa sổ thì app ẩn xuống khay cạnh đồng hồ và vẫn chạy nền; bấm icon để mở lại, chuột phải → Thoát để tắt hẳn. Tắt được ở Cài đặt → Windows. Mở app lần nữa khi nó đang chạy sẽ hiện lại cửa sổ đang có thay vì mở thêm một bản.
 - **Chạy app cùng Windows.** Bật ở Cài đặt → Windows → "Chạy app cùng Windows": mỗi lần bạn đăng nhập, khoảng 10 giây sau app tự mở ở khay hệ thống, không hiện cửa sổ và không hỏi UAC; chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. Đó là một tác vụ trong thư mục `fomeg-windows-app` của Task Scheduler (thấy ở trang Khởi động, nguồn Scheduled Task), bị xoá khi tắt tuỳ chọn hoặc gỡ app. Chỉ bật được với bản cài trong Program Files, khi tài khoản đang đăng nhập là Admin.
+- **Chọn độ dài lịch sử hiệu năng.** Ở Cài đặt → Cập nhật & hiệu năng → "Độ dài lịch sử hiệu năng", chọn 15 phút, 30 phút, 1 giờ (mặc định), 3 giờ hoặc 6 giờ; mỗi lựa chọn ghi kèm dung lượng RAM ước tính cho máy của bạn. Trang Hiệu năng có thêm khoảng xem 3 giờ và 6 giờ (chỉ hiện tới độ dài đã chọn), và trợ lý AI / MCP xem lại được cả khoảng đó.
 
 ### Thay đổi
 
@@ -22,12 +23,14 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Quét cả ổ có thanh tiến độ.** Khi quét gốc một ổ NTFS, dòng trạng thái của trang Ổ cứng hiện phần trăm đã đọc thay vì chỉ có vòng xoay.
 - **Báo bản mới bằng popup.** Khi có bản mới, app hiện popup gồm phiên bản, những thay đổi của bản đó và các nút Cập nhật ngay / Để sau / Bỏ qua bản này; tiến trình tải hiện ngay trong popup.
 - **Chọn nguồn mặc định của trang Khởi động dễ hơn.** Ở Cài đặt → Các trang, tích trực tiếp các nguồn muốn thấy khi mở trang (có hai nút chọn nhanh "Như Task Manager" và "Mọi nguồn") thay cho công tắc cũ; nút "Về mặc định" ở trang Khởi động đưa về đúng lựa chọn này.
+- **Lịch sử hiệu năng tốn ít RAM hơn.** 15 phút gần nhất vẫn giữ từng mẫu; phần cũ hơn gộp thành một điểm mỗi 5 giây, giữ giá trị cao nhất nên các đỉnh ngắn vẫn hiện trên biểu đồ.
 
 ### Sửa lỗi
 
 - **Trợ lý AI trả lời dài không còn giật.** Chữ đang chạy được gom lại và vẽ tối đa khoảng 16 lần mỗi giây thay vì vẽ lại cả câu trả lời sau từng mẩu chữ.
 - **Cửa sổ không còn khựng khi hỏi ổ đĩa.** Kiểm tra đường dẫn (ví dụ mục Path trỏ tới ổ mạng đã ngắt), mở nhánh trong lúc quét Ổ cứng, đóng kết quả quét và mở log không còn chạy trên luồng của cửa sổ.
 - **App tự mở lại sau khi cập nhật.** Trước đây cập nhật xong app đóng hẳn và phải tự mở lại bằng tay.
+- **Biểu đồ Hiệu năng có cả lúc cửa sổ ẩn.** Mở lại cửa sổ sau khi ẩn xuống khay, thu nhỏ hoặc tạm dừng cập nhật, biểu đồ hiện số liệu app đã đo trong lúc đó thay vì một đường thẳng nối qua khoảng trống.
 
 ### Bảo mật
 

@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::core::gpu::GpuSampler;
 use crate::core::metrics::{Metrics, MetricsSampler};
 use crate::core::procs::{ProcSampler, ProcStatic};
-use crate::state::{AppState, HistPoint, Matcher, PortProc, HISTORY_MAX, HISTORY_MS, PORT_WATCH_MS};
+use crate::state::{AppState, HistPoint, Matcher, PortProc, PORT_WATCH_MS};
 
 #[derive(Serialize, Clone)]
 struct TopProc {
@@ -188,19 +188,18 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                     }
                 }
 
-                // --- Lịch sử --------------------------------------------------------
+                // --- Lịch sử (state.rs::History: 15 phút đủ mẫu, cũ hơn gộp mỗi 5 s, cắt theo history_ms) ---
+                let point = HistPoint::new(
+                    m.t,
+                    round1(m.cpu.total),
+                    m.mem.used,
+                    m.disks.iter().map(|d| (d.id.clone(), round1(d.active), d.read, d.write)).collect(),
+                    m.nets.iter().map(|n| (n.id.clone(), n.rx, n.tx)).collect(),
+                    gpus.iter().map(|g| (g.id.clone(), round1(g.util))).collect(),
+                );
+                let keep = st.history_ms.load(Ordering::Relaxed) as i64;
                 if let Ok(mut h) = st.history.lock() {
-                    h.push_back(HistPoint {
-                        t: m.t,
-                        cpu: round1(m.cpu.total),
-                        mem: m.mem.used,
-                        disks: m.disks.iter().map(|d| (d.id.clone(), round1(d.active), d.read, d.write)).collect(),
-                        nets: m.nets.iter().map(|n| (n.id.clone(), n.rx, n.tx)).collect(),
-                        gpus: gpus.iter().map(|g| (g.id.clone(), round1(g.util))).collect(),
-                    });
-                    while h.len() > HISTORY_MAX || h.front().is_some_and(|p| m.t - p.t > HISTORY_MS) {
-                        h.pop_front();
-                    }
+                    h.push(point, keep);
                 }
 
                 // --- Ngữ cảnh cho trợ lý AI (mỗi ~5 nhịp) ----------------------------

@@ -9,6 +9,7 @@ export default {
   'perf.range.label': 'Time range',
   'perf.range.60s': '60 seconds',
   'perf.range.min': '{n} min',
+  'perf.range.h': '{n} h',
   'perf.util': 'Utilization',
   'perf.speed': 'Speed',
   'perf.processes': 'Processes',
@@ -92,6 +93,7 @@ export default {
   'perf.toast.metrics_fail': "Couldn't receive system metrics",
   'perf.toast.interval_fail': "Couldn't change the update interval",
   'perf.toast.idle_fail': "Couldn't change the background interval",
+  'perf.toast.history_fail': "Couldn't change the history length",
 
   // Tổng quan (Dashboard)
   'perf.dash.title': 'Overview',

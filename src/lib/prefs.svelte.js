@@ -27,6 +27,7 @@ class Prefs {
   perfCores = $state(load('ui:perfCores', false)); // true = từng CPU logic
   interval = $state(load('ui:interval', 1000));
   idleMs = $state(load('ui:idleMs', 5000)); // lấy mẫu khi cửa sổ ẩn; 0 = không
+  historyMs = $state(load('ui:historyMs', 3_600_000)); // độ dài lịch sử hiệu năng (ms), xem sys.setHistory / historyLen
   staleDays = $state(load('ui:staleDays', 90)); // ngưỡng "Lâu không dùng" (trang Ứng dụng)
   appsMeasure = $state(load('ui:appsMeasure', true)); // tự đo dung lượng thật khi mở trang Ứng dụng
   // Nguồn hiện khi mở trang Khởi động ([] = mọi nguồn). Khoá cũ `ui:startupAll` (true = mọi nguồn) vẫn được đọc.

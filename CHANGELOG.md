@@ -14,6 +14,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Quick clean from Overview.** "Quick clean…" scans, then lists the safe items with their sizes; you tick and confirm before anything is deleted.
 - **Minimize to the system tray.** Closing the window hides the app in the tray next to the clock and keeps it running; click the icon to reopen, right-click → Quit to exit. Turn it off in Settings → Windows. Starting the app again while it is running shows the existing window instead of opening a second copy.
 - **Start the app with Windows.** Turn it on in Settings → Windows → "Start the app with Windows": each time you sign in, the app starts about 10 seconds later in the system tray, with no window and no UAC prompt; until you open the window it draws no UI and scans nothing. It is a task in Task Scheduler's `fomeg-windows-app` folder (shown on the Startup page under the Scheduled Task source), removed when you turn the option off or uninstall the app. It can only be turned on for the copy installed in Program Files, when the signed-in account is an administrator.
+- **Choose the performance history length.** In Settings → Updates & performance → "Performance history length", pick 15 minutes, 30 minutes, 1 hour (default), 3 hours or 6 hours; each choice shows the estimated RAM for your PC. The Performance page gets 3 h and 6 h ranges (shown up to the chosen length), and the AI assistant / MCP can look back over the whole period.
 
 ### Changed
 
@@ -22,12 +23,14 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Whole-drive scans show progress.** When scanning the root of an NTFS drive, the Disk page's status line shows the percentage read instead of only a spinner.
 - **New versions are announced in a popup.** When an update is found, a popup shows the versions, what changed and the buttons Update now / Later / Skip this version; the download progress is shown right in the popup.
 - **Easier default sources for the Startup page.** In Settings → Pages, tick the sources you want to see when the page opens (with the presets "Like Task Manager" and "All sources") instead of the old switch; the Startup page's "Reset to default" button returns to this choice.
+- **Performance history uses less RAM.** The last 15 minutes still keep every sample; older data is merged into one point per 5 seconds that keeps the highest value, so short spikes still show on the charts.
 
 ### Fixed
 
 - **Long AI replies no longer stutter.** Streamed text is batched and drawn at most about 16 times a second instead of re-drawing the whole reply after every chunk.
 - **The window no longer freezes on disk checks.** Checking a path (e.g. a Path entry on a disconnected network drive), expanding folders during a Disk scan, closing a scan and opening the log no longer run on the window's thread.
 - **The app reopens after updating.** It used to stay closed after an update and had to be started by hand.
+- **Performance charts include the time the window was hidden.** After the window was hidden to the tray, minimized or paused, the charts show what the app measured meanwhile instead of a straight line across the gap.
 
 ### Security
 

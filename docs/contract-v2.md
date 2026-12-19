@@ -44,14 +44,25 @@ percentages are 0..100 floats, times are Unix milliseconds unless stated.
 with the rest of `system_info`). Any of them may be empty/0 when the firmware doesn't fill them in; `speed` is the configured
 speed in MT/s (0 = unknown); JEDEC maker codes like `802C` are mapped to names.
 
-### Command `metrics_history()` → columnar ring buffer (up to 1 h at the current interval)
+### Command `metrics_history({ since? })` → columnar history (length set by `set_history_len`, default 1 h)
 ```json
 { "t": [..], "cpu": [..], "mem": [..used bytes..],
   "disks": { "0": { "active": [..], "read": [..], "write": [..] } },
   "nets":  { "<id>": { "rx": [..], "tx": [..] } },
   "gpus":  { "0": [..util..] } }
 ```
-All arrays have the same length as `t`. A device that appeared later is padded with 0.
+All arrays have the same length as `t`, oldest first, and `t` is strictly increasing (if the PC clock goes back, points newer than the
+new sample are dropped). A device that appeared later is padded with 0.
+The last 15 minutes hold every sample (at the live interval, or the idle interval while hidden). Older samples are merged into one point
+per 5-second slot (`floor(t / 5000)`): the point keeps the time of the slot's first sample and the HIGHEST value of each series, so short
+spikes stay visible (the same max the charts take per pixel column). `since` (ms, optional, `null` = everything) returns only points with
+`t > since`; the UI uses it to fill the gap after the window was hidden, minimized or paused (no `metrics` events meanwhile).
+
+### Command `set_history_len({ ms })`
+`ms` ∈ {900000 (15 min), 1800000 (30 min), 3600000 (1 h, default), 10800000 (3 h), 21600000 (6 h)}; anything else → `Err` (localized).
+Sync: it only stores the value, the monitor drops older points on its next sample. The value lasts for the session; the frontend re-sends
+the saved value (`ui:historyMs`) at startup (also while an app started with Windows waits in the tray, see `launch_info`). Size: ≤ 1 801 full-resolution points + ≤ (length − 15 min) / 5 s merged points, about 0.55 KB
+each in the backend with 2 disks / 2 adapters / 1 GPU (at most ≈ 1.3 MB for 1 h, ≈ 3.3 MB for 6 h), plus the UI's own arrays (same two tiers).
 
 ### Command `set_interval({ ms })`
 `ms` ∈ {500, 1000, 2000, 5000} or `0` = pause updates. Default 1000. Persists for the session.
@@ -61,7 +72,7 @@ Frontend calls this on `document.visibilitychange` (and the backend also checks 
 While hidden the backend keeps sampling every `set_idle_interval` ms (default 5 s) for history but emits no `metrics`/`procs` events.
 
 ### Command `set_idle_interval({ ms })`
-`ms` ∈ {5000 (default), 15000, 60000} or `0` = take no samples while hidden / minimized / paused (the 1 h history gets a gap). The frontend re-sends the saved value (`ui:idleMs`) at startup.
+`ms` ∈ {5000 (default), 15000, 60000} or `0` = take no samples while hidden / minimized / paused (the history gets a gap). The frontend re-sends the saved value (`ui:idleMs`) at startup.
 
 ### Command `relaunch_admin()`
 Starts the app's own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits this instance. Declined UAC → `Err`, the app keeps running.
@@ -76,7 +87,7 @@ Starts the app's own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits t
 - `autostart`: the app was started by its logon task (`fomeg-windows-app.exe --autostart`, see Autostart).
 - `hidden`: the main window has not been shown yet. It is created hidden (`visible: false` in `tauri.conf.json`), and a normal start shows it in `setup`.
 
-Sync command (reads two flags). `main.js` subscribes to `tray` first, then calls it before mounting the UI. While `hidden`, it only re-sends `set_idle_interval` (when not 5000) and `set_close_to_tray`, then mounts on the first `tray` `{ hidden: false }` (tray icon, tray menu, or the app started again). An app started with Windows therefore draws and scans nothing until it is opened. A second start with `--autostart` while the app already runs exits quietly and never shows the running window.
+Sync command (reads two flags). `main.js` subscribes to `tray` first, then calls it before mounting the UI. While `hidden`, it only re-sends `set_idle_interval` (when not 5000), `set_history_len` (when not 1 h) and `set_close_to_tray`, then mounts on the first `tray` `{ hidden: false }` (tray icon, tray menu, or the app started again). An app started with Windows therefore draws and scans nothing until it is opened. A second start with `--autostart` while the app already runs exits quietly and never shows the running window.
 
 ### Command `get_settings()` → `Settings`
 `{ restart_apps, is_admin, log_path, log_dir, log_dir_custom, data_dir }`. `log_dir` is the folder holding `log.txt`
@@ -233,10 +244,10 @@ A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"
 
 ## Agent tools (read-only) — `core/agent_tools.rs`, `core/mcp.rs`
 Shared by the in-app assistant (tool-use loop in `ai_send`) and `fomeg-windows-app-mcp.exe` (MCP over stdio). Names: `system_overview`,
-`hardware`, `metrics_history` (app only), `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`,
+`hardware`, `metrics_history` (app only, `minutes` 1–360, limited to what the app keeps), `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`,
 `service_details`, `ports`, `drives`, `disk_usage` (current Disk scan, app only), `scan_folder` (measures one folder now, ≤ 12 s, tree `depth` 1–3), `folder_files`, `cleanup_report`, `app_info`.
 Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or starts anything.
-`app_info` also reports whether the app starts with Windows (its logon task, SID never shown); `startup_items` marks that task and, like `process_report` and the `<system_snapshot>`, prints its name as `Autostart-<SID>` (only items that pass `is_own_task`; `autostart::model_name`). A `tat_khoi_dong` proposal for `Autostart-<SID>` is mapped back to the real task(s) by `findStartup` (`reviewKinds.js`, `isOwnTask` in `format.js`).
+`app_info` also reports the performance history length and whether the app starts with Windows (its logon task, SID never shown); `startup_items` marks that task and, like `process_report` and the `<system_snapshot>`, prints its name as `Autostart-<SID>` (only items that pass `is_own_task`; `autostart::model_name`). A `tat_khoi_dong` proposal for `Autostart-<SID>` is mapped back to the real task(s) by `findStartup` (`reviewKinds.js`, `isOwnTask` in `format.js`).
 - `mcp_info()` → `{ path, exists, embedded }`. Release builds embed `fomeg-windows-app-mcp.exe` and extract it to
   `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` on launch (`embedded: true`); dev builds look next to the app's exe.
   The Settings page shows `claude mcp add fomeg-windows-app -- "<path>"` and a JSON `mcpServers` entry.

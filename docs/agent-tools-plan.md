@@ -63,7 +63,7 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
 - Vấn đề: exe release yêu cầu Admin (manifest) → coding agent khởi chạy sẽ bật UAC mỗi lần. Đề xuất **binary riêng
   `fomeg-windows-app-mcp.exe`** (cùng crate, `[[bin]]`, manifest `asInvoker`, console): tự lấy mẫu tại chỗ, không cần app đang mở.
   Dữ liệu cần Admin (Windows\Temp, tiến trình hệ thống…) ghi rõ "cần Admin".
-- Giai đoạn sau (tuỳ chọn): nếu app đang mở thì `fomeg-windows-app-mcp` hỏi app qua named pipe để lấy mẫu monitor, lịch sử 1 giờ, kết
+- Giai đoạn sau (tuỳ chọn): nếu app đang mở thì `fomeg-windows-app-mcp` hỏi app qua named pipe để lấy mẫu monitor, lịch sử hiệu năng, kết
   quả quét ổ đĩa / dọn dẹp đang có. Pipe chỉ cho người dùng hiện tại, chỉ đọc.
 - Hỗ trợ: `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list|get` (vd. "Vì sao máy chậm?"). Không nghe mạng.
 - Cấu hình mẫu cho Claude Code: `claude mcp add fomeg-windows-app -- "C:\...\fomeg-windows-app-mcp.exe"`.
@@ -73,7 +73,7 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
 | Tool | Trả về | Nguồn trong app | Chi phí |
 | --- | --- | --- | --- |
 | `system_overview` | CPU/RAM/GPU/đĩa/mạng/pin hiện tại, top tiến trình, uptime | mẫu monitor (`metrics`, `procs`) | ~0 |
-| `metrics_history` | CPU/RAM/đĩa/mạng N phút gần nhất (tóm tắt min/avg/max, đỉnh) | `AppState.history` (1 giờ) | ~0 |
+| `metrics_history` | CPU/RAM/đĩa/mạng N phút gần nhất (tóm tắt min/avg/max, đỉnh) | `AppState.history` (15 phút – 6 giờ, mặc định 1 giờ) | ~0 |
 | `hardware` | CPU, số nhân, RAM, GPU, ổ đĩa vật lý, pin | metrics/gpu sampler | ~0 |
 | `list_processes` | tiến trình sắp theo cpu/ram/disk/gpu, lọc theo tên, nhóm theo app | `ProcSampler` | ~0 |
 | `process_report` | 1 PID: đường dẫn, dòng lệnh (đã lọc), nhà phát hành, cha/con, dịch vụ nó chạy, cổng, có khởi động cùng Windows không | procs + scan + ports | ms |
@@ -88,7 +88,7 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
 | `folder_files` | tệp lớn nhất trong 1 thư mục (chỉ tên/cỡ/ngày) | `du::list_files` | ms |
 | `cleanup_report` | kết quả quét dọn dẹp (mục, cỡ, an toàn/cân nhắc); chưa quét thì quét (≤ 3,5 s) | `Cleaner` | 0–3,5 s |
 | `cleanup_item` | 1 mục dọn dẹp: mọi đường dẫn, phần mới < 24 h | `Cleaner` plan | ~0 |
-| `app_info` | phiên bản app, đang chạy Admin không, khoảng cập nhật, có chạy cùng Windows không (tác vụ đăng nhập, không lộ SID) | AppState + `autostart::summary` | vài ms |
+| `app_info` | phiên bản app, đang chạy Admin không, khoảng cập nhật, độ dài lịch sử hiệu năng, có chạy cùng Windows không (tác vụ đăng nhập, không lộ SID) | AppState + `autostart::summary` | vài ms |
 
 Gợi ý thao tác (không phải tool): khối đề xuất có sẵn `xoa`, `dong_cong`, `don_dep`; thêm sau `tat_khoi_dong`
 (bật/tắt mục khởi động), `dich_vu` (đổi kiểu khởi động / dừng), `ket_thuc` (kết thúc tiến trình) – đều qua `ActionReview`.

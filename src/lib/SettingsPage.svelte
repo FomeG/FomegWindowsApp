@@ -6,7 +6,7 @@
   import { store, DEFAULT_KINDS } from './store.svelte.js';
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
   import { ai, PROVIDERS } from './ai.svelte.js';
-  import { sys } from './sys.svelte.js';
+  import { sys, historyLen, historyPoints, historyPointBytes } from './sys.svelte.js';
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
   import { APP_VERSION } from './version.js';
@@ -23,6 +23,9 @@
   const TAB_IDS = ['look', 'perf', 'pages', 'ai', 'mcp', 'win', 'keys', 'logs', 'about'];
   const TABS = $derived(TAB_IDS.map((id) => [id, t(`settings.tab.${id}`)]));
   const IDLE = $derived([[5000, t('settings.idle.5s')], [15000, t('settings.idle.15s')], [60000, t('settings.idle.1m')], [0, t('settings.idle.off')]]);
+  // Độ dài lịch sử hiệu năng: mỗi lựa chọn ghi kèm RAM ước tính (cửa sổ mở suốt, ở chu kỳ cập nhật hiện tại).
+  const HIST = $derived([[900_000, t('settings.hist.15')], [1_800_000, t('settings.hist.30')], [3_600_000, t('settings.hist.60')], [10_800_000, t('settings.hist.180')], [21_600_000, t('settings.hist.360')]]);
+  const perPoint = $derived(historyPointBytes()); // số: sys.m đổi mỗi tick nhưng giá trị như cũ -> các option không vẽ lại
   const STALE = [30, 60, 90, 180, 365];
   // [nhóm, [[khoá-phím, mô tả]]]: khoá-phím có chữ (nhấp đúp, Phím Menu) cũng dịch
   const KEYS = $derived([
@@ -247,8 +250,10 @@
             {#each IDLE as [ms, label] (ms)}<option value={ms}>{label}</option>{/each}
           </select>
         </OptionRow>
-        <OptionRow glyph="history" title={t('settings.perf.history')} desc={t('settings.perf.history_desc')} soon>
-          <select class="inp" aria-label={t('settings.perf.history')} disabled><option>{t('settings.perf.history_1h')}</option></select>
+        <OptionRow glyph="history" title={t('settings.perf.history')} desc={t('settings.perf.history_desc')}>
+          <select class="inp" aria-label={t('settings.perf.history')} value={historyLen()} onchange={(e) => sys.setHistory(Number(e.currentTarget.value))}>
+            {#each HIST as [ms, label] (ms)}<option value={ms}>{t('settings.perf.history_opt', { label, size: fmtBytes(historyPoints(ms) * perPoint) })}</option>{/each}
+          </select>
         </OptionRow>
 
         <h2 class="opt-group">{t('settings.perf.disk')}</h2>

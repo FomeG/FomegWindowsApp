@@ -372,22 +372,6 @@ pub async fn open_log() -> Result<(), String> {
     .await?
 }
 
-#[derive(Serialize)]
-pub struct RamHistory {
-    total: u64,
-    points: Vec<(i64, u64)>,
-}
-
-#[tauri::command]
-pub async fn ram_history(state: St<'_>) -> Result<RamHistory, String> {
-    let state = state.inner().clone();
-    blocking(move || {
-        let points = state.history.lock().map(|h| h.iter().map(|p| (p.t, p.mem)).collect()).unwrap_or_default();
-        RamHistory { total: state.total_mem.load(Ordering::Relaxed), points }
-    })
-    .await
-}
-
 // ---------------------------------------------------------------------------
 // Hiệu năng
 // ---------------------------------------------------------------------------
@@ -412,10 +396,11 @@ pub async fn system_info() -> Result<SystemInfoOut, String> {
     Ok(v)
 }
 
+/// Lịch sử hiệu năng dạng cột; `since` (ms) = chỉ các điểm t > since (giao diện lấp khoảng trống sau khi ẩn).
 #[tauri::command]
-pub async fn metrics_history(state: St<'_>) -> Result<MetricsHistory, String> {
+pub async fn metrics_history(state: St<'_>, since: Option<i64>) -> Result<MetricsHistory, String> {
     let state = state.inner().clone();
-    blocking(move || state.history_columns()).await
+    blocking(move || state.history_columns(since.unwrap_or(i64::MIN))).await
 }
 
 #[tauri::command]
@@ -475,6 +460,16 @@ pub fn set_idle_interval(state: St<'_>, ms: u64) -> Result<(), String> {
     }
     state.idle_ms.store(ms, Ordering::Relaxed);
     state.wake();
+    Ok(())
+}
+
+/// Độ dài lịch sử hiệu năng: 15 phút, 30 phút, 1 giờ (mặc định), 3 giờ, 6 giờ. Chỉ ghi biến; monitor cắt ở lần đo tới.
+#[tauri::command]
+pub fn set_history_len(state: St<'_>, ms: u64) -> Result<(), String> {
+    if !crate::state::history_len_ok(ms) {
+        return Err(tr!("app.err.bad_history_len"));
+    }
+    state.history_ms.store(ms, Ordering::Relaxed);
     Ok(())
 }
 
@@ -1267,62 +1262,9 @@ pub(crate) struct AppView(pub(crate) Arc<AppState>);
 
 impl crate::core::agent_tools::AppData for AppView {
     fn history(&self, minutes: u32) -> Option<String> {
-        use std::fmt::Write;
-        let h = self.0.history.lock().ok()?;
-        let newest = h.back()?.t;
-        let from = newest - i64::from(minutes) * 60_000;
-        let pts: Vec<_> = h.iter().filter(|p| p.t >= from).collect();
-        if pts.is_empty() {
-            return None;
-        }
-        let n = pts.len() as f64;
-        let stat = |v: &mut dyn Iterator<Item = f64>| {
-            let (mut lo, mut hi, mut sum, mut k) = (f64::MAX, f64::MIN, 0.0, 0.0);
-            for x in v {
-                lo = lo.min(x);
-                hi = hi.max(x);
-                sum += x;
-                k += 1.0;
-            }
-            if k == 0.0 { (0.0, 0.0, 0.0) } else { (lo, sum / k, hi) }
-        };
-        let total = self.0.total_mem.load(Ordering::Relaxed).max(1) as f64;
-        let (c0, c1, c2) = stat(&mut pts.iter().map(|p| f64::from(p.cpu)));
-        let (m0, m1, m2) = stat(&mut pts.iter().map(|p| p.mem as f64 * 100.0 / total));
-        let mut s = format!("{} phút gần nhất ({} mẫu). CPU min/tb/max {c0:.0}/{c1:.0}/{c2:.0}% · RAM {m0:.0}/{m1:.0}/{m2:.0}%\n", minutes, n as u64);
-        if let Some(peak) = pts.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu)) {
-            let ago = (newest - peak.t) / 1000;
-            let _ = writeln!(s, "Đỉnh CPU {:.0}% cách đây {} giây", peak.cpu, ago);
-        }
-        let mut disks: HashMap<&str, (f32, f64)> = HashMap::new();
-        let mut nets: HashMap<&str, (f64, f64)> = HashMap::new();
-        let mut gpus: HashMap<&str, f32> = HashMap::new();
-        for p in &pts {
-            for (id, active, r, w) in &p.disks {
-                let e = disks.entry(id.as_str()).or_default();
-                e.0 = e.0.max(*active);
-                e.1 = e.1.max(r + w);
-            }
-            for (id, rx, tx) in &p.nets {
-                let e = nets.entry(id.as_str()).or_default();
-                e.0 = e.0.max(*rx);
-                e.1 = e.1.max(*tx);
-            }
-            for (id, u) in &p.gpus {
-                let e = gpus.entry(id.as_str()).or_default();
-                *e = e.max(*u);
-            }
-        }
-        for (id, (a, io)) in disks {
-            let _ = writeln!(s, "Đĩa {id}: bận tối đa {a:.0}% · đọc+ghi tối đa {}/s", crate::core::du::sz(io as u64));
-        }
-        for (id, (rx, tx)) in nets.into_iter().filter(|(_, (rx, tx))| rx + tx > 0.0) {
-            let _ = writeln!(s, "Mạng {id}: nhận tối đa {}/s · gửi tối đa {}/s", crate::core::du::sz(rx as u64), crate::core::du::sz(tx as u64));
-        }
-        for (id, u) in gpus {
-            let _ = writeln!(s, "GPU {id}: tối đa {u:.0}%");
-        }
-        Some(s)
+        let keep = self.0.history_ms.load(Ordering::Relaxed);
+        let total = self.0.total_mem.load(Ordering::Relaxed);
+        self.0.history.lock().ok()?.summary(minutes, keep, total)
     }
 
     fn disk_summary(&self, focus: Option<&str>) -> Option<String> {
@@ -1337,10 +1279,11 @@ impl crate::core::agent_tools::AppData for AppView {
     fn app_info(&self) -> String {
         let ms = self.0.interval_ms.load(Ordering::Relaxed);
         format!(
-            "Vietnamese's Ultimate W App {} · chạy quyền Admin: {} · cập nhật giao diện: {}",
+            "Vietnamese's Ultimate W App {} · chạy quyền Admin: {} · cập nhật giao diện: {} · giữ lịch sử hiệu năng: {} phút",
             env!("CARGO_PKG_VERSION"),
             if crate::is_elevated() { "có" } else { "không" },
-            if ms == 0 { "tạm dừng".to_owned() } else { format!("mỗi {ms} ms") }
+            if ms == 0 { "tạm dừng".to_owned() } else { format!("mỗi {ms} ms") },
+            self.0.history_ms.load(Ordering::Relaxed) / 60_000
         )
     }
 }
