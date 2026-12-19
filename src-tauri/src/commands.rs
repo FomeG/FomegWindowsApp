@@ -428,8 +428,15 @@ pub fn set_interval(state: St<'_>, ms: u64) -> Result<(), String> {
 
 /// Ngôn ngữ của thông báo backend và câu trả lời của trợ lý: "vi" (mặc định) hoặc "en".
 #[tauri::command]
-pub fn set_locale(locale: String) {
+pub fn set_locale(app: AppHandle, locale: String) {
     crate::core::i18n::set(&locale);
+    crate::tray::relabel(&app); // menu khay theo ngôn ngữ mới
+}
+
+/// Nút đóng (X) thu cửa sổ xuống khay hệ thống thay vì thoát (Cài đặt → Windows). Giao diện gọi lúc khởi động.
+#[tauri::command]
+pub fn set_close_to_tray(on: bool) {
+    crate::tray::set_close_to_tray(on);
 }
 
 /// Chu kỳ lấy mẫu khi cửa sổ ẩn: 5 s (mặc định), 15 s, 60 s hoặc 0 = không lấy mẫu (lịch sử có khoảng trống).
@@ -460,7 +467,13 @@ pub async fn relaunch_admin(app: AppHandle) -> Result<(), String> {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        unsafe { ShellExecuteExW(&mut info) }.map_err(|e| tr!("app.err.relaunch_admin", e = util::win_err(&e)))
+        // bản mới phải thấy không còn bản nào giữ "một bản duy nhất"; mở không được thì bản này giữ lại
+        crate::tray::release();
+        let r = unsafe { ShellExecuteExW(&mut info) }.map_err(|e| tr!("app.err.relaunch_admin", e = util::win_err(&e)));
+        if r.is_err() {
+            crate::tray::reacquire();
+        }
+        r
     })
     .await??;
     util::log_line("Mở lại bằng quyền Admin.");

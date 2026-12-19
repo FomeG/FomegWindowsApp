@@ -31,6 +31,7 @@ class Prefs {
   appsMeasure = $state(load('ui:appsMeasure', true)); // tự đo dung lượng thật khi mở trang Ứng dụng
   // Nguồn hiện khi mở trang Khởi động ([] = mọi nguồn). Khoá cũ `ui:startupAll` (true = mọi nguồn) vẫn được đọc.
   startupKinds = $state(startupKindsPref());
+  trayOnClose = $state(load('ui:trayOnClose', true)); // nút đóng thu cửa sổ xuống khay hệ thống (backend: tray.rs)
   updateAuto = $state(load('ui:updateAuto', true)); // tự kiểm tra bản mới (update.svelte.js)
 
   set(key, v) {

@@ -7,6 +7,7 @@ rust_i18n::i18n!("locales", fallback = "vi");
 mod commands;
 mod monitor;
 mod state;
+mod tray;
 mod update;
 
 use std::sync::Arc;
@@ -42,6 +43,10 @@ pub(crate) static MCP_EXE: std::sync::OnceLock<&'static [u8]> = std::sync::OnceL
 
 pub fn run(mcp_exe: &'static [u8]) {
     let _ = MCP_EXE.set(mcp_exe);
+    // một bản mỗi phiên: app đang chạy (có thể đang ở khay) thì báo nó hiện cửa sổ rồi thoát
+    if !tray::acquire() {
+        return;
+    }
     // dữ liệu của tên cũ (QuanLyKhoiDong) -> tên mới; phải trước khi tạo webview
     crate::core::migrate::run();
     // Quyền SeDebugPrivilege giúp đọc thông tin và kết thúc tiến trình của người dùng khác (khi chạy Admin).
@@ -51,8 +56,18 @@ pub fn run(mcp_exe: &'static [u8]) {
         .plugin(update::plugin())
         .manage(st.clone())
         .manage(update::Pending::default())
+        // nút đóng: thu xuống khay khi tuỳ chọn bật (tray.rs), không thì thoát như thường
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && tray::hide_on_close(window.app_handle()) {
+                    api.prevent_close();
+                }
+            }
+        })
         .setup(move |app| {
             monitor::spawn(app.handle().clone(), st.clone());
+            tray::setup(app.handle());
+            tray::listen(app.handle().clone());
             // Agent bên ngoài (fomeg-windows-app-mcp) hỏi dữ liệu sống của app qua named pipe – chỉ đọc. Kèm giải MCP nhúng ra đĩa.
             crate::core::agent_pipe::spawn(crate::core::agent_pipe::pipe_name(), Arc::new(commands::AppView(st.clone())));
             if !mcp_exe.is_empty() {
@@ -87,6 +102,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::set_interval,
             commands::set_idle_interval,
             commands::set_locale,
+            commands::set_close_to_tray,
             commands::relaunch_admin,
             commands::set_visible,
             commands::set_watch,

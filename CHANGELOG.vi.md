@@ -12,6 +12,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 - **Trang Tổng quan dạng widget, tự tuỳ chỉnh được.** Bấm "Tuỳ chỉnh" để thêm, bỏ, đổi thứ tự và đổi cỡ (Nhỏ / Vừa / Rộng) các widget: Tài nguyên máy, Dọn nhanh, Ổ đĩa, Hỏi trợ lý AI, Khởi động tốn RAM nhất, Tiến trình tốn RAM nhất, Khởi động & dịch vụ, Path, Cổng đang mở và Lối tắt (tự chọn trang, công cụ Windows, thao tác hay dùng). Có nút "Về mặc định".
 - **Dọn nhanh từ Tổng quan.** Nút "Dọn nhanh…" quét rồi mở danh sách các mục an toàn kèm dung lượng; bạn tích chọn và xác nhận rồi app mới xoá.
+- **Thu xuống khay hệ thống.** Đóng cửa sổ thì app ẩn xuống khay cạnh đồng hồ và vẫn chạy nền; bấm icon để mở lại, chuột phải → Thoát để tắt hẳn. Tắt được ở Cài đặt → Windows. Mở app lần nữa khi nó đang chạy sẽ hiện lại cửa sổ đang có thay vì mở thêm một bản.
 
 ### Thay đổi
 

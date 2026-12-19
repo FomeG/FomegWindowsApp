@@ -184,6 +184,8 @@ export default {
   'settings.win.restart_apps': 'Reopen apps after restart',
   'settings.win.restart_apps_desc': 'Windows reopens the apps that were open before shutting down or updating. Turn off for a faster startup.',
   'settings.win.this_app': 'This app',
+  'settings.win.tray': 'Minimize to the system tray when closing the window',
+  'settings.win.tray_desc': 'Clicking the close button (X) hides the app in the system tray next to the clock and keeps it running so it reopens instantly. Click the icon to reopen; right-click the icon → Quit to exit.',
   'settings.admin.title': 'Administrator rights',
   'settings.admin.yes_desc': 'Running as admin: startup items, services and apps can be changed.',
   'settings.admin.no_desc': 'Not running as admin: view only, all changes will be denied.',
@@ -192,8 +194,6 @@ export default {
   'settings.admin.relaunch_failed': 'Could not restart as administrator',
   'settings.win.autostart': 'Start the app with Windows',
   'settings.win.autostart_desc': 'Open the app (minimized) at sign-in, without a UAC prompt.',
-  'settings.win.tray': 'Closing the window = minimize to tray',
-  'settings.win.tray_desc': 'Keeps performance history and live MCP data when the window is closed.',
 
   'settings.keys.g.general': 'General',
   'settings.keys.g.table': 'Tables',

@@ -189,6 +189,8 @@ export default {
   'settings.win.restart_apps': 'Tự mở lại app sau khi khởi động lại',
   'settings.win.restart_apps_desc': 'Windows tự mở lại các app đang mở trước khi tắt máy hoặc cập nhật. Nên tắt để máy lên nhanh hơn.',
   'settings.win.this_app': 'App này',
+  'settings.win.tray': 'Thu xuống khay hệ thống khi đóng cửa sổ',
+  'settings.win.tray_desc': 'Bấm nút đóng (X) thì app ẩn xuống khay hệ thống cạnh đồng hồ và vẫn chạy nền để mở lại nhanh. Bấm vào icon để mở lại; chuột phải vào icon → Thoát để tắt hẳn.',
   'settings.admin.title': 'Quyền quản trị (Admin)',
   'settings.admin.yes_desc': 'Đang có quyền Admin: đổi được khởi động, dịch vụ, gỡ ứng dụng.',
   'settings.admin.no_desc': 'Không có quyền Admin: chỉ xem được, mọi thay đổi sẽ bị từ chối.',
@@ -197,8 +199,6 @@ export default {
   'settings.admin.relaunch_failed': 'Chưa mở lại được bằng quyền Admin',
   'settings.win.autostart': 'Chạy app cùng Windows',
   'settings.win.autostart_desc': 'Mở app (thu nhỏ) khi đăng nhập, không hỏi UAC.',
-  'settings.win.tray': 'Đóng cửa sổ = thu xuống khay hệ thống',
-  'settings.win.tray_desc': 'Giữ lịch sử hiệu năng và MCP dữ liệu sống khi đóng cửa sổ.',
 
   // Phím tắt
   'settings.keys.g.general': 'Chung',

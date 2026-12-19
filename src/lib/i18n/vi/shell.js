@@ -35,6 +35,8 @@ export default {
   'shell.nav.ai_tip': 'Trợ lý AI (Ctrl+J)',
   'shell.nav.settings': 'Cài đặt',
   'shell.nav.whatsnew': 'Có gì mới',
+  'shell.tray.hint_title': 'App vẫn chạy ở khay hệ thống',
+  'shell.tray.hint': 'Đóng cửa sổ chỉ ẩn app xuống khay cạnh đồng hồ. Muốn nút đóng thoát hẳn: Cài đặt → Windows.',
   'shell.nav.whatsnew_tip': 'Nhật ký thay đổi của từng phiên bản',
 
   // StatusBar

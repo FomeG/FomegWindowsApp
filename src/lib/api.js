@@ -62,6 +62,8 @@ export const setVisible = (visible) => call('set_visible', { visible });
 export const setIdleInterval = (ms) => call('set_idle_interval', { ms });
 /** ngôn ngữ của backend (thông báo lỗi, trợ lý AI): 'vi' | 'en' */
 export const setLocale = (locale) => call('set_locale', { locale });
+/** Nút đóng (X) thu cửa sổ xuống khay hệ thống thay vì thoát. Sự kiện 'tray' { hidden } khi ẩn / hiện từ khay. */
+export const setCloseToTray = (on) => call('set_close_to_tray', { on });
 
 // ---------- tự cập nhật (src-tauri/src/update.rs) ----------
 /** { enabled, version, repo } – enabled = false ở bản tự build */

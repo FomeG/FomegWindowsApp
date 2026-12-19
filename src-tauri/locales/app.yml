@@ -30,6 +30,12 @@ app.err.relaunch_admin:
 app.err.no_window:
   vi: 'Không lấy được cửa sổ: %{e}'
   en: 'Could not get the window: %{e}'
+app.tray.show:
+  vi: 'Mở cửa sổ'
+  en: 'Open'
+app.tray.quit:
+  vi: 'Thoát'
+  en: 'Quit'
 app.err.bad_tool:
   vi: 'Công cụ không được hỗ trợ'
   en: 'Unsupported tool'

@@ -12,6 +12,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 - **Widget-based Overview you can customize.** Click "Customize" to add, remove, reorder and resize (Small / Medium / Wide) the widgets: System resources, Quick clean, Drives, Ask the AI assistant, Heaviest startup items, Top processes by RAM, Startup & services, Path, Open ports and Shortcuts (pick the pages, Windows tools and actions you use). There is a "Reset to default" button.
 - **Quick clean from Overview.** "Quick clean…" scans, then lists the safe items with their sizes; you tick and confirm before anything is deleted.
+- **Minimize to the system tray.** Closing the window hides the app in the tray next to the clock and keeps it running; click the icon to reopen, right-click → Quit to exit. Turn it off in Settings → Windows. Starting the app again while it is running shows the existing window instead of opening a second copy.
 
 ### Changed
 

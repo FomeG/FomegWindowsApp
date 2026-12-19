@@ -7,7 +7,7 @@
 // - Mọi chuỗi trong lịch sử có cùng độ dài với `h.t`; thiết bị/chuỗi chỉ có từ sự kiện sống
 //   (từng lõi, engine GPU, VRAM) được đệm NaN cho phần lịch sử cũ (biểu đồ bỏ qua NaN).
 import * as api from './api.js';
-import { prefs } from './prefs.svelte.js';
+import { prefs, loadPref, savePref } from './prefs.svelte.js';
 import { toasts } from './toasts.svelte.js';
 import { errText } from './format.js';
 import { t } from './i18n.svelte.js';
@@ -30,6 +30,7 @@ class Sys {
   h = { t: [], cpu: [], mem: [], cores: [], disks: {}, nets: {}, gpus: {} };
   #all = []; // mọi mảng chuỗi (để đệm/cắt đồng loạt)
   #started = false;
+  #trayHint = false; // vừa thu xuống khay lần đầu: nhắc một lần khi cửa sổ hiện lại
   #histLoaded = false;
   #pending = []; // mẫu sống nhận trước khi có metrics_history
 
@@ -44,6 +45,20 @@ class Sys {
       .catch(() => this.#loadHistory(null));
     if (prefs.interval !== 1000) this.setInterval(prefs.interval, true);
     if (prefs.idleMs !== 5000) this.setIdle(prefs.idleMs, true);
+    // Nút đóng thu xuống khay hệ thống (tuỳ chọn ở Cài đặt → Windows). Backend mặc định tắt cho tới khi được báo.
+    api.setCloseToTray(prefs.trayOnClose).catch(() => {});
+    api.listen('tray', (e) => {
+      if (e?.hidden) {
+        if (!loadPref('ui:trayHint', false)) this.#trayHint = true;
+      } else {
+        this.now = Date.now();
+        if (this.#trayHint) {
+          this.#trayHint = false;
+          savePref('ui:trayHint', true);
+          toasts.info(t('shell.tray.hint_title'), [t('shell.tray.hint')]);
+        }
+      }
+    }).catch(() => {});
 
     const vis = () => {
       const v = !document.hidden;

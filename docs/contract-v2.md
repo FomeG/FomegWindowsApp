@@ -69,6 +69,9 @@ Starts the app's own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits t
 ### Command `set_locale({ locale })`
 `"vi"` (default) or `"en"`: language of backend messages (`tr!`, `src-tauri/locales/*.yml`) and of the AI assistant's replies.
 
+### Command `set_close_to_tray({ on })` + event `tray`
+`on = true`: the window's close button hides the window to the system tray instead of exiting (only while the tray icon exists). The UI calls it at startup with `prefs.trayOnClose` and when the option changes; the backend default is off. Event `tray` → `{ hidden: bool }` whenever the window is hidden to / shown from the tray (also when a second start of the app shows the running one).
+
 ### Command `get_settings()` → `Settings`
 `{ restart_apps, is_admin, log_path, log_dir, log_dir_custom, data_dir }`. `log_dir` is the folder holding `log.txt`
 (the user's choice, else `data_dir` = `%LOCALAPPDATA%\fomeg-windows-app`).

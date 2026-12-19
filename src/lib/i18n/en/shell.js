@@ -32,6 +32,8 @@ export default {
   'shell.nav.ai_tip': 'AI assistant (Ctrl+J)',
   'shell.nav.settings': 'Settings',
   'shell.nav.whatsnew': 'What’s new',
+  'shell.tray.hint_title': 'The app is still running in the system tray',
+  'shell.tray.hint': 'Closing the window only hides the app in the tray next to the clock. To make the close button quit: Settings → Windows.',
   'shell.nav.whatsnew_tip': 'Changelog of every version',
 
   'shell.status.label': 'Status bar',

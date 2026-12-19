@@ -313,6 +313,8 @@
           on={store.settings.restart_apps} pending={store.restartPending} disabled={!store.settingsLoaded} onchange={(v) => store.setRestartApps(v)} />
 
         <h2 class="opt-group">{t('settings.win.this_app')}</h2>
+        <OptionRow glyph="close" title={t('settings.win.tray')} desc={t('settings.win.tray_desc')}
+          on={prefs.trayOnClose} onchange={(v) => { prefs.set('trayOnClose', v); api.setCloseToTray(v).catch(() => {}); }} />
         <OptionRow glyph="admin" title={t('settings.admin.title')} desc={store.settings.is_admin ? t('settings.admin.yes_desc') : t('settings.admin.no_desc')}>
           {#if store.settingsLoaded}
             {#if store.settings.is_admin}
@@ -323,7 +325,6 @@
           {/if}
         </OptionRow>
         <OptionRow glyph="power" title={t('settings.win.autostart')} desc={t('settings.win.autostart_desc')} soon on={false} />
-        <OptionRow glyph="close" title={t('settings.win.tray')} desc={t('settings.win.tray_desc')} soon on={false} />
       {:else if tab === 'keys'}
         {#each KEYS as [group, rows], gi (gi)}
           <h2 class="opt-group">{group}</h2>
