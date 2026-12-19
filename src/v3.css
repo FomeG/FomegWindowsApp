@@ -58,7 +58,6 @@
 .tip-row { display: flex; align-items: center; gap: 6px; }
 .tip-row b { margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
 .tip-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
-.dash-chart { height: 220px; }
 
 /* ---------- status bar ---------- */
 .statusbar { display: flex; align-items: center; gap: 16px; height: 26px; padding: 0 10px 0 14px; font-size: 11.5px; color: var(--muted); background: var(--statusbar); border-top: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
@@ -641,3 +640,69 @@ table.tools td:last-child { width: 1%; }
 .cl-foot { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, 0.35); }
 .nowrap { white-space: nowrap; }
 .du-scan-bar { flex: 0 0 140px; }
+
+/* ---------- Tổng quan: lưới widget (widgets.js, Dashboard.svelte) ---------- */
+.dash { container-type: inline-size; }
+.wg-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
+.wg { min-width: 0; display: flex; flex-direction: column; gap: 6px; grid-column: span 1; }
+.wg-m { grid-column: span 2; }
+.wg-l { grid-column: 1 / -1; }
+@container (max-width: 980px) {
+  .wg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wg-m { grid-column: 1 / -1; }
+  .rcards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 560px) {
+  .wg-grid { grid-template-columns: minmax(0, 1fr); }
+  .wg { grid-column: 1 / -1; }
+  .rcards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.wg-in { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wg-in > * { flex: 1; }
+.wg-card { display: flex; flex-direction: column; padding: 10px 14px 12px; }
+.wg-head { margin-bottom: 8px; }
+.wg-title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; }
+.wg-title .navicon, .wg-title .glyph { flex: none; color: var(--muted); }
+.wg-sub { font-weight: 400; }
+.wg-head-act { display: flex; align-items: center; gap: 2px; flex: none; margin-right: -6px; }
+.wg-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.wg-big { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.wg-big b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; }
+.wg-note { margin: 0; }
+.wg-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.wg-kpis { height: 100%; }
+.wg-m .wg-kpis .kpi { padding: 10px 12px; }
+.wg-m .wg-kpis .kpi-value { font-size: 20px; }
+.wg-m .bars li { grid-template-columns: minmax(70px, 130px) 1fr 62px; }
+.wg-drives { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.wg-drive { width: 100%; display: flex; flex-direction: column; gap: 5px; padding: 5px 6px; margin: 0 -6px; width: calc(100% + 12px); border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.wg-drive:hover { background: var(--panel-3); }
+.wg-drive-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; }
+.wg-drive .res-bar span { background: var(--accent); }
+.wg-drive .res-bar span.hot { background: var(--orange); }
+.wg-ask { display: flex; gap: 6px; }
+.wg-ask .input { min-width: 0; }
+.wg-hints { flex-wrap: nowrap; overflow: hidden; }
+.wg-l .wg-hints { flex-wrap: wrap; }
+.wg-hints .chip { min-width: 0; flex: 0 1 auto; }
+.wg-short-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.wg-short-btn { justify-content: flex-start; min-width: 0; }
+.wg-short .chip { cursor: pointer; }
+/* chế độ Tuỳ chỉnh: không đổi kích thước / vị trí widget (viền bằng outline, nút nổi ở góc) */
+.wg { position: relative; }
+.wg-grid { position: relative; }
+.wg-grid.editing .wg { cursor: grab; user-select: none; border-radius: 10px; outline: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; touch-action: none; }
+.wg-grid.editing .wg:hover, .wg-grid.editing .wg:focus-visible { outline-style: solid; outline-color: var(--accent); }
+.wg-grid.editing .wg-head-act { visibility: hidden; }
+.wg-grid.dragging .wg { transition: none; }
+.wg.drag { z-index: 30; pointer-events: none; cursor: grabbing; opacity: 0.92; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35); outline-style: solid !important; outline-color: var(--accent) !important; }
+.wg.fresh { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+.wg-ctl { position: absolute; top: 6px; right: 6px; z-index: 2; display: flex; gap: 4px; }
+.wg-ctl-btn { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; border: 1px solid var(--border-strong); background: var(--panel-2); color: var(--text); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.wg-ctl-btn:hover { border-color: var(--accent); color: var(--accent); }
+.wg-ctl-btn.x { width: 22px; padding: 0; justify-content: center; }
+.wg-ctl-btn.x:hover { border-color: var(--red); color: var(--red); background: var(--red-soft); }
+.wg-addbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.wg-add { cursor: pointer; }
+.wg-add:hover { border-color: var(--accent); color: var(--text); }
+.wg-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 20px; }

@@ -1,64 +1,135 @@
 <script>
+  // Trang Tổng quan = lưới widget do người dùng tự sắp (xem widgets.js).
+  // Chế độ "Tuỳ chỉnh" (kiểu màn hình widget của điện thoại / Windows), bố cục KHÔNG xô lệch khi bật:
+  //   - KÉO một widget để đổi chỗ (các widget khác dạt ra ngay khi kéo qua);
+  //   - góc trên phải mỗi widget: nút đổi cỡ (bấm = cỡ kế tiếp) và nút bỏ;
+  //   - thanh "Thêm" dính ở đầu trang liệt kê widget chưa dùng: bấm là thêm (cuộn tới và nháy viền).
+  //   Bàn phím: Tab tới widget, mũi tên để di chuyển, Delete để bỏ.
+  // Kéo thả tự viết bằng pointer events (HTML5 drag-and-drop không chạy trong WebView của Tauri trên Windows vì cửa sổ
+  // nhận sự kiện thả tệp). Thay đổi lưu ngay khi thả / bấm.
+  import { tick } from 'svelte';
   import { store } from './store.svelte.js';
-  import { fmtGB, fmtMB, ramClass, KIND_LABELS } from './format.js';
-  import Chart from './Chart.svelte';
-  import ResourceCards from './ResourceCards.svelte';
-  import { sys } from './sys.svelte.js';
-  import { C } from './colors.js';
-  import Toggle from './Toggle.svelte';
+  import { WIDGETS, DEFAULT_LAYOUT, loadLayout, saveLayout } from './widgets.js';
   import RefreshButton from './RefreshButton.svelte';
-  import Icon from './Icon.svelte';
-  import { t } from './i18n.svelte.js';
+  import Glyph from './Glyph.svelte';
+  import NavIcon from './NavIcon.svelte';
+  import { t, labels } from './i18n.svelte.js';
 
-  let range = $state(Number(localStorage.getItem('chartRange')) || 15);
-  $effect(() => { try { localStorage.setItem('chartRange', String(range)); } catch {} });
+  let layout = $state.raw(loadLayout());
+  let editing = $state(false);
+  let grid = $state();
+  /** widget đang được kéo */
+  let dragId = $state('');
+  /** widget vừa thêm (nháy viền ~1,5 s) */
+  let fresh = $state('');
+  const SIZE_LABELS = labels({ s: 'dash.size.s', m: 'dash.size.m', l: 'dash.size.l' });
+  const unused = $derived(Object.keys(WIDGETS).filter((id) => !layout.some((w) => w.id === id)));
+  const isDefault = $derived(JSON.stringify(layout) === JSON.stringify(DEFAULT_LAYOUT));
 
-  const ramTotal = $derived(sys.m?.mem.total ?? store.ramTotal);
-  const gbFmt = (v) => fmtGB(v, 2);
-
-  const st = $derived.by(() => {
-    let on = 0, third = 0, thirdOn = 0;
-    for (const it of store.startup) {
-      if (it.on) on++;
-      if (!it.is_ms) { third++; if (it.on) thirdOn++; }
-    }
-    return { on, total: store.startup.length, third, thirdOn };
-  });
-  const sv = $derived.by(() => {
-    let running = 0, autoThird = 0, autoThirdRunning = 0;
-    for (const s of store.services) {
-      if (s.state === 'running') running++;
-      if (!s.is_ms && (s.start_type === 'auto' || s.start_type === 'delayed')) {
-        autoThird++;
-        if (s.state === 'running') autoThirdRunning++;
-      }
-    }
-    return { running, total: store.services.length, autoThird, autoThirdRunning };
-  });
-
-  const topMax = $derived(Math.max(1, ...store.top.map((p) => p.mb)));
-
-  // Bên thứ ba đang bật, tốn RAM nhất (danh sách nhỏ nên đọc RAM sống là rẻ)
-  const heavy = $derived.by(() => {
-    const list = [];
-    for (const it of store.startup) {
-      if (!it.on || it.is_ms) continue;
-      const mb = store.ram.get(it.id) ?? 0;
-      if (mb >= 0.5) list.push({ it, mb });
-    }
-    list.sort((a, b) => b.mb - a.mb);
-    return list.slice(0, 8);
-  });
-
-  function goStartupThird() {
-    store.startupUi.showMs = false;
-    store.startupUi.onlyOn = true;
-    store.startupUi.kind = '';
-    store.page = 'startup';
+  function set(next) {
+    layout = next;
+    saveLayout(next);
   }
-  function goServicesThird() {
-    store.servicesUi.chip = 'third';
-    store.page = 'services';
+  function move(i, d) {
+    const j = i + d;
+    if (j < 0 || j >= layout.length) return;
+    const next = layout.slice();
+    [next[i], next[j]] = [next[j], next[i]];
+    set(next);
+  }
+  /** cỡ kế tiếp trong các cỡ widget cho phép */
+  function cycleSize(i) {
+    const w = layout[i];
+    const sizes = WIDGETS[w.id].sizes;
+    const size = sizes[(sizes.indexOf(w.size) + 1) % sizes.length];
+    set(layout.map((x, k) => (k === i ? { ...x, size } : x)));
+  }
+  const remove = (i) => set(layout.filter((_, k) => k !== i));
+  const reset = () => set(DEFAULT_LAYOUT.map((w) => ({ ...w })));
+  let freshTimer = 0;
+  async function add(id) {
+    set([...layout, { id, size: WIDGETS[id].size }]);
+    fresh = id;
+    clearTimeout(freshTimer);
+    freshTimer = setTimeout(() => (fresh = ''), 1500);
+    await tick();
+    grid?.querySelector(`[data-wid="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function frameKey(e, i) {
+    if (!editing || e.target !== e.currentTarget) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); move(i, -1); }
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); move(i, 1); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(i); }
+  }
+
+  // ---------- kéo để đổi chỗ ----------
+  // d: { id, el, ox, oy (điểm nắm trong widget), sx, sy (điểm bắt đầu), x, y (con trỏ), active }
+  let d = null;
+  let lastSwap = { key: '', at: 0 };
+  /** Đặt widget đang kéo theo con trỏ. offsetLeft/Top không tính transform nên vẫn đúng sau khi lưới xếp lại. */
+  function place() {
+    if (!d?.active || !grid) return;
+    const g = grid.getBoundingClientRect();
+    d.el.style.transform = `translate(${d.x - d.ox - (g.left + d.el.offsetLeft)}px, ${d.y - d.oy - (g.top + d.el.offsetTop)}px)`;
+  }
+  function down(e, id) {
+    if (!editing || e.button !== 0 || e.target.closest('.wg-ctl')) return;
+    const el = e.currentTarget;
+    const r = el.getBoundingClientRect();
+    d = { id, el, ox: e.clientX - r.left, oy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, active: false };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+  function onMove(e) {
+    if (!d) return;
+    if (!d.active) {
+      if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 6) return; // chưa đủ xa: vẫn là một cú bấm
+      d.active = true;
+      dragId = d.id;
+    }
+    d.x = e.clientX;
+    d.y = e.clientY;
+    place();
+    // gần mép trên / dưới: cuộn trang
+    const sc = grid.closest('.dash');
+    const sr = sc.getBoundingClientRect();
+    if (d.y < sr.top + 56) sc.scrollTop -= 14;
+    else if (d.y > sr.bottom - 56) sc.scrollTop += 14;
+    // widget dưới con trỏ (widget đang kéo có pointer-events: none nên không tự trúng)
+    const over = document.elementFromPoint(d.x, d.y)?.closest?.('[data-wid]');
+    if (!over || over === d.el || !grid.contains(over)) return;
+    const tid = over.dataset.wid;
+    const r = over.getBoundingClientRect();
+    // widget cả hàng: so nửa trên / dưới; còn lại: nửa trái / phải
+    const after = r.width > grid.clientWidth * 0.9 ? d.y > r.top + r.height / 2 : d.x > r.left + r.width / 2;
+    const rest = layout.filter((w) => w.id !== d.id);
+    const at = rest.findIndex((w) => w.id === tid) + (after ? 1 : 0);
+    const next = [...rest.slice(0, at), layout.find((w) => w.id === d.id), ...rest.slice(at)];
+    if (next.every((w, k) => w.id === layout[k].id)) return;
+    // lưới vừa xếp lại, widget đích có thể vẫn nằm dưới con trỏ: không đổi qua đổi lại liên tục
+    const key = `${tid}:${after}`;
+    const now = performance.now();
+    if (lastSwap.key === key && now - lastSwap.at < 250) return;
+    lastSwap = { key, at: now };
+    layout = next;
+    tick().then(place);
+  }
+  function onUp() {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    if (d) {
+      d.el.style.transform = '';
+      if (d.active) saveLayout(layout);
+    }
+    d = null;
+    dragId = '';
+  }
+  function done() {
+    onUp();
+    editing = false;
   }
 </script>
 
@@ -66,83 +137,72 @@
   <header class="page-head">
     <div>
       <h1>{t('perf.dash.title')}</h1>
-      <p class="muted">{t('perf.dash.sub')}</p>
+      <p class="muted">{editing ? t('dash.edit.sub') : t('perf.dash.sub')}</p>
     </div>
-    <RefreshButton {...store.refreshProps} />
+    <div class="ph-actions">
+      {#if editing}
+        <button type="button" class="btn" onclick={reset} disabled={isDefault} title={t('dash.edit.reset_tip')}>{t('dash.edit.reset')}</button>
+        <button type="button" class="btn primary" onclick={done}><Glyph name="check" size={12} /> {t('dash.edit.done')}</button>
+      {:else}
+        <button type="button" class="btn" onclick={() => (editing = true)} title={t('dash.edit.tip')}><Glyph name="edit" size={12} /> {t('dash.edit.start')}</button>
+        <RefreshButton {...store.refreshProps} />
+      {/if}
+    </div>
   </header>
 
-  <ResourceCards />
-
-  <div class="kpis">
-    <button type="button" class="kpi kpi-link" onclick={goStartupThird} title={t('perf.dash.startup_tip')}>
-      <div class="kpi-label"><Icon name="rocket" size={15} /> {t('perf.dash.startup_on')}</div>
-      <div class="kpi-value">{#if store.loaded}{st.on} <span class="muted kpi-sub">/ {st.total}</span>{:else}<span class="sk" style="width:60px"></span>{/if}</div>
-      <div class="muted small">{t('perf.dash.third_pre')} <b class="fg">{st.thirdOn}</b> {t('perf.dash.third_post', { n: st.third })}</div>
-    </button>
-    <button type="button" class="kpi kpi-link" onclick={() => { store.servicesUi.chip = 'running'; store.page = 'services'; }} title={t('perf.dash.svc_running_tip')}>
-      <div class="kpi-label"><Icon name="gear" size={15} /> {t('perf.dash.svc_running')}</div>
-      <div class="kpi-value">{#if store.loaded}{sv.running} <span class="muted kpi-sub">/ {sv.total}</span>{:else}<span class="sk" style="width:60px"></span>{/if}</div>
-      <div class="muted small">{t('perf.dash.svc_total')}</div>
-    </button>
-    <button type="button" class="kpi kpi-link" onclick={goServicesThird} title={t('perf.dash.svc_third_tip')}>
-      <div class="kpi-label"><Icon name="power" size={15} /> {t('perf.dash.svc_auto_third')}</div>
-      <div class="kpi-value">{#if store.loaded}{sv.autoThird}{:else}<span class="sk" style="width:40px"></span>{/if}</div>
-      <div class="muted small">{t('perf.dash.n_running', { n: sv.autoThirdRunning })}</div>
-    </button>
-  </div>
-
-  <div class="card chart-card">
-    <div class="card-head">
-      <h3>{t('perf.dash.ram_chart')}</h3>
-      <div class="seg" role="radiogroup" aria-label={t('perf.range.label')}>
-        {#each [5, 15, 60] as m (m)}
-          <button type="button" role="radio" aria-checked={range === m} class:active={range === m} onclick={() => (range = m)}>{t('perf.range.min', { n: m })}</button>
-        {/each}
-      </div>
-    </div>
-    <div class="dash-chart">
-      <Chart t={sys.h.t} version={sys.hv} range={range * 60000} max={ramTotal || null} series={[{ data: sys.h.mem, color: C.mem, label: t('perf.mem.used_series') }]} fmt={gbFmt} label={t('perf.dash.ram_chart_label')} />
-    </div>
-  </div>
-
-  <div class="dash-grid">
-    <div class="card">
-      <div class="card-head"><h3>{t('perf.dash.top_procs')}</h3><span class="muted small">{t('perf.dash.by_exe')}</span></div>
-      {#if store.top.length}
-        <ul class="bars">
-          {#each store.top as p, i (i)}
-            <li title={t('perf.dash.top_tip', { name: p.name, mb: fmtMB(p.mb), n: p.count })}>
-              <span class="bar-name ellipsis">{p.name}{#if p.count > 1}<span class="muted"> ×{p.count}</span>{/if}</span>
-              <span class="bar-track"><span class="bar-fill {ramClass(p.mb)}" style="width:{(p.mb / topMax) * 100}%"></span></span>
-              <span class="bar-val {ramClass(p.mb)}">{fmtMB(p.mb)}</span>
-            </li>
-          {/each}
-        </ul>
+  {#if editing}
+    <!-- widget chưa dùng: luôn thấy ở đầu trang, bấm là thêm -->
+    <div class="wg-addbar" role="group" aria-label={t('dash.lib.title')}>
+      <span class="chips-lbl">{t('dash.lib.title')}:</span>
+      {#each unused as id (id)}
+        {@const def = WIDGETS[id]}
+        <button type="button" class="chip wg-add" onclick={() => add(id)} title={t(`dash.w.${id}.desc`)}>
+          <Glyph name="add" size={10} />
+          {#if def.nav}<NavIcon name={def.nav} size={13} />{:else}<Glyph name={def.glyph} size={11} />{/if}
+          {t(`dash.w.${id}.name`)}
+        </button>
       {:else}
-        <div class="placeholder">{#each Array(6) as _, i (i)}<span class="sk" style="width:{90 - i * 10}%"></span>{/each}</div>
-      {/if}
+        <span class="faint small">{t('dash.lib.all_added')}</span>
+      {/each}
     </div>
+  {:else if !layout.length}
+    <div class="card wg-empty">
+      <p class="muted">{t('dash.empty')}</p>
+      <button type="button" class="btn primary" onclick={() => (editing = true)}><Glyph name="add" size={12} /> {t('dash.lib.add_widgets')}</button>
+    </div>
+  {/if}
 
-    <div class="card">
-      <div class="card-head"><h3>{t('perf.dash.heavy')}</h3><button type="button" class="btn ghost sm" onclick={goStartupThird}>{t('perf.dash.see_all')} <Icon name="chevron" size={13} /></button></div>
-      {#if !store.loaded}
-        <div class="placeholder">{#each Array(6) as _, i (i)}<span class="sk" style="width:{90 - i * 8}%"></span>{/each}</div>
-      {:else if heavy.length === 0}
-        <p class="muted empty-note">{t('perf.dash.heavy_empty')}</p>
-      {:else}
-        <ul class="heavy">
-          {#each heavy as { it, mb } (it.id)}
-            <li>
-              <Toggle on={it.on} pending={store.pending.has(it.id)} label={t('perf.dash.toggle', { name: it.name })} onchange={(v) => store.toggle([it], v)} />
-              <button type="button" class="heavy-name" onclick={() => store.reveal('startup', it.id)} title={t('perf.dash.details')}>
-                <span class="ellipsis">{it.name}</span>
-                <span class="muted small ellipsis">{it.publisher || KIND_LABELS[it.kind]}</span>
+  <div class="wg-grid" class:editing class:dragging={!!dragId} bind:this={grid}>
+    {#each layout as w, i (w.id)}
+      {@const def = WIDGETS[w.id]}
+      {@const name = t(`dash.w.${w.id}.name`)}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div
+        class="wg wg-{w.size}"
+        class:drag={dragId === w.id}
+        class:fresh={fresh === w.id}
+        data-wid={w.id}
+        role={editing ? 'group' : undefined}
+        aria-label={editing ? t('dash.edit.frame', { name }) : undefined}
+        tabindex={editing ? 0 : undefined}
+        onpointerdown={(e) => down(e, w.id)}
+        onkeydown={(e) => frameKey(e, i)}
+      >
+        {#if editing}
+          <div class="wg-ctl">
+            {#if def.sizes.length > 1}
+              <button type="button" class="wg-ctl-btn" onclick={() => cycleSize(i)} title={t('dash.edit.size_tip')} aria-label={t('dash.edit.size_label', { name, size: SIZE_LABELS[w.size] })}>
+                <Glyph name="pane" size={10} /> {SIZE_LABELS[w.size]}
               </button>
-              <span class="bar-val {ramClass(mb)}">{fmtMB(mb)}</span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
+            {/if}
+            <button type="button" class="wg-ctl-btn x" onclick={() => remove(i)} title={t('dash.edit.remove')} aria-label={t('dash.edit.remove_name', { name })}><Glyph name="close" size={10} /></button>
+          </div>
+        {/if}
+        <!-- đang sửa: nội dung chỉ để xem (không bấm nhầm vào nút bên trong) -->
+        <div class="wg-in" inert={editing}>
+          <def.comp size={w.size} />
+        </div>
+      </div>
+    {/each}
   </div>
 </section>

@@ -12,5 +12,6 @@ import ai from './ai.js';
 import ports from './ports.js';
 import update from './update.js';
 import env from './env.js';
+import dash from './dash.js';
 
-export default { ...common, ...shell, ...settings, ...procs, ...perf, ...apps, ...disk, ...cleanup, ...startup, ...ai, ...ports, ...update, ...env };
+export default { ...common, ...shell, ...settings, ...procs, ...perf, ...apps, ...disk, ...cleanup, ...startup, ...ai, ...ports, ...update, ...env, ...dash };

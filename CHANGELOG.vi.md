@@ -8,8 +8,14 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Trang Tổng quan dạng widget, tự tuỳ chỉnh được.** Bấm "Tuỳ chỉnh" để thêm, bỏ, đổi thứ tự và đổi cỡ (Nhỏ / Vừa / Rộng) các widget: Tài nguyên máy, Dọn nhanh, Ổ đĩa, Hỏi trợ lý AI, Khởi động tốn RAM nhất, Tiến trình tốn RAM nhất, Khởi động & dịch vụ, Path, Cổng đang mở và Lối tắt (tự chọn trang, công cụ Windows, thao tác hay dùng). Có nút "Về mặc định".
+- **Dọn nhanh từ Tổng quan.** Nút "Dọn nhanh…" quét rồi mở danh sách các mục an toàn kèm dung lượng; bạn tích chọn và xác nhận rồi app mới xoá.
+
 ### Thay đổi
 
+- **Tổng quan không còn biểu đồ "RAM theo thời gian".** Biểu đồ này vẫn có ở trang Hiệu năng.
 - **Mở app nhẹ hơn.** Lúc mở chỉ nạp trang Tổng quan; các trang khác, panel trợ lý AI và popup đề xuất nạp khi dùng lần đầu. Mã giao diện phải nạp lúc khởi động giảm từ 583 KB còn khoảng 263 KB.
 - **Quét cả ổ có thanh tiến độ.** Khi quét gốc một ổ NTFS, dòng trạng thái của trang Ổ cứng hiện phần trăm đã đọc thay vì chỉ có vòng xoay.
 

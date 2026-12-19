@@ -142,13 +142,15 @@ const ports = {
 // Dung lượng dọn được theo ô "giữ tệp mới" của popup (không theo cài đặt chung), cùng công thức với trang Dọn dẹp.
 const freeableFor = (it, keep) => cleanup.freeable(it, keep);
 const clean = {
-  get title() { return t('ai.review.clean.title'); },
+  // `quick`: mở từ widget "Dọn nhanh" của trang Tổng quan (không phải đề xuất của trợ lý)
+  title: (r) => t(r?.quick ? 'dash.clean.popup_title' : 'ai.review.clean.title'),
   plainLabel: true, // nhãn là tên mục, không phải đường dẫn
-  get hint() { return t('ai.review.clean.hint'); },
+  hint: (r) => t(r?.quick ? 'dash.clean.popup_hint' : 'ai.review.clean.hint'),
   get doneText() { return t('ai.review.clean.done'); },
   get options() { return [{ id: 'keepRecent', label: t('ai.review.clean.opt_keep_recent'), init: () => cleanup.keepRecent }]; },
   async load(items) {
-    if (!cleanup.scanId) await cleanup.scan();
+    // dọn nhanh (`preset`): luôn quét lại (~1 s) để số liệu và danh sách đúng lúc bấm
+    if (!cleanup.scanId || items.some((x) => x.preset)) await cleanup.scan();
     const by = new Map(cleanup.items.map((it) => [it.id.toLowerCase(), it]));
     return items.map((x) => {
       const it = by.get(x.key);
@@ -156,12 +158,13 @@ const clean = {
       return {
         key: it?.id ?? x.key,
         label: it?.name ?? x.label,
-        reason: x.reason,
+        reason: x.reason || (x.preset ? it?.note || '' : ''),
         icon: it?.group === 'cache' ? 'folder' : 'delete',
         // icon thật của ứng dụng (đã tải khi quét)
         exe: it?.icon || undefined,
         blocked,
-        checked: !blocked,
+        // dọn nhanh: tích sẵn như trang Dọn dẹp chọn sẵn; đề xuất của trợ lý: tích hết mục dọn được
+        checked: !blocked && (!x.preset || !!it?.default_on),
         // dung lượng thật sự dọn được (trừ tệp mới khi "giữ tệp mới", tệp khoá lần trước): cùng số với trang Dọn dẹp
         it,
         size: it ? freeableFor(it, cleanup.keepRecent) : 0,

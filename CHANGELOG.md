@@ -8,8 +8,14 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Widget-based Overview you can customize.** Click "Customize" to add, remove, reorder and resize (Small / Medium / Wide) the widgets: System resources, Quick clean, Drives, Ask the AI assistant, Heaviest startup items, Top processes by RAM, Startup & services, Path, Open ports and Shortcuts (pick the pages, Windows tools and actions you use). There is a "Reset to default" button.
+- **Quick clean from Overview.** "Quick clean…" scans, then lists the safe items with their sizes; you tick and confirm before anything is deleted.
+
 ### Changed
 
+- **Overview no longer has the "RAM over time" chart.** The chart is still on the Performance page.
 - **Lighter startup.** Only the Overview page is loaded at launch; the other pages, the AI assistant panel and the proposal popup load on first use. The UI code loaded at startup dropped from 583 KB to about 263 KB.
 - **Whole-drive scans show progress.** When scanning the root of an NTFS drive, the Disk page's status line shows the percentage read instead of only a spinner.
 

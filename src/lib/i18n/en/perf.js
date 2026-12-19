@@ -95,7 +95,7 @@ export default {
 
   // Tổng quan (Dashboard)
   'perf.dash.title': 'Overview',
-  'perf.dash.sub': 'PC resources and what starts with Windows. Click a card to see details.',
+  'perf.dash.sub': 'System resources and quick actions. Click Customize to add, remove or rearrange the widgets.',
   'perf.dash.startup_tip': 'View enabled third-party items',
   'perf.dash.startup_on': 'Enabled startup items',
   'perf.dash.third_pre': 'Third-party:',
@@ -106,8 +106,6 @@ export default {
   'perf.dash.svc_third_tip': 'View third-party services',
   'perf.dash.svc_auto_third': 'Automatic third-party services',
   'perf.dash.n_running': '{n} running',
-  'perf.dash.ram_chart': 'RAM over time',
-  'perf.dash.ram_chart_label': 'RAM in use over time',
   'perf.dash.top_procs': 'Top processes by RAM',
   'perf.dash.by_exe': 'grouped by exe name',
   'perf.dash.top_tip': '{name}: {mb} ({n} processes)',

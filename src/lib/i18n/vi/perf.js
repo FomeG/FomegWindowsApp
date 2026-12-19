@@ -95,7 +95,7 @@ export default {
 
   // Tổng quan (Dashboard)
   'perf.dash.title': 'Tổng quan',
-  'perf.dash.sub': 'Tài nguyên máy và những gì đang khởi động cùng Windows. Bấm một thẻ để xem chi tiết.',
+  'perf.dash.sub': 'Tài nguyên máy và các thao tác nhanh. Bấm Tuỳ chỉnh để thêm, bỏ hoặc sắp xếp lại các widget.',
   'perf.dash.startup_tip': 'Xem các mục bên thứ ba đang bật',
   'perf.dash.startup_on': 'Mục khởi động đang bật',
   'perf.dash.third_pre': 'Bên thứ ba:',
@@ -106,8 +106,6 @@ export default {
   'perf.dash.svc_third_tip': 'Xem dịch vụ bên thứ ba',
   'perf.dash.svc_auto_third': 'Dịch vụ tự động bên thứ ba',
   'perf.dash.n_running': '{n} đang chạy',
-  'perf.dash.ram_chart': 'RAM theo thời gian',
-  'perf.dash.ram_chart_label': 'Biểu đồ RAM đã dùng theo thời gian',
   'perf.dash.top_procs': 'Tiến trình tốn RAM nhất',
   'perf.dash.by_exe': 'gộp theo tên exe',
   'perf.dash.top_tip': '{name}: {mb} ({n} tiến trình)',
