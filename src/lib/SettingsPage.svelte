@@ -3,14 +3,14 @@
   // Mỗi dòng phải là một tuỳ chọn thật; cái chưa làm thì để `soon` ("Sắp có", điều khiển bị khoá).
   // Nhãn đều qua t(): bảng tab / phím tắt / lựa chọn là $derived để đổi ngôn ngữ là đổi ngay.
   import { onMount } from 'svelte';
-  import { store } from './store.svelte.js';
+  import { store, DEFAULT_KINDS } from './store.svelte.js';
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
   import { ai, PROVIDERS } from './ai.svelte.js';
   import { sys } from './sys.svelte.js';
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
   import { APP_VERSION } from './version.js';
-  import { fmtGB, fmtBytes, copyText, errText } from './format.js';
+  import { fmtGB, fmtBytes, fmtInt, copyText, errText, KIND_LABELS, KIND_ORDER } from './format.js';
   import { t, i18n, LOCALES } from './i18n.svelte.js';
   import { MCP_CLIENTS } from './mcpClients.js';
   import { updater } from './update.svelte.js';
@@ -97,9 +97,25 @@
     askKill = v;
     savePref('proc:noAskKill', !v);
   }
-  function setStartupAll(v) {
-    prefs.set('startupAll', v);
-    store.startupUi.kinds = v ? [] : ['Run', 'Folder'];
+  // Nguồn hiện khi mở trang Khởi động: danh sách nguồn ([] = mọi nguồn), cùng dạng với bộ lọc của trang.
+  const startupKinds = $derived(prefs.startupKinds);
+  const kindOn = (k) => startupKinds.length === 0 || startupKinds.includes(k);
+  const startupPreset = $derived(startupKinds.length === 0 ? 'all' : startupKinds.length === DEFAULT_KINDS.length && DEFAULT_KINDS.every((k) => startupKinds.includes(k)) ? 'tm' : '');
+  const kindCounts = $derived.by(() => {
+    const n = {};
+    for (const it of store.startup) n[it.kind] = (n[it.kind] || 0) + 1;
+    return n;
+  });
+  function setStartupKinds(list) {
+    const next = KIND_ORDER.filter((k) => list.includes(k));
+    const v = next.length === KIND_ORDER.length ? [] : next; // đủ mọi nguồn = "mọi nguồn"
+    prefs.set('startupKinds', v);
+    store.startupUi.kinds = [...v]; // áp dụng ngay cho trang Khởi động
+  }
+  function toggleStartupKind(k) {
+    const cur = startupKinds.length ? startupKinds : KIND_ORDER;
+    const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    if (next.length) setStartupKinds(next); // luôn còn ít nhất một nguồn
   }
   async function relaunch() {
     relaunching = true;
@@ -194,8 +210,24 @@
           on={prefs.appsMeasure} onchange={(v) => prefs.set('appsMeasure', v)} />
       {:else if tab === 'pages'}
         <h2 class="opt-group">{t('settings.pages.startup')}</h2>
-        <OptionRow glyph="startup" title={t('settings.pages.all_sources')} desc={t('settings.pages.all_sources_desc')}
-          on={prefs.startupAll} onchange={setStartupAll} />
+        <OptionRow glyph="startup" title={t('settings.pages.sources')} desc={t('settings.pages.sources_desc')}>
+          {#snippet below()}
+            <!-- tích trực tiếp các nguồn (cùng chip với trang Khởi động): thấy ngay đang gồm những gì -->
+            <div class="chips set-kinds" role="group" aria-label={t('settings.pages.sources')}>
+              {#each KIND_ORDER as k (k)}
+                {@const on = kindOn(k)}
+                {@const last = on && startupKinds.length === 1}
+                <button type="button" class="chip" class:active={on} aria-pressed={on} disabled={last} title={last ? t('settings.pages.sources_last') : ''} onclick={() => toggleStartupKind(k)}>
+                  {#if on}<Glyph name="check" size={10} />{/if} {KIND_LABELS[k]}{#if store.loaded} <span class="count">{fmtInt(kindCounts[k] || 0)}</span>{/if}
+                </button>
+              {/each}
+            </div>
+          {/snippet}
+          <div class="seg" role="group" aria-label={t('settings.pages.sources_preset')}>
+            <button type="button" class:active={startupPreset === 'tm'} aria-pressed={startupPreset === 'tm'} onclick={() => setStartupKinds(DEFAULT_KINDS)} title={t('settings.pages.preset_tm_tip')}>{t('settings.pages.preset_tm')}</button>
+            <button type="button" class:active={startupPreset === 'all'} aria-pressed={startupPreset === 'all'} onclick={() => setStartupKinds(KIND_ORDER)} title={t('settings.pages.preset_all_tip')}>{t('settings.pages.preset_all')}</button>
+          </div>
+        </OptionRow>
 
         <h2 class="opt-group">{t('settings.pages.procs')}</h2>
         <OptionRow glyph="warning" title={t('settings.pages.ask_kill')} desc={t('settings.pages.ask_kill_desc')}

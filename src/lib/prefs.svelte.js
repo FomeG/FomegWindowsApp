@@ -11,6 +11,12 @@ function save(key, v) {
   try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
 }
 
+function startupKindsPref() {
+  const v = load('ui:startupKinds', null);
+  if (Array.isArray(v)) return v.filter((k) => typeof k === 'string');
+  return load('ui:startupAll', false) ? [] : ['Run', 'Folder'];
+}
+
 class Prefs {
   theme = $state(typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
   collapsed = $state(load('ui:collapsed', false));
@@ -23,7 +29,8 @@ class Prefs {
   idleMs = $state(load('ui:idleMs', 5000)); // lấy mẫu khi cửa sổ ẩn; 0 = không
   staleDays = $state(load('ui:staleDays', 90)); // ngưỡng "Lâu không dùng" (trang Ứng dụng)
   appsMeasure = $state(load('ui:appsMeasure', true)); // tự đo dung lượng thật khi mở trang Ứng dụng
-  startupAll = $state(load('ui:startupAll', false)); // trang Khởi động mở với mọi nguồn
+  // Nguồn hiện khi mở trang Khởi động ([] = mọi nguồn). Khoá cũ `ui:startupAll` (true = mọi nguồn) vẫn được đọc.
+  startupKinds = $state(startupKindsPref());
   updateAuto = $state(load('ui:updateAuto', true)); // tự kiểm tra bản mới (update.svelte.js)
 
   set(key, v) {

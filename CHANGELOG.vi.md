@@ -18,6 +18,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Tổng quan không còn biểu đồ "RAM theo thời gian".** Biểu đồ này vẫn có ở trang Hiệu năng.
 - **Mở app nhẹ hơn.** Lúc mở chỉ nạp trang Tổng quan; các trang khác, panel trợ lý AI và popup đề xuất nạp khi dùng lần đầu. Mã giao diện phải nạp lúc khởi động giảm từ 583 KB còn khoảng 263 KB.
 - **Quét cả ổ có thanh tiến độ.** Khi quét gốc một ổ NTFS, dòng trạng thái của trang Ổ cứng hiện phần trăm đã đọc thay vì chỉ có vòng xoay.
+- **Chọn nguồn mặc định của trang Khởi động dễ hơn.** Ở Cài đặt → Các trang, tích trực tiếp các nguồn muốn thấy khi mở trang (có hai nút chọn nhanh "Như Task Manager" và "Mọi nguồn") thay cho công tắc cũ; nút "Về mặc định" ở trang Khởi động đưa về đúng lựa chọn này.
 
 ### Sửa lỗi
 

@@ -9,13 +9,13 @@
 // - Lịch sử RAM là mảng thường + bộ đếm `histVersion` (không tạo lại mảng mỗi tick).
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import * as api from './api.js';
-import { loadPref } from './prefs.svelte.js';
+import { loadPref, prefs } from './prefs.svelte.js';
 import { toasts, summarize } from './toasts.svelte.js';
 import { START_LABELS, errText, CRITICAL } from './format.js';
 import { t } from './i18n.svelte.js';
 
 const HIST_MS = 60 * 60 * 1000;
-/** Nguồn hiện mặc định ở trang Khởi động. */
+/** Bộ nguồn "như Task Manager" (mặc định của app). Mặc định của NGƯỜI DÙNG: `prefs.startupKinds` (Cài đặt → Các trang). */
 export const DEFAULT_KINDS = ['Run', 'Folder'];
 const isAutoMode = (m) => m === 'auto' || m === 'delayed';
 
@@ -60,7 +60,7 @@ class Store {
   focus = $state(null);
   // Bộ lọc trang Khởi động: tab bật/tắt + các nguồn đang chọn (mặc định chỉ Registry Run + Thư mục Startup,
   // giống Task Manager; mỗi lần mở app đều về mặc định). kinds rỗng = mọi nguồn.
-  startupUi = $state({ q: '', tab: 'all', kinds: loadPref('ui:startupAll', false) ? [] : [...DEFAULT_KINDS], showMs: false, onlyRunning: false, sort: { key: 'name', desc: false } });
+  startupUi = $state({ q: '', tab: 'all', kinds: [...prefs.startupKinds], showMs: false, onlyRunning: false, sort: { key: 'name', desc: false } });
   // Bộ lọc trang Dịch vụ: tab trạng thái chạy + kiểu khởi động + chỉ bên thứ ba.
   servicesUi = $state({ q: '', tab: 'all', start: '', third: false, sort: { key: 'name', desc: false } });
 

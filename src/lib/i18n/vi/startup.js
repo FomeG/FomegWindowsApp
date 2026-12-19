@@ -24,7 +24,7 @@ export default {
   'startup.chips': 'Nguồn:',
   'startup.all_sources': 'Mọi nguồn',
   'startup.reset': 'Về mặc định',
-  'startup.reset_tip': 'Chỉ Registry Run và Thư mục Startup (giống Task Manager)',
+  'startup.reset_tip': 'Về nguồn mặc định: {list} (đổi trong Cài đặt → Các trang)',
   'startup.count': '{count} mục khởi động, {on} đang bật',
   'startup.count_sources': '· nguồn: {list}',
   'startup.toggle_label': 'Bật/tắt {name}',

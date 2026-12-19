@@ -24,7 +24,7 @@ export default {
   'startup.chips': 'Source:',
   'startup.all_sources': 'All sources',
   'startup.reset': 'Reset to default',
-  'startup.reset_tip': 'Only Registry Run and Startup folder (like Task Manager)',
+  'startup.reset_tip': 'Back to the default sources: {list} (change it in Settings → Pages)',
   'startup.count_one': '{count} startup item, {on} enabled',
   'startup.count_other': '{count} startup items, {on} enabled',
   'startup.count_sources': '· sources: {list}',

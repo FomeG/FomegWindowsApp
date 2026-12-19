@@ -79,8 +79,14 @@ export default {
 
   // Các trang
   'settings.pages.startup': 'Khởi động',
-  'settings.pages.all_sources': 'Hiện mọi nguồn khi mở trang',
-  'settings.pages.all_sources_desc': 'Tắt = như Task Manager: chỉ Registry Run và thư mục Startup. Bật = cả Scheduled Task, dịch vụ, RunOnce, Policy, MSIX.',
+  'settings.pages.sources': 'Nguồn hiện khi mở trang Khởi động',
+  'settings.pages.sources_desc': 'Tích những nguồn bạn muốn thấy mỗi lần mở trang Khởi động. Trên trang vẫn xem được nguồn khác bất cứ lúc nào, và nút "Về mặc định" ở đó đưa về lựa chọn này.',
+  'settings.pages.sources_preset': 'Chọn nhanh',
+  'settings.pages.sources_last': 'Phải còn ít nhất một nguồn',
+  'settings.pages.preset_tm': 'Như Task Manager',
+  'settings.pages.preset_tm_tip': 'Chỉ Registry Run và Thư mục Startup',
+  'settings.pages.preset_all': 'Mọi nguồn',
+  'settings.pages.preset_all_tip': 'Thêm RunOnce / Policy, Scheduled Task, Dịch vụ và App Store (MSIX)',
   'settings.pages.procs': 'Tiến trình',
   'settings.pages.ask_kill': 'Hỏi lại trước khi kết thúc tiến trình',
   'settings.pages.ask_kill_desc': 'Tắt khi bạn đã chọn “Không hỏi lại” trong popup; bật lại ở đây. Tiến trình hệ thống quan trọng luôn bị chặn.',

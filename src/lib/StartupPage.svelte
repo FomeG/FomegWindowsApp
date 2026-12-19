@@ -3,7 +3,8 @@
   // mặc định chỉ Registry Run + Thư mục Startup), bảng gọn + ngăn chi tiết dùng chung bên phải.
   // Chọn: bấm dòng = chọn 1 (ngăn chi tiết hiện mục đó), Ctrl/Shift/ô tích = chọn nhiều -> thanh thao tác hàng loạt.
   import { untrack, tick } from 'svelte';
-  import { store, DEFAULT_KINDS } from './store.svelte.js';
+  import { store } from './store.svelte.js';
+  import { prefs } from './prefs.svelte.js';
   import { KIND_LABELS, KIND_ORDER, SCOPE_LABELS, collator, haystack, scopeOf } from './format.js';
   import { InspState } from './inspector.svelte.js';
   import SplitView from './SplitView.svelte';
@@ -38,7 +39,9 @@
   const isRunning = (it) => (store.ramSnap.get(it.id) || 0) >= 0.5;
   const kindSet = $derived(new Set(ui.kinds));
   const allKinds = $derived(ui.kinds.length === 0);
-  const isDefault = $derived(ui.kinds.length === DEFAULT_KINDS.length && DEFAULT_KINDS.every((k) => kindSet.has(k)));
+  // mặc định = lựa chọn của người dùng trong Cài đặt → Các trang ([] = mọi nguồn)
+  const defKinds = $derived(prefs.startupKinds);
+  const isDefault = $derived(ui.kinds.length === defKinds.length && defKinds.every((k) => kindSet.has(k)));
 
   // lọc chung (tìm, Microsoft, đang chạy) -> đếm theo nguồn; rồi lọc nguồn -> đếm theo tab; rồi lọc tab
   const base = $derived.by(() => {
@@ -153,7 +156,7 @@
         </button>
       {/each}
       {#if !isDefault}
-        <button type="button" class="btn sm ghost" onclick={() => (ui.kinds = [...DEFAULT_KINDS])} title={t('startup.reset_tip')}>{t('startup.reset')}</button>
+        <button type="button" class="btn sm ghost" onclick={() => (ui.kinds = [...defKinds])} title={t('startup.reset_tip', { list: defKinds.length ? defKinds.map((k) => KIND_LABELS[k]).join(', ') : t('startup.all_sources') })}>{t('startup.reset')}</button>
       {/if}
     </div>
 
