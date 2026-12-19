@@ -9,6 +9,9 @@
 // - Một bản duy nhất: mutex có tên trong phiên (`Local\…`). Mở app lần nữa (vd. từ Start khi app đang ở khay) -> bản
 //   mới báo bản đang chạy hiện cửa sổ (event có tên) rồi thoát ngay. Bản debug dùng tên khác để `tauri dev` chạy được
 //   cạnh bản đã cài. "Mở lại bằng quyền Admin" nhả mutex trước khi mở bản mới (`release` / `reacquire`).
+// - Cửa sổ chính được tạo ẨN (`visible: false` trong tauri.conf.json); mở bình thường thì `setup` hiện nó ngay. Mở cùng
+//   Windows (`--autostart`, core/autostart.rs) thì cửa sổ nằm ẩn ở khay tới khi người dùng mở (giao diện chưa vẽ gì).
+// - Bản `--autostart` mở sau khi app đã chạy thì thoát lặng lẽ, không bật cửa sổ của bản đang chạy lên.
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Arc;
 
@@ -18,6 +21,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 use crate::core::util;
 use crate::state::AppState;
@@ -30,9 +34,28 @@ const WINDOW: &str = "main";
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
 /// Icon khay đã tạo được (không có icon thì không bao giờ ẩn cửa sổ: sẽ không còn cách mở lại).
 static READY: AtomicBool = AtomicBool::new(false);
+/// App được tác vụ đăng nhập mở (`--autostart`).
+static AUTOSTART: AtomicBool = AtomicBool::new(false);
+/// Cửa sổ chính đã hiện ít nhất một lần (main.js chỉ vẽ giao diện từ lúc đó).
+static SHOWN: AtomicBool = AtomicBool::new(false);
 
 pub fn set_close_to_tray(on: bool) {
     CLOSE_TO_TRAY.store(on, Ordering::Relaxed);
+}
+
+/// Ghi lại cách app được mở (gọi đầu `run()`).
+pub fn set_launch(autostart: bool) {
+    AUTOSTART.store(autostart, Ordering::Relaxed);
+}
+
+/// (mở cùng Windows, cửa sổ đã hiện lần nào chưa) – command `launch_info`.
+pub fn launch_state() -> (bool, bool) {
+    (AUTOSTART.load(Ordering::Relaxed), SHOWN.load(Ordering::Relaxed))
+}
+
+/// Icon khay đã tạo được.
+pub fn ready() -> bool {
+    READY.load(Ordering::Relaxed)
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -82,12 +105,14 @@ fn set_visible(app: &AppHandle, visible: bool) {
         st.visible.store(visible, Ordering::Relaxed);
         st.wake();
     }
-    // giao diện: hiện gợi ý một lần sau lần đầu thu xuống khay (xem sys.svelte.js)
+    // giao diện: hiện gợi ý một lần sau lần đầu thu xuống khay (xem sys.svelte.js); mở cùng Windows thì main.js đợi lần
+    // hiện đầu tiên (`hidden: false`) mới vẽ
     let _ = app.emit("tray", serde_json::json!({ "hidden": !visible }));
 }
 
 /// Hiện cửa sổ chính và đưa lên trước (từ icon khay, menu, hoặc khi app được mở lần nữa).
 pub fn show(app: &AppHandle) {
+    SHOWN.store(true, Ordering::Relaxed);
     if let Some(w) = app.get_webview_window(WINDOW) {
         let _ = w.unminimize();
         let _ = w.show();
@@ -144,6 +169,9 @@ fn signal_other() -> bool {
     for _ in 0..20 {
         unsafe {
             if let Ok(h) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) {
+                // bản này là chương trình người dùng vừa mở (đang được quyền lên trước): nhường quyền đó cho bản đang chạy,
+                // để cửa sổ của nó lên trước thật thay vì chỉ nháy trên thanh tác vụ
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let ok = SetEvent(h).is_ok();
                 let _ = CloseHandle(h);
                 return ok;
@@ -156,8 +184,9 @@ fn signal_other() -> bool {
 
 /// Gọi đầu `run()`. false = đã có bản khác đang chạy và nó đã được báo hiện cửa sổ -> bản này thoát ngay.
 /// Không báo được (vd. bản kia chạy quyền cao hơn) thì vẫn chạy tiếp, để người dùng không bị "bấm mà không thấy gì".
-pub fn acquire() -> bool {
-    if take_mutex() == Some(true) && signal_other() {
+/// `autostart` (tác vụ đăng nhập mở): đã có bản chạy thì thoát luôn, KHÔNG bật cửa sổ của nó lên.
+pub fn acquire(autostart: bool) -> bool {
+    if take_mutex() == Some(true) && (autostart || signal_other()) {
         return false;
     }
     unsafe {

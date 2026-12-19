@@ -2,7 +2,7 @@
   // Trang Cài đặt kiểu RustWTM: thanh mục ở trên, mỗi tuỳ chọn một thẻ (icon · tiêu đề + mô tả · điều khiển bên phải).
   // Mỗi dòng phải là một tuỳ chọn thật; cái chưa làm thì để `soon` ("Sắp có", điều khiển bị khoá).
   // Nhãn đều qua t(): bảng tab / phím tắt / lựa chọn là $derived để đổi ngôn ngữ là đổi ngay.
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { store, DEFAULT_KINDS } from './store.svelte.js';
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
   import { ai, PROVIDERS } from './ai.svelte.js';
@@ -126,6 +126,52 @@
     }
     relaunching = false;
   }
+
+  // Chạy app cùng Windows: trạng thái thật đọc từ tác vụ của Windows (core/autostart.rs), không lưu tuỳ chọn ở giao diện.
+  let auto = $state(null);
+  let autoBusy = $state(false);
+  // autostart_get lỗi: công tắc khoá, lỗi + nút Thử lại hiện ở dưới
+  let autoErr = $state('');
+  // bản này không đổi được (không có Admin, bản dev…): công tắc khoá, lý do hiện ở dưới
+  const autoLocked = $derived(!!auto && (auto.state === 'on' ? !auto.can_off : !auto.can_on));
+  // chưa biết trạng thái thật (đang đọc / bản không Admin / đọc lỗi): ghi '–' thay vì "Tắt"
+  const autoUnknown = $derived(!auto || auto.state === 'unknown' || auto.state === 'error');
+  // tác vụ còn đó nhưng không mở được app như ý (bị tắt / bị sửa / hỏng): cho xoá hẳn từ đây
+  const autoRemovable = $derived(!!auto && auto.can_off && ['disabled', 'changed', 'error'].includes(auto.state));
+  async function loadAutostart() {
+    try {
+      auto = await api.autostartGet();
+      autoErr = '';
+    } catch (e) {
+      auto = null;
+      autoErr = errText(e);
+    }
+  }
+  async function setAutostart(on) {
+    autoBusy = true;
+    try {
+      auto = await api.autostartSet(on);
+      if (on) toasts.success(t('settings.win.autostart_on'), [t('settings.win.autostart_on_hint')]);
+      else toasts.success(t('settings.win.autostart_off'));
+      if (store.loaded) store.scan(); // trang Khởi động thấy ngay tác vụ mới / đã xoá
+    } catch (e) {
+      toasts.error(t('settings.win.autostart_err'), [errText(e)]);
+      await loadAutostart(); // về đúng trạng thái thật
+    } finally {
+      autoBusy = false;
+    }
+  }
+  function autostartWhy(a) {
+    if (a.reason === 'dev') return t('settings.win.autostart_why_dev');
+    if (a.reason === 'not_admin') return t('settings.win.autostart_why_admin');
+    if (a.reason === 'other_user') return t('settings.win.autostart_why_user');
+    if (a.reason === 'insecure_path') return t('settings.win.autostart_why_path', { path: a.exe });
+    return '';
+  }
+  // đọc lại mỗi lần mở mục Windows: tác vụ có thể vừa bị tắt / sửa ở trang Khởi động hay Task Scheduler
+  $effect(() => {
+    if (tab === 'win') untrack(loadAutostart);
+  });
 
   const day = (ms) => (ms > 0 ? new Date(ms).toLocaleDateString(i18n.intl) : '–');
   const dayTime = (ms) => (ms > 0 ? new Date(ms).toLocaleString(i18n.intl, { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : '–');
@@ -324,7 +370,25 @@
             {/if}
           {/if}
         </OptionRow>
-        <OptionRow glyph="power" title={t('settings.win.autostart')} desc={t('settings.win.autostart_desc')} soon on={false} />
+        {#snippet autoBelow()}
+          {#if autoErr}<span class="small warn-text">{t('settings.win.autostart_load_err')}: {autoErr}</span>
+          {:else}
+            {#if auto?.state === 'error'}<span class="small warn-text">{auto.error}</span>{/if}
+            {#if autoLocked}<span class="small warn-text">{autostartWhy(auto)}</span>
+            {:else if auto?.state === 'disabled'}<span class="small warn-text">{t('settings.win.autostart_disabled')}</span>
+            {:else if auto?.state === 'changed'}<span class="small warn-text">{t('settings.win.autostart_changed', { target: auto.target || '–' })}</span>
+            {:else if auto?.state === 'error'}<span class="small warn-text">{t('settings.win.autostart_broken')}</span>{/if}
+          {/if}
+          {#if autoErr || autoRemovable}
+            <span class="opt-actions">
+              {#if autoErr}<button type="button" class="btn xs" onclick={loadAutostart}>{t('settings.retry')}</button>{/if}
+              {#if autoRemovable}<button type="button" class="btn xs" disabled={autoBusy} title={t('settings.win.autostart_remove_tip')} onclick={() => setAutostart(false)}>{t('settings.win.autostart_remove')}</button>{/if}
+            </span>
+          {/if}
+        {/snippet}
+        <OptionRow glyph="power" title={t('settings.win.autostart')} desc={t('settings.win.autostart_desc')}
+          on={auto?.state === 'on'} stateLabel={autoUnknown ? '–' : ''} pending={autoBusy} disabled={!auto || autoLocked}
+          onchange={setAutostart} below={autoBelow} />
       {:else if tab === 'keys'}
         {#each KEYS as [group, rows], gi (gi)}
           <h2 class="opt-group">{group}</h2>

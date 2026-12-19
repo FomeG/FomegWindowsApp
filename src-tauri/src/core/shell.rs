@@ -249,30 +249,63 @@ pub fn exists(path: &str) -> bool {
     std::path::Path::new(path).symlink_metadata().is_ok()
 }
 
-/// Mở URL hoặc công cụ hệ thống (services.msc…).
-/// URL đi qua explorer.exe để trình duyệt chạy với quyền thường (app chạy quyền Admin thì
-/// ShellExecute trực tiếp sẽ mở trình duyệt với quyền Admin).
-pub fn open_target(target: &str) -> Result<(), String> {
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+/// Mở thư mục trong Explorer: `<thư mục Windows>\explorer.exe <thư mục>` giao cho Explorer đang chạy (quyền thường).
+/// KHÔNG dùng ShellExecute: app chạy quyền Admin thì Windows tra lệnh "open" của thư mục trong HKCR gộp cả
+/// `HKCU\Software\Classes` (tài khoản thường sửa được) và chạy lệnh đó với quyền Admin.
+pub fn open_folder(path: &str) -> Result<(), String> {
+    explorer(path)
+}
+
+fn explorer(arg: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    if target.starts_with("http://") || target.starts_with("https://") {
-        let exe = std::path::Path::new(&super::util::windir()).join("explorer.exe");
-        std::process::Command::new(exe)
-            .arg(target)
-            .creation_flags(0x0000_0008) // DETACHED_PROCESS
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| tr!("shell.err.open", target = target, e = e))
-    } else {
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        let file = super::util::wide(target);
-        let r = unsafe { ShellExecuteW(None, windows::core::w!("open"), PCWSTR(file.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-        // ShellExecuteW trả về > 32 khi thành công
-        if r.0 as isize > 32 {
-            Ok(())
-        } else {
-            Err(tr!("shell.err.open_code", target = target, code = r.0 as isize))
+    let exe = std::path::Path::new(&super::util::windir()).join("explorer.exe");
+    std::process::Command::new(exe)
+        .arg(arg)
+        .creation_flags(DETACHED_PROCESS)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| tr!("shell.err.open", target = arg, e = e))
+}
+
+/// Công cụ quản trị của Windows (`open_tool`, trang Dịch vụ, lối tắt ở Tổng quan). Mở bằng đường dẫn tuyệt đối trong
+/// System32, không qua ShellExecute (lệnh mở `.msc` của tài khoản trong `HKCU\Software\Classes\mscfile` không được dùng).
+pub fn open_tool(name: &str) -> Result<(), String> {
+    match name {
+        "services" => open_msc("services.msc"),
+        "tasks" => open_msc("taskschd.msc"),
+        "startup_folder" => {
+            let dir = super::folders::known_folder(&windows::Win32::UI::Shell::FOLDERID_Startup)
+                .filter(|d| !d.is_empty())
+                .ok_or_else(|| tr!("shell.err.open", target = "shell:startup", e = tr!("shell.err.not_found")))?;
+            open_folder(&dir)
         }
+        _ => Err(tr!("app.err.bad_tool")),
     }
+}
+
+/// `<System32>\mmc.exe "<System32>\<file>"`, thư mục làm việc = System32 (không nạp gì từ thư mục hiện tại của app).
+fn open_msc(file: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let sys = super::util::system_dir();
+    std::process::Command::new(sys.join("mmc.exe"))
+        .arg(sys.join(file))
+        .current_dir(&sys)
+        .creation_flags(DETACHED_PROCESS)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| tr!("shell.err.open", target = file, e = e))
+}
+
+/// Mở URL http/https trong trình duyệt mặc định, qua explorer.exe để trình duyệt chạy với quyền thường (app chạy quyền
+/// Admin mà ShellExecute trực tiếp thì trình duyệt cũng chạy quyền Admin). Chỉ nhận URL: thư mục dùng `open_folder`,
+/// công cụ Windows dùng `open_tool` – không còn gì của app mở qua ShellExecute "open".
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(tr!("shell.err.open", target = url, e = "URL"));
+    }
+    explorer(url)
 }
 
 #[cfg(test)]
@@ -310,6 +343,16 @@ verbs: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "rename"), "Đổi tên phải bị bỏ");
         drop(menu);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_helpers_refuse_what_they_do_not_handle() {
+        // không chạy gì: chỉ các nhánh bị từ chối trước khi mở chương trình
+        assert!(open_url(r"C:\Windows").is_err(), "đường dẫn không phải URL");
+        assert!(open_url("shell:startup").is_err());
+        assert!(open_url("file:///C:/Windows").is_err());
+        assert!(open_tool("cmd").is_err(), "công cụ ngoài danh sách");
+        assert!(open_tool("").is_err());
     }
 
     #[test]

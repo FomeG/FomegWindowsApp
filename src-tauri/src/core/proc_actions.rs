@@ -694,7 +694,8 @@ impl Identity {
     }
 }
 
-fn shell_pid() -> Option<u32> {
+/// PID của Explorer đang giữ màn hình nền (cửa sổ shell); dùng cả ở autostart.rs.
+pub(crate) fn shell_pid() -> Option<u32> {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid)) };
     (pid != 0).then_some(pid)

@@ -12,7 +12,8 @@ use super::util::{from_wide_buf, wide};
 use super::Item;
 use crate::tr;
 
-fn known_folder(id: &GUID) -> Option<String> {
+/// Đường dẫn của một known folder (Startup, Program Files…); None khi không có.
+pub(crate) fn known_folder(id: &GUID) -> Option<String> {
     unsafe {
         let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let s = p.to_string().ok();

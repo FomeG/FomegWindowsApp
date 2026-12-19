@@ -3,11 +3,12 @@
   // Khung hẹp (< 520 px, vd. panel trợ lý) thì điều khiển xuống dưới chữ.
   // Có `on` mà không có children = công tắc kèm chữ "Bật/Tắt".
   // `below` = phần phụ dưới chữ (trạng thái, nút nhỏ…). `soon` = chưa làm: nhãn "Sắp có" + công tắc bị khoá.
+  // `stateLabel` = chữ thay cho "Bật/Tắt" khi chưa biết trạng thái thật (vd. '–' lúc đang đọc / không đọc được).
   import Glyph from './Glyph.svelte';
   import Toggle from './Toggle.svelte';
   import { t } from './i18n.svelte.js';
 
-  let { glyph = 'settings', title, desc = '', on, pending = false, disabled = false, onchange, children, below, wide = false, soon = false } = $props();
+  let { glyph = 'settings', title, desc = '', on, pending = false, disabled = false, onchange, children, below, wide = false, soon = false, stateLabel = '' } = $props();
 </script>
 
 <div class="opt-row" class:wide class:is-soon={soon}>
@@ -21,7 +22,7 @@
     {#if children}
       {@render children()}
     {:else if on !== undefined}
-      <span class="opt-state">{on ? t('shell.opt.on') : t('shell.opt.off')}</span>
+      <span class="opt-state" class:faint={!!stateLabel}>{stateLabel || (on ? t('shell.opt.on') : t('shell.opt.off'))}</span>
       <Toggle {on} {pending} disabled={disabled || soon} label={title} title={soon ? t('shell.opt.soon') : disabled ? t('shell.opt.locked') : ''} {onchange} />
     {/if}
   </div>

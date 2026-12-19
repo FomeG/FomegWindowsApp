@@ -6,9 +6,13 @@ use std::sync::{LazyLock, Mutex};
 use crate::tr;
 
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{ERROR_INVALID_DRIVE, ERROR_NOT_READY, GENERIC_WRITE};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_INVALID_DRIVE, ERROR_NOT_READY, GENERIC_WRITE, HANDLE, HLOCAL};
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::{GetTokenInformation, IsValidSid, TokenUser, PSID, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -42,8 +46,32 @@ pub fn expand_env(s: &str) -> String {
     }
 }
 
+/// Thư mục Windows thật theo API (GetSystemWindowsDirectoryW); None khi API lỗi.
+pub fn system_windows_dir() -> Option<String> {
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Thư mục Windows (nhớ sẵn). Đọc từ API, KHÔNG từ biến `windir`: tài khoản thường sửa được biến đó (HKCU\Environment)
+/// mà app chạy quyền Admin dùng thư mục này để mở explorer.exe.
 pub fn windir() -> String {
-    std::env::var("windir").unwrap_or_else(|_| r"C:\Windows".into())
+    static DIR: LazyLock<String> = LazyLock::new(|| system_windows_dir().unwrap_or_else(|| r"C:\Windows".into()));
+    DIR.clone()
+}
+
+/// System32 thật (GetSystemDirectoryW, nhớ sẵn): mở mmc.exe / *.msc bằng đường dẫn tuyệt đối.
+pub fn system_dir() -> PathBuf {
+    static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+        let mut buf = [0u16; 260];
+        let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+        if n > 0 && n < buf.len() {
+            PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+        } else {
+            Path::new(&windir()).join("System32")
+        }
+    });
+    DIR.clone()
 }
 
 /// Tách đường dẫn file thực thi từ một dòng lệnh (giống Get-ExePath trong bản cũ).
@@ -357,6 +385,50 @@ pub fn log_line(msg: &str) {
     }
 }
 
+/// SID dạng chuỗi ("S-1-5-21-…"); None khi SID không hợp lệ.
+fn sid_string(sid: PSID) -> Option<String> {
+    if sid.0.is_null() || !unsafe { IsValidSid(sid) }.as_bool() {
+        return None;
+    }
+    let mut text = PWSTR::null();
+    unsafe { ConvertSidToStringSidW(sid, &mut text) }.ok()?;
+    // Windows cấp chuỗi bằng LocalAlloc
+    let s = unsafe { text.to_string() }.ok();
+    let _ = unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+    s
+}
+
+/// SID của tài khoản trong một token đã mở với TOKEN_QUERY (người gọi đóng token).
+fn token_user_sid(token: HANDLE) -> Result<String, String> {
+    // bộ đệm căn chỉnh đủ cho TOKEN_USER + SID
+    let mut buf = [0usize; 64];
+    let mut used = 0;
+    unsafe { GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), size_of_val(&buf) as u32, &mut used) }.map_err(|e| win_err(&e))?;
+    let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    sid_string(sid).ok_or_else(|| tr!("common.unknown_error"))
+}
+
+/// SID dạng chuỗi của tài khoản đang chạy tiến trình này.
+pub fn current_user_sid() -> Result<String, String> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.map_err(|e| win_err(&e))?;
+    let r = token_user_sid(token);
+    let _ = unsafe { CloseHandle(token) };
+    r
+}
+
+/// SID dạng chuỗi của tài khoản chạy tiến trình `pid`; None khi không mở được tiến trình / token.
+pub fn process_user_sid(pid: u32) -> Option<String> {
+    let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut token = HANDLE::default();
+    let opened = unsafe { OpenProcessToken(p, TOKEN_QUERY, &mut token) };
+    let _ = unsafe { CloseHandle(p) };
+    opened.ok()?;
+    let s = token_user_sid(token).ok();
+    let _ = unsafe { CloseHandle(token) };
+    s
+}
+
 /// Thông báo lỗi Windows dễ hiểu bằng tiếng Việt cho các mã hay gặp.
 pub fn win_err(e: &windows::core::Error) -> String {
     let code = (e.code().0 as u32) & 0xFFFF;
@@ -397,5 +469,23 @@ mod tests {
         assert!(!log_dir_allowed(&Path::new(&win).join("System32")));
         assert!(!log_dir_allowed(&Path::new(&pf).join("Some App")));
         assert!(log_dir_allowed(&std::env::temp_dir().join("fomeg-logs")));
+    }
+
+    #[test]
+    fn user_sid_of_this_process() {
+        let me = current_user_sid().unwrap();
+        assert!(me.starts_with("S-1-5-"), "{me}");
+        assert_eq!(process_user_sid(std::process::id()).as_deref(), Some(me.as_str()));
+        assert_eq!(process_user_sid(0), None, "PID 0 (System Idle) không mở được");
+    }
+
+    #[test]
+    fn windows_folders_come_from_the_api() {
+        let win = PathBuf::from(windir());
+        assert!(win.is_absolute() && win.join("explorer.exe").is_file(), "{win:?}");
+        let sys = system_dir();
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        assert!(lower(&sys).starts_with(lower(&win)) && sys.join("mmc.exe").is_file(), "{sys:?}");
+        assert_eq!(system_windows_dir().as_deref(), Some(windir().as_str()));
     }
 }

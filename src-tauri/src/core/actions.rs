@@ -75,8 +75,13 @@ pub fn open_location(it: &Item) {
         return;
     }
     match it.kind.as_str() {
-        "Task" => spawn("mmc.exe", &["taskschd.msc"]),
-        "Service" | "Svc" => spawn("mmc.exe", &["services.msc"]),
+        // mmc + .msc bằng đường dẫn tuyệt đối trong System32 (không lấy .msc từ thư mục hiện tại của app)
+        "Task" => {
+            let _ = super::shell::open_tool("tasks");
+        }
+        "Service" | "Svc" => {
+            let _ = super::shell::open_tool("services");
+        }
         "Folder" => spawn("explorer.exe", &[&it.key3]),
         "Run" => {
             registry::set_regedit_last_key(&it.key3);

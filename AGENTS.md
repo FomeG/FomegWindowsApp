@@ -42,7 +42,7 @@ cargo test --release --test scan exe_path_parsing   # single test
 
 ## Where things are
 
-- Backend `src-tauri/src/`: `lib.rs` (setup + handler list), `commands.rs` (every Tauri command), `state.rs` (`AppState`, RAM matchers, 1 h history), `monitor.rs` (the single sampling thread), `tray.rs`, `update.rs`, and `core/`, one module per feature (`scan`, `actions`, `procs`, `metrics`, `gpu`, `du` + `du/mft`, `cleanup`, `apps`, `leftovers`, `usage`, `env_vars`, `ports`, `ai`, `agent_tools`, `mcp`, `agent_pipe`, `shell`, `i18n`…).
+- Backend `src-tauri/src/`: `lib.rs` (setup + handler list), `commands.rs` (every Tauri command), `state.rs` (`AppState`, RAM matchers, 1 h history), `monitor.rs` (the single sampling thread), `tray.rs`, `update.rs`, and `core/`, one module per feature (`scan`, `actions`, `procs`, `metrics`, `gpu`, `du` + `du/mft`, `cleanup`, `apps`, `leftovers`, `usage`, `env_vars`, `ports`, `ai`, `agent_tools`, `mcp`, `agent_pipe`, `autostart`, `shell`, `i18n`…).
 - Frontend `src/lib/`: `App.svelte` (lazy `PAGES` map), per page a `*Page.svelte` + `*Inspector.svelte` + `*.svelte.js` store, `api.js` (every backend call), shared components (see `docs/design-system.md`).
 
 ## Rules

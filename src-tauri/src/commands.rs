@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::core::{actions, ai, apps, cleanup, gpu, icons, metrics, proc_actions, registry, scan, util, Item, ScanResult};
+use crate::core::{actions, ai, apps, autostart, cleanup, gpu, icons, metrics, proc_actions, registry, scan, util, Item, ScanResult};
 use crate::state::{AppState, MetricsHistory};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -155,7 +155,8 @@ pub async fn apps_open(id: String, what: String) -> Result<(), String> {
     blocking(move || {
         let a = apps::find(&id).ok_or_else(|| tr!("apps.err.gone"))?;
         match what.as_str() {
-            "folder" if !a.location.is_empty() && shell::exists(&a.location) => shell::open_target(&a.location),
+            // explorer.exe, không ShellExecute (lệnh mở thư mục trong HKCU\Software\Classes không chạy quyền Admin)
+            "folder" if !a.location.is_empty() && shell::exists(&a.location) => shell::open_folder(&a.location),
             "folder" => Err(tr!("apps.err.no_folder")),
             "registry" if a.kind == "win32" => {
                 registry::set_regedit_last_key(&a.key);
@@ -186,7 +187,8 @@ pub async fn scan(state: St<'_>) -> Result<ScanResult, String> {
             r.services.len(),
             r.services.iter().filter(|s| s.state == "running").count()
         );
-        let names: Vec<&str> = third.iter().take(25).map(|i| i.name.as_str()).collect();
+        // tên gửi cho model (<system_snapshot>): tác vụ chạy cùng Windows của app không kèm SID
+        let names: Vec<String> = third.iter().take(25).map(|i| autostart::model_name(i)).collect();
         if !names.is_empty() {
             sum.push_str(&format!("Mục khởi động bên thứ ba đang bật: {}.\n", names.join(", ")));
         }
@@ -437,6 +439,32 @@ pub fn set_locale(app: AppHandle, locale: String) {
 #[tauri::command]
 pub fn set_close_to_tray(on: bool) {
     crate::tray::set_close_to_tray(on);
+}
+
+#[derive(Serialize)]
+pub struct LaunchInfo {
+    autostart: bool,
+    hidden: bool,
+}
+
+/// App được mở cùng Windows (`--autostart`) / cửa sổ chưa hiện lần nào. main.js hỏi trước khi vẽ giao diện: còn ẩn thì
+/// đợi sự kiện `tray { hidden: false }`. Chỉ đọc hai cờ nên là command đồng bộ.
+#[tauri::command]
+pub fn launch_info() -> LaunchInfo {
+    let (autostart, shown) = crate::tray::launch_state();
+    LaunchInfo { autostart, hidden: !shown }
+}
+
+/// "Chạy app cùng Windows" (Cài đặt → Windows): đọc lại tác vụ đăng nhập của tài khoản này (COM, vài ms).
+#[tauri::command]
+pub async fn autostart_get() -> Result<autostart::Info, String> {
+    blocking(autostart::get).await?
+}
+
+/// Tạo (true) / xoá (false) tác vụ đăng nhập; trả trạng thái đọc lại.
+#[tauri::command]
+pub async fn autostart_set(on: bool) -> Result<autostart::Info, String> {
+    blocking(move || autostart::set(on)).await?
 }
 
 /// Chu kỳ lấy mẫu khi cửa sổ ẩn: 5 s (mặc định), 15 s, 60 s hoặc 0 = không lấy mẫu (lịch sử có khoảng trống).
@@ -1224,16 +1252,14 @@ pub async fn open_port(port: u16) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || crate::core::ports::open_local(port)).await.map_err(|e| e.to_string())?
 }
 
-/// Mở công cụ quản trị của Windows. Chỉ nhận tên trong danh sách cho phép.
+/// Mở công cụ quản trị của Windows (services / tasks / startup_folder). Chỉ nhận tên trong danh sách cho phép; mở bằng
+/// đường dẫn tuyệt đối, không qua ShellExecute (shell::open_tool).
 #[tauri::command]
 pub async fn open_tool(name: String) -> Result<(), String> {
-    let target = match name.as_str() {
-        "services" => "services.msc",
-        "tasks" => "taskschd.msc",
-        "startup_folder" => "shell:startup",
-        _ => return Err(tr!("app.err.bad_tool")),
-    };
-    tauri::async_runtime::spawn_blocking(move || crate::core::shell::open_target(target)).await.map_err(|e| e.to_string())?
+    if !matches!(name.as_str(), "services" | "tasks" | "startup_folder") {
+        return Err(tr!("app.err.bad_tool"));
+    }
+    blocking(move || shell::open_tool(&name)).await?
 }
 
 /// Dữ liệu chỉ app có, cho bộ tool của trợ lý (lịch sử hiệu năng, kết quả quét ổ đĩa / dọn dẹp).

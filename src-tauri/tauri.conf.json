@@ -21,6 +21,7 @@
         "minWidth": 960,
         "minHeight": 600,
         "center": true,
+        "visible": false,
         "backgroundColor": "#1b1b1f"
       }
     ],

@@ -102,6 +102,7 @@ export default {
   'startup.insp.copied_command': 'Đã sao chép lệnh',
   'startup.insp.copied_path': 'Đã sao chép đường dẫn',
   'startup.insp.copy_failed': 'Không sao chép được',
+  'startup.insp.own_task': 'Đây là tác vụ “Chạy app cùng Windows” của chính app này. Tắt ở đây thì app không tự mở khi đăng nhập nữa; bật lại hoặc xoá hẳn ở Cài đặt → Windows.',
   'startup.loc.run_key': 'Khoá Run',
   'startup.loc.value_name': 'Tên giá trị',
   'startup.loc.approved_key': 'Khoá StartupApproved',

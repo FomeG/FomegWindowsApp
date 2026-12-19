@@ -170,7 +170,7 @@ impl<'a> Toolbox<'a> {
             tool("app_folders", "Folders that belong to ONE installed app (install folder + data folders in AppData, ProgramData, Program Files, profile dot-folders found by the app's name / exe / publisher), measured, with folders also used by another installed app marked shared. Use it before advising to uninstall, or to say what stays after uninstalling.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Part of the app name as listed by installed_apps" } }, "required": ["name"] })),
             tool("leftovers", "What uninstalled apps left behind: folders of apps that were removed (the app remembers apps it saw before), data of Store apps that are no longer installed, and WindowsApps folders no longer used by this account (packages of other accounts, old versions, orphans – those are only reported). Measured sizes. Folders can be proposed for deletion in an `xoa` block. Takes up to ~15 s.", none()),
             tool("environment_variables", "Windows environment variables of the user and of the system, read from the registry like the Environment Variables dialog: raw value (with %VAR% unexpanded) and its expansion, REG_EXPAND_SZ, list variables (Path, PSModulePath, PATHEXT…) split into entries marked missing folder / duplicate / already in the system variable, effective PATH length. Values of variables whose name looks secret (KEY, TOKEN, PASSWORD…) are hidden – never ask for them. Changes are proposed in a `bien_moi_truong` block, never made by you.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Only variables whose name contains this (e.g. path)" } } })),
-            tool("app_info", "This app: version, running as administrator or not, update interval.", none()),
+            tool("app_info", "This app: version, running as administrator or not, update interval, and whether it starts with Windows (its logon task).", none()),
         ]
     }
 
@@ -220,7 +220,11 @@ impl<'a> Toolbox<'a> {
             }
             "leftovers" => Ok(crate::core::leftovers::ai_report(&crate::core::leftovers::scan())),
             "environment_variables" => Ok(crate::core::env_vars::ai_report(arg_str(args, "name"))),
-            "app_info" => Ok(self.app.map(|a| a.app_info()).unwrap_or_else(|| format!("Vietnamese's Ultimate W App {} (MCP, app chưa mở) · Admin: {}", env!("CARGO_PKG_VERSION"), yes(crate::is_elevated())))),
+            "app_info" => {
+                let base = self.app.map(|a| a.app_info()).unwrap_or_else(|| format!("Vietnamese's Ultimate W App {} (MCP, app chưa mở) · Admin: {}", env!("CARGO_PKG_VERSION"), yes(crate::is_elevated())));
+                // một chỗ cho trợ lý trong app, MCP qua pipe và MCP chạy riêng (AppData::app_info còn trả lời `ping`, phải rẻ)
+                Ok(format!("{base} · chạy cùng Windows: {}", crate::core::autostart::summary()))
+            }
             _ => Err(format!("Không có tool `{name}`.")),
         }?;
         // biến môi trường gửi ĐỦ (Path người dùng phải so với Path hệ thống; bị cắt là model đề xuất sai)
@@ -421,7 +425,7 @@ impl<'a> Toolbox<'a> {
         if !svcs.is_empty() {
             let _ = writeln!(s, "Chạy dịch vụ: {}", svcs.join(", "));
         }
-        let starts: Vec<String> = scan.startup.iter().filter(|x| !exe.is_empty() && x.file_path.to_lowercase() == exe).map(|x| format!("{} [{}{}]", x.name, x.source, if x.on { "" } else { ", đang tắt" })).collect();
+        let starts: Vec<String> = scan.startup.iter().filter(|x| !exe.is_empty() && x.file_path.to_lowercase() == exe).map(|x| format!("{} [{}{}]", crate::core::autostart::model_name(x), x.source, if x.on { "" } else { ", đang tắt" })).collect();
         if !starts.is_empty() {
             let _ = writeln!(s, "Khởi động cùng Windows qua: {}", starts.join("; "));
         }
@@ -500,7 +504,9 @@ impl<'a> Toolbox<'a> {
         let u = crate::core::usage::get();
         let mut s = format!("{} mục khởi động ({on} đang bật){}. Cột: tên · bật/tắt · nguồn · nhà phát hành · lệnh · chạy lần cuối (Windows ghi nhận)\n", list.len(), if ms { "" } else { ", không tính mục của Microsoft" });
         for x in list.iter().take(120) {
-            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}", x.name, if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), if cmd { redact(&x.command) } else { x.file_path.clone() }, last_run(&u, &x.file_path));
+            // tên tác vụ chạy cùng Windows của app chứa SID của người dùng: không gửi cho model
+            let own = if crate::core::autostart::is_own_task(x) { " · tác vụ chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
+            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", crate::core::autostart::model_name(x), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), if cmd { redact(&x.command) } else { x.file_path.clone() }, last_run(&u, &x.file_path));
         }
         Ok(s)
     }

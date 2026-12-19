@@ -36,6 +36,31 @@ app.tray.show:
 app.tray.quit:
   vi: 'Thoát'
   en: 'Quit'
+# Chạy app cùng Windows (core/autostart.rs). Mô tả tác vụ hiện trong Task Scheduler, viết theo ngôn ngữ lúc bật.
+app.autostart.task_desc:
+  vi: 'Vietnamese''s Ultimate W App: tự mở app (ẩn ở khay hệ thống) khi bạn đăng nhập Windows. Bật/tắt trong app: Cài đặt → Windows → Chạy app cùng Windows.'
+  en: 'Vietnamese''s Ultimate W App: starts the app (hidden in the system tray) when you sign in to Windows. Turn it on or off in the app: Settings → Windows → Start the app with Windows.'
+app.err.autostart_dev:
+  vi: 'Bản dev không chạy cùng Windows được. Hãy dùng bản cài đặt.'
+  en: 'Dev builds can’t start with Windows. Use the installed app.'
+app.err.autostart_other_user:
+  vi: 'App đang chạy bằng tài khoản khác với tài khoản đang đăng nhập Windows nên không tạo được tác vụ chạy cùng Windows.'
+  en: 'The app runs under a different account than the one signed in to Windows, so the start-with-Windows task can’t be created.'
+app.err.autostart_insecure:
+  vi: 'Chỉ bản cài trong Program Files mới chạy cùng Windows được. App đang chạy từ %{path} (thư mục khác hoặc qua liên kết thư mục); mở bằng quyền Admin không hỏi UAC từ đó không an toàn.'
+  en: 'Only the copy installed in Program Files can start with Windows. This one runs from %{path} (another folder, or through a folder link), and starting it as administrator without UAC from there isn’t safe.'
+app.err.autostart_create:
+  vi: 'Không tạo được tác vụ chạy cùng Windows: %{e}'
+  en: 'Could not create the start-with-Windows task: %{e}'
+app.err.autostart_remove:
+  vi: 'Không xoá được tác vụ chạy cùng Windows: %{e}'
+  en: 'Could not remove the start-with-Windows task: %{e}'
+app.err.autostart_read:
+  vi: 'Không đọc được tác vụ chạy cùng Windows: %{e}'
+  en: 'Could not read the start-with-Windows task: %{e}'
+app.err.autostart_verify:
+  vi: 'Đã tạo tác vụ nhưng đọc lại không khớp. Hãy thử lại hoặc xem trong Task Scheduler.'
+  en: 'The task was created but doesn’t read back as expected. Try again or check it in Task Scheduler.'
 app.err.bad_tool:
   vi: 'Công cụ không được hỗ trợ'
   en: 'Unsupported tool'

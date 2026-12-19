@@ -64,6 +64,14 @@ export const setIdleInterval = (ms) => call('set_idle_interval', { ms });
 export const setLocale = (locale) => call('set_locale', { locale });
 /** Nút đóng (X) thu cửa sổ xuống khay hệ thống thay vì thoát. Sự kiện 'tray' { hidden } khi ẩn / hiện từ khay. */
 export const setCloseToTray = (on) => call('set_close_to_tray', { on });
+/** { autostart, hidden }: mở bởi tác vụ đăng nhập / cửa sổ chưa hiện lần nào (main.js đợi 'tray' { hidden: false } rồi mới vẽ). */
+export const launchInfo = () => call('launch_info');
+
+// ---------- Chạy app cùng Windows (core/autostart.rs, docs/contract-v2.md "Autostart") ----------
+/** { state: 'off'|'on'|'disabled'|'changed'|'unknown'|'error', can_on, can_off, reason: ''|'dev'|'not_admin'|'other_user'|'insecure_path', task, target, exe, error } – `error` = lỗi đọc khi state 'error' */
+export const autostartGet = () => call('autostart_get');
+/** Tạo (true) / xoá (false) tác vụ đăng nhập; trả trạng thái đọc lại như autostartGet. */
+export const autostartSet = (on) => call('autostart_set', { on });
 
 // ---------- tự cập nhật (src-tauri/src/update.rs) ----------
 /** { enabled, version, repo } – enabled = false ở bản tự build */

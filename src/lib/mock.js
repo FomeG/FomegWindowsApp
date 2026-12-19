@@ -465,6 +465,17 @@ export function createMockBackend() {
     data_dir: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app',
   };
   const LOG_DEFAULT = settings.log_dir;
+  // Chạy app cùng Windows (core/autostart.rs): `?noadmin` xem trạng thái bị khoá
+  const autostart = {
+    state: settings.is_admin ? 'off' : 'unknown', // bản không Admin không đọc được tác vụ
+    error: '',
+    can_on: settings.is_admin,
+    can_off: settings.is_admin,
+    reason: settings.is_admin ? '' : 'not_admin',
+    task: '\\fomeg-windows-app\\Autostart-S-1-5-21-1004336348-1177238915-682003330-1001',
+    target: '',
+    exe: 'C:\\Program Files\\Vietnamese’s Ultimate W App\\fomeg-windows-app.exe',
+  };
   const TOTAL = 16 * GB;
   let used = 9.2 * GB;
 
@@ -635,6 +646,16 @@ export function createMockBackend() {
     async open_location({ item }) { await sleep(120); console.info('[mock] open_location', item?.file_path || item?.key1); return null; },
     async get_settings() { await sleep(60); return { ...settings }; },
     async set_restart_apps({ on }) { await sleep(jitter(250)); settings.restart_apps = !!on; return null; },
+    async autostart_get() { await sleep(40); return { ...autostart }; },
+    async autostart_set({ on }) {
+      await sleep(jitter(300));
+      if (on ? !autostart.can_on : !autostart.can_off) {
+        throw i18n.locale === 'en' ? 'Access denied (run the app as administrator).' : 'Không đủ quyền (cần chạy app với quyền Admin).'; // i18n-ignore
+      }
+      autostart.state = on ? 'on' : 'off';
+      autostart.target = on ? `"${autostart.exe}" --autostart` : '';
+      return { ...autostart };
+    },
     async mcp_info() { await sleep(30); return { path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\fomeg-windows-app-mcp.exe', exists: true, embedded: true }; },
     async set_log_dir({ dir }) {
       await sleep(80);

@@ -33,6 +33,3 @@ shell.pick_folder_title:
 shell.err.open:
   vi: 'Không mở được %{target}: %{e}'
   en: 'Could not open %{target}: %{e}'
-shell.err.open_code:
-  vi: 'Không mở được %{target} (mã %{code})'
-  en: 'Could not open %{target} (code %{code})'

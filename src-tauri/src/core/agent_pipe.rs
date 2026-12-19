@@ -21,12 +21,12 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL};
-use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
-use windows::Win32::Security::{GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT};
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 
 use super::agent_tools::{AppData, Toolbox};
 use super::util::wide;
@@ -59,7 +59,7 @@ pub fn spawn(name: String, app: Arc<dyn AppData + Send + Sync>) {
 }
 
 fn serve(name: &str, app: Arc<dyn AppData + Send + Sync>) -> Result<(), String> {
-    let sddl = format!("D:P(A;;GA;;;SY)(A;;GA;;;{})S:(ML;;NW;;;ME)", user_sid()?);
+    let sddl = format!("D:P(A;;GA;;;SY)(A;;GA;;;{})S:(ML;;NW;;;ME)", super::util::current_user_sid()?);
     let sd = SecurityDescriptor::new(&sddl)?;
     let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0 .0, bInheritHandle: false.into() };
     let wname = wide(name);
@@ -130,25 +130,6 @@ fn client(file: File, app: &dyn AppData) -> std::io::Result<()> {
         out.write_all(b"\n")?;
         out.flush()?;
     }
-}
-
-/// SID dạng chuỗi của tài khoản đang chạy tiến trình này.
-fn user_sid() -> Result<String, String> {
-    let mut token = HANDLE::default();
-    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.map_err(|e| e.to_string())?;
-    let mut buf = [0usize; 64];
-    let mut used = 0;
-    // bộ đệm căn chỉnh đủ cho TOKEN_USER + SID
-    let r = unsafe { GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), size_of_val(&buf) as u32, &mut used) };
-    let _ = unsafe { CloseHandle(token) };
-    r.map_err(|e| e.to_string())?;
-    let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
-    let mut text = PWSTR::null();
-    unsafe { ConvertSidToStringSidW(sid, &mut text) }.map_err(|e| e.to_string())?;
-    // Windows cấp chuỗi bằng LocalAlloc
-    let s = unsafe { text.to_string() }.map_err(|e| e.to_string());
-    let _ = unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
-    s
 }
 
 struct SecurityDescriptor(PSECURITY_DESCRIPTOR);

@@ -6,15 +6,16 @@ use windows::core::{Interface, BSTR};
 use windows::Win32::Foundation::{VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::TaskScheduler::{
-    IExecAction, IRegisteredTask, ITaskFolder, ITaskService, TaskScheduler, TASK_ACTION_EXEC, TASK_ACTION_TYPE,
-    TASK_ENUM_HIDDEN, TASK_TRIGGER_BOOT, TASK_TRIGGER_LOGON, TASK_TRIGGER_TYPE2,
+    IExecAction, IRegisteredTask, ITaskDefinition, ITaskFolder, ITaskService, TaskScheduler, TASK_ACTION_EXEC,
+    TASK_ACTION_TYPE, TASK_ENUM_HIDDEN, TASK_TRIGGER_BOOT, TASK_TRIGGER_LOGON, TASK_TRIGGER_TYPE2,
 };
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4};
 
 use super::util::{exe_path, win_err};
 use super::Item;
 
-fn vi4(i: i32) -> VARIANT {
+/// Chỉ số (VT_I4) cho get_Item của các collection Task Scheduler (bắt đầu từ 1).
+pub(crate) fn vi4(i: i32) -> VARIANT {
     VARIANT {
         Anonymous: VARIANT_0 {
             Anonymous: ManuallyDrop::new(VARIANT_0_0 {
@@ -28,7 +29,8 @@ fn vi4(i: i32) -> VARIANT {
     }
 }
 
-fn connect() -> Result<ITaskService, String> {
+/// Nối Task Scheduler trên luồng gọi (COM MTA; luồng đã là STA thì vẫn dùng được).
+pub(crate) fn connect() -> Result<ITaskService, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let svc: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER).map_err(|e| win_err(&e))?;
@@ -136,9 +138,29 @@ unsafe fn task_item(t: &IRegisteredTask) -> Option<Item> {
         return None;
     }
 
-    let mut cmds: Vec<String> = Vec::new();
-    let mut first_exe = String::new();
-    if let Ok(acts) = def.Actions() {
+    let acts = exec_actions(&def);
+    let first_exe = acts.iter().map(|(p, _)| exe_path(p)).find(|e| !e.is_empty()).unwrap_or_default();
+    let cmds: Vec<String> = acts.iter().map(|(p, a)| format!("{} {}", p, a).trim().to_string()).collect();
+    let enabled = t.Enabled().map(|v| v.as_bool()).unwrap_or(true);
+    Some(Item {
+        kind: "Task".into(),
+        name: name.clone(),
+        source: if at_logon { tr!("startup.src.task_logon") } else { tr!("startup.src.task_schedule") },
+        command: cmds.join(" ; "),
+        file_path: first_exe,
+        key1: folder,
+        key2: name,
+        on: enabled,
+        is_ms: is_ms_path,
+        ..Default::default()
+    })
+}
+
+/// (Path, Arguments) thô của từng hành động "chạy chương trình" có Path, theo thứ tự (dùng cả ở autostart.rs).
+pub(crate) fn exec_actions(def: &ITaskDefinition) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(acts) = def.Actions() else { return out };
         let mut n = 0i32;
         let _ = acts.Count(&mut n);
         for j in 1..=n {
@@ -153,28 +175,12 @@ unsafe fn task_item(t: &IRegisteredTask) -> Option<Item> {
             let _ = ea.Path(&mut p);
             let _ = ea.Arguments(&mut args);
             let p = p.to_string();
-            if p.is_empty() {
-                continue;
+            if !p.is_empty() {
+                out.push((p, args.to_string()));
             }
-            if first_exe.is_empty() {
-                first_exe = exe_path(&p);
-            }
-            cmds.push(format!("{} {}", p, args).trim().to_string());
         }
     }
-    let enabled = t.Enabled().map(|v| v.as_bool()).unwrap_or(true);
-    Some(Item {
-        kind: "Task".into(),
-        name: name.clone(),
-        source: if at_logon { tr!("startup.src.task_logon") } else { tr!("startup.src.task_schedule") },
-        command: cmds.join(" ; "),
-        file_path: first_exe,
-        key1: folder,
-        key2: name,
-        on: enabled,
-        is_ms: is_ms_path,
-        ..Default::default()
-    })
+    out
 }
 
 pub fn set_enabled(folder: &str, name: &str, on: bool) -> Result<(), String> {

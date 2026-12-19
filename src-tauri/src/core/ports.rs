@@ -228,7 +228,7 @@ pub fn open_local(port: u16) -> Result<(), String> {
     if port == 0 {
         return Err(tr!("ports.err.bad_port"));
     }
-    super::shell::open_target(&format!("http://localhost:{port}"))
+    super::shell::open_url(&format!("http://localhost:{port}"))
 }
 
 #[cfg(test)]

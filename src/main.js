@@ -4,6 +4,7 @@ import './v3.css';
 import App from './App.svelte';
 import { i18n, t } from './lib/i18n.svelte.js';
 import { toasts } from './lib/toasts.svelte.js';
+import { prefs } from './lib/prefs.svelte.js';
 import * as api from './lib/api.js';
 
 // Áp dụng theme trước khi mount để tránh nháy màu.
@@ -66,5 +67,24 @@ window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
 // Nạp ngôn ngữ đã chọn (tiếng Anh tải động) trước khi vẽ để không nháy chữ tiếng Việt.
 i18n.onChange = (locale) => api.setLocale(locale).catch(() => {});
 await i18n.init();
+
+// Mở cùng Windows (--autostart, core/autostart.rs): cửa sổ nằm ẩn ở khay. Chưa vẽ giao diện, chưa quét gì cho tới lần đầu
+// cửa sổ hiện (bấm icon khay / menu khay / mở app lần nữa -> sự kiện 'tray' { hidden: false }). Trong lúc chờ chỉ báo backend
+// các tuỳ chọn có tác dụng khi ẩn: nhịp lấy mẫu khi ẩn và nút đóng thu xuống khay (ngôn ngữ menu khay đã gửi trong i18n.init).
+async function waitUntilShown() {
+  try {
+    let shown;
+    const visible = new Promise((r) => (shown = r));
+    const off = await api.listen('tray', (e) => { if (!e?.hidden) shown(); }); // đăng ký TRƯỚC khi hỏi: không lỡ sự kiện
+    const l = await api.launchInfo();
+    if (l?.hidden) {
+      if (prefs.idleMs !== 5000) api.setIdleInterval(prefs.idleMs).catch(() => {});
+      api.setCloseToTray(prefs.trayOnClose).catch(() => {});
+      await visible;
+    }
+    off();
+  } catch {} // lỗi bất kỳ: vẽ ngay như cũ
+}
+await waitUntilShown();
 const app = mount(App, { target: document.getElementById('app') });
 export default app;

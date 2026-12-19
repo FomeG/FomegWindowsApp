@@ -102,6 +102,7 @@ export default {
   'startup.insp.copied_command': 'Command copied',
   'startup.insp.copied_path': 'Path copied',
   'startup.insp.copy_failed': "Couldn't copy",
+  'startup.insp.own_task': 'This is this app’s own “Start the app with Windows” task. Turning it off here stops the app from starting at sign-in; turn it back on or remove it in Settings → Windows.',
   'startup.loc.run_key': 'Run key',
   'startup.loc.value_name': 'Value name',
   'startup.loc.approved_key': 'StartupApproved key',

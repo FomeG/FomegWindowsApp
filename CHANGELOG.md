@@ -13,6 +13,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Widget-based Overview you can customize.** Click "Customize" to add, remove, reorder and resize (Small / Medium / Wide) the widgets: System resources, Quick clean, Drives, Ask the AI assistant, Heaviest startup items, Top processes by RAM, Startup & services, Path, Open ports and Shortcuts (pick the pages, Windows tools and actions you use). There is a "Reset to default" button.
 - **Quick clean from Overview.** "Quick clean…" scans, then lists the safe items with their sizes; you tick and confirm before anything is deleted.
 - **Minimize to the system tray.** Closing the window hides the app in the tray next to the clock and keeps it running; click the icon to reopen, right-click → Quit to exit. Turn it off in Settings → Windows. Starting the app again while it is running shows the existing window instead of opening a second copy.
+- **Start the app with Windows.** Turn it on in Settings → Windows → "Start the app with Windows": each time you sign in, the app starts about 10 seconds later in the system tray, with no window and no UAC prompt; until you open the window it draws no UI and scans nothing. It is a task in Task Scheduler's `fomeg-windows-app` folder (shown on the Startup page under the Scheduled Task source), removed when you turn the option off or uninstall the app. It can only be turned on for the copy installed in Program Files, when the signed-in account is an administrator.
 
 ### Changed
 
@@ -27,6 +28,11 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Long AI replies no longer stutter.** Streamed text is batched and drawn at most about 16 times a second instead of re-drawing the whole reply after every chunk.
 - **The window no longer freezes on disk checks.** Checking a path (e.g. a Path entry on a disconnected network drive), expanding folders during a Disk scan, closing a scan and opening the log no longer run on the window's thread.
 - **The app reopens after updating.** It used to stay closed after an update and had to be started by hand.
+
+### Security
+
+- **The elevated app ignores environment variables that could be abused.** The account's `WEBVIEW2_*`, `COR_*`, `CORECLR_*` and `DOTNET_STARTUP_HOOKS` variables are dropped and `windir` / `SystemRoot` always point to the real Windows folder, so another program can't use these variables to make the app (especially when it starts with Windows without a UAC prompt) run its code as administrator.
+- **Windows tools and folders no longer open through the account's file associations.** Services (services.msc), Task Scheduler, the Startup folder (Services and Startup pages, Overview Shortcuts) and "Open install folder" on the Apps page are started straight from the Windows folder, so a program that changed how the account opens `.msc` files or folders can't use the app to run as administrator.
 
 ## [0.3.1] - 2026-11-27
 

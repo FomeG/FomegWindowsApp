@@ -13,6 +13,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trang Tổng quan dạng widget, tự tuỳ chỉnh được.** Bấm "Tuỳ chỉnh" để thêm, bỏ, đổi thứ tự và đổi cỡ (Nhỏ / Vừa / Rộng) các widget: Tài nguyên máy, Dọn nhanh, Ổ đĩa, Hỏi trợ lý AI, Khởi động tốn RAM nhất, Tiến trình tốn RAM nhất, Khởi động & dịch vụ, Path, Cổng đang mở và Lối tắt (tự chọn trang, công cụ Windows, thao tác hay dùng). Có nút "Về mặc định".
 - **Dọn nhanh từ Tổng quan.** Nút "Dọn nhanh…" quét rồi mở danh sách các mục an toàn kèm dung lượng; bạn tích chọn và xác nhận rồi app mới xoá.
 - **Thu xuống khay hệ thống.** Đóng cửa sổ thì app ẩn xuống khay cạnh đồng hồ và vẫn chạy nền; bấm icon để mở lại, chuột phải → Thoát để tắt hẳn. Tắt được ở Cài đặt → Windows. Mở app lần nữa khi nó đang chạy sẽ hiện lại cửa sổ đang có thay vì mở thêm một bản.
+- **Chạy app cùng Windows.** Bật ở Cài đặt → Windows → "Chạy app cùng Windows": mỗi lần bạn đăng nhập, khoảng 10 giây sau app tự mở ở khay hệ thống, không hiện cửa sổ và không hỏi UAC; chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. Đó là một tác vụ trong thư mục `fomeg-windows-app` của Task Scheduler (thấy ở trang Khởi động, nguồn Scheduled Task), bị xoá khi tắt tuỳ chọn hoặc gỡ app. Chỉ bật được với bản cài trong Program Files, khi tài khoản đang đăng nhập là Admin.
 
 ### Thay đổi
 
@@ -27,6 +28,11 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trợ lý AI trả lời dài không còn giật.** Chữ đang chạy được gom lại và vẽ tối đa khoảng 16 lần mỗi giây thay vì vẽ lại cả câu trả lời sau từng mẩu chữ.
 - **Cửa sổ không còn khựng khi hỏi ổ đĩa.** Kiểm tra đường dẫn (ví dụ mục Path trỏ tới ổ mạng đã ngắt), mở nhánh trong lúc quét Ổ cứng, đóng kết quả quét và mở log không còn chạy trên luồng của cửa sổ.
 - **App tự mở lại sau khi cập nhật.** Trước đây cập nhật xong app đóng hẳn và phải tự mở lại bằng tay.
+
+### Bảo mật
+
+- **App chạy quyền Admin không nhận các biến môi trường có thể bị lợi dụng.** Các biến `WEBVIEW2_*`, `COR_*`, `CORECLR_*`, `DOTNET_STARTUP_HOOKS` của tài khoản bị bỏ qua và `windir` / `SystemRoot` luôn là thư mục Windows thật, để chương trình khác không dùng các biến này khiến app (nhất là khi app tự mở cùng Windows không hỏi UAC) chạy mã của nó với quyền Admin.
+- **Công cụ Windows và thư mục không còn mở qua liên kết tệp của tài khoản.** Dịch vụ (services.msc), Task Scheduler, thư mục Startup (trang Dịch vụ, Khởi động, Lối tắt ở Tổng quan) và "Mở thư mục cài đặt" ở trang Ứng dụng được mở thẳng từ thư mục Windows, nên chương trình đã sửa cách mở tệp `.msc` / thư mục của tài khoản không mượn được app để chạy với quyền Admin.
 
 ## [0.3.1] - 2026-11-27
 

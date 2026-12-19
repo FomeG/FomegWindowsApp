@@ -86,6 +86,8 @@
 .opt-state { font-size: 12px; color: var(--muted); min-width: 24px; text-align: right; }
 .opt-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--green); }
 .opt-text .ai-model-actions { margin-top: 4px; }
+/* nút nhỏ dưới chữ của một tuỳ chọn (Thử lại, Xoá tác vụ…) */
+.opt-text .opt-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .opt-status { display: flex; align-items: center; gap: 6px; }
 @container (max-width: 520px) {
   .opt-row { grid-template-columns: 20px minmax(0, 1fr); align-items: start; }

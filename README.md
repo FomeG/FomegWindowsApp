@@ -187,12 +187,14 @@ Các nhóm cài đặt:
 - **Các trang**: nguồn hiện mặc định ở trang Khởi động, hỏi lại trước khi kết thúc tiến trình, ngưỡng "Lâu không dùng".
 - **Trợ lý AI**: nhà cung cấp, khoá, model, mức suy nghĩ, những gì trợ lý được xem.
 - **Agent (MCP)**: hướng dẫn nối MCP cho từng ứng dụng AI.
-- **Windows**: tuỳ chọn "Tự mở lại app sau khi khởi động lại" của Windows, thu xuống khay hệ thống khi đóng cửa sổ, và trạng thái quyền Admin.
+- **Windows**: tuỳ chọn "Tự mở lại app sau khi khởi động lại" của Windows, thu xuống khay hệ thống khi đóng cửa sổ, trạng thái quyền Admin, và chạy app cùng Windows (mở ẩn ở khay khi đăng nhập, không hỏi UAC).
 - **Phím tắt**: danh sách phím tắt dùng được trong app.
 - **Nhật ký**: mở tệp log, đổi thư mục lưu log.
 - **Thông tin**: phiên bản, tự kiểm tra bản mới, thư mục dữ liệu, cấu hình máy chi tiết (có nút "Sao chép tất cả").
 
 **Khay hệ thống:** bấm nút đóng (X) thì app ẩn xuống khay cạnh đồng hồ và vẫn chạy nền. Bấm vào icon để mở lại cửa sổ; chuột phải vào icon → **Thoát** để tắt hẳn. Nếu muốn nút đóng thoát app như thường, tắt tuỳ chọn "Thu xuống khay hệ thống khi đóng cửa sổ" ở **Cài đặt → Windows**. Mở app lần nữa khi nó đang chạy sẽ hiện lại cửa sổ đang có, không mở thêm bản thứ hai.
+
+**Chạy cùng Windows:** bật "Chạy app cùng Windows" ở **Cài đặt → Windows** thì mỗi lần bạn đăng nhập, khoảng 10 giây sau app tự mở và nằm ở khay hệ thống, không hiện cửa sổ, không hỏi UAC; bấm icon khay để mở. Chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. App tạo một tác vụ `Autostart-…` trong thư mục `fomeg-windows-app` của Task Scheduler (thấy ở trang Khởi động, nguồn Scheduled Task); tắt tuỳ chọn hoặc gỡ app là tác vụ bị xoá (kể cả khi cài lại bằng tay và chọn "Uninstall before installing", hoặc khi gỡ app nhưng bấm Huỷ ở hộp báo app đang chạy: bật lại ở Cài đặt → Windows). Chỉ bật được với bản cài trong Program Files và khi tài khoản đang đăng nhập là Admin.
 
 ## Trợ lý AI
 
@@ -316,7 +318,7 @@ Số đo trên máy thử:
    ```
 
 3. Chạy bộ cài (bộ cài bằng tiếng Anh). Nếu SmartScreen báo "Windows protected your PC", chọn **More info → Run anyway**. Cảnh báo này xuất hiện vì bộ cài chưa có chữ ký Authenticode.
-4. App được cài cho toàn máy vào Program Files, nên cần quyền Admin. Mỗi lần mở app, Windows sẽ hỏi UAC. Đây là bình thường.
+4. App được cài cho toàn máy vào Program Files, nên cần quyền Admin. Mỗi lần mở app, Windows sẽ hỏi UAC. Đây là bình thường (trừ khi bật "Chạy app cùng Windows": lúc đăng nhập app tự mở không hỏi).
 
 ### Cập nhật
 
@@ -344,6 +346,7 @@ Số đo trên máy thử:
 | `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` | Máy chủ MCP do app tự giải nén |
 | `%LOCALAPPDATA%\com.fomeg.windows-app` | Dữ liệu WebView2: chủ đề, ngôn ngữ, tuỳ chọn giao diện |
 | `HKCU\Software\fomeg-windows-app\Disabled` | Mục RunOnce / Policy Run đã tắt được cất ở đây để bật lại được |
+| Task Scheduler `\fomeg-windows-app\Autostart-<SID>` | Chỉ có khi bật "Chạy app cùng Windows"; bị xoá khi tắt tuỳ chọn hoặc gỡ app |
 
 ## Câu hỏi thường gặp
 

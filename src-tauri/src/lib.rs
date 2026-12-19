@@ -10,6 +10,7 @@ mod state;
 mod tray;
 mod update;
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use tauri::Manager;
@@ -42,16 +43,33 @@ pub(crate) fn is_elevated() -> bool {
 pub(crate) static MCP_EXE: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
 
 pub fn run(mcp_exe: &'static [u8]) {
-    let _ = MCP_EXE.set(mcp_exe);
-    // một bản mỗi phiên: app đang chạy (có thể đang ở khay) thì báo nó hiện cửa sổ rồi thoát
-    if !tray::acquire() {
+    // Bản release chạy quyền Admin (tác vụ đăng nhập / mở lại sau cập nhật thì không hỏi UAC): bỏ các biến môi trường của tài
+    // khoản có thể khiến app nạp mã lạ, ghim windir / SystemRoot. Phải là việc đầu tiên, khi chưa có luồng nào.
+    if !cfg!(debug_assertions) {
+        crate::core::autostart::harden_env();
+    }
+    // Bộ gỡ NSIS (hooks.nsh): chỉ xoá tác vụ "Chạy app cùng Windows" của mọi tài khoản rồi thoát (không cửa sổ, không mutex).
+    if std::env::args_os().skip(1).any(|a| a == crate::core::autostart::REMOVE_ARG) {
+        crate::core::autostart::uninstall_cleanup();
         return;
     }
+    let _ = MCP_EXE.set(mcp_exe);
+    // Tác vụ đăng nhập mở app (core/autostart.rs): cửa sổ nằm ẩn ở khay tới khi người dùng mở.
+    let autostart = std::env::args_os().skip(1).any(|a| a == crate::core::autostart::ARG);
+    // một bản mỗi phiên: app đang chạy (có thể đang ở khay) thì báo nó hiện cửa sổ rồi thoát; bản mở cùng Windows thì chỉ thoát
+    if !tray::acquire(autostart) {
+        return;
+    }
+    tray::set_launch(autostart);
     // dữ liệu của tên cũ (QuanLyKhoiDong) -> tên mới; phải trước khi tạo webview
     crate::core::migrate::run();
     // Quyền SeDebugPrivilege giúp đọc thông tin và kết thúc tiến trình của người dùng khác (khi chạy Admin).
     crate::core::proc_actions::enable_debug_privilege();
     let st = Arc::new(state::AppState::new());
+    if autostart {
+        // ẩn ở khay = như thu nhỏ: luồng đo chỉ lấy mẫu nền, không phát sự kiện
+        st.visible.store(false, Ordering::Relaxed);
+    }
     tauri::Builder::default()
         .plugin(update::plugin())
         .manage(st.clone())
@@ -80,6 +98,11 @@ pub fn run(mcp_exe: &'static [u8]) {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title("Vietnamese's Ultimate W App");
             }
+            // Cửa sổ được tạo ẩn (tauri.conf.json `visible: false`). Mở bình thường: hiện ngay. Mở cùng Windows: nằm ở khay,
+            // trừ khi không tạo được icon khay (không thì app chạy mà không có cách nào mở ra).
+            if !autostart || !tray::ready() {
+                tray::show(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -103,6 +126,9 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::set_idle_interval,
             commands::set_locale,
             commands::set_close_to_tray,
+            commands::launch_info,
+            commands::autostart_get,
+            commands::autostart_set,
             commands::relaunch_admin,
             commands::set_visible,
             commands::set_watch,
