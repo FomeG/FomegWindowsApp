@@ -380,12 +380,14 @@ class Store {
     try { await api.openLog(); } catch (e) { toasts.error(t('startup.err.open_log'), [errText(e)]); }
   }
 
-  /** opts: { title, message, okLabel, danger, checkLabel? }. Có checkLabel thì trả về { ok, checked }. */
+  /** opts: { title, message, okLabel, danger, checkLabel?, checked?, checkWarn?, checkDanger? }; message / okLabel có thể là
+   *  hàm (checked) -> chữ (đổi ngay khi tích). checked = giá trị đầu của ô; checkWarn = dòng cảnh báo khi tích; checkDanger =
+   *  nhãn đỏ khi tích. Có checkLabel thì trả về { ok, checked }. */
   confirm(opts) {
     return new Promise((resolve) => {
       this.confirmState = {
         ...opts,
-        checked: false,
+        checked: !!opts.checked,
         resolve: (v) => {
           const checked = !!this.confirmState?.checked;
           this.confirmState = null;

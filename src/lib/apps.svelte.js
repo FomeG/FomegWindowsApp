@@ -42,7 +42,7 @@ class Apps {
   /** thư mục liên quan theo id app: null = đang tìm; relV tăng khi có kết quả */
   related = new Map();
   relV = $state(0);
-  /** thư mục sẽ dọn khi app gỡ xong: id -> [{ path, bytes }] */
+  /** thư mục sẽ dọn khi app gỡ xong: id -> { folders: [{ path, bytes }], permanent } (cách dọn chốt lúc bấm xác nhận) */
   #pending = new Map();
   // phần còn sót (tab "Còn sót lại")
   left = $state.raw(null);
@@ -155,14 +155,17 @@ class Apps {
     ai.review = { kind: 'go_cai', app: a, items: [{ key: a.id, label: t('apps.related.searching_label'), reason: '', app: a }] };
   }
 
-  /** Chạy trình gỡ; `folders` vào Thùng rác khi gỡ xong thật. Lỗi -> ném ra (popup báo). */
-  async start(a, folders = []) {
+  /** Chạy trình gỡ; `folders` được dọn khi gỡ xong thật – vào Thùng rác, hoặc vĩnh viễn nếu `permanent` (chọn trong popup
+   *  lúc xác nhận, không đọc lại Cài đặt khi gỡ xong). Lỗi -> ném ra (popup báo). */
+  async start(a, folders = [], { permanent = false } = {}) {
     if (this.removing) throw t('apps.err.busy');
     this.removing = a.id;
+    // ghi trước khi gọi: 'app_uninstall' (gỡ gói Store, luồng riêng) có thể tới trước khi lệnh trả về
+    this.#pending.set(a.id, { folders, permanent: permanent && folders.length > 0 });
     try {
       await api.appsUninstall(a.id);
-      this.#pending.set(a.id, folders);
     } catch (e) {
+      this.#pending.delete(a.id);
       this.removing = '';
       throw e;
     }
@@ -170,7 +173,8 @@ class Apps {
 
   #uninstalled(r) {
     if (this.removing === r.id) this.removing = '';
-    const folders = this.#pending.get(r.id) || [];
+    const job = this.#pending.get(r.id);
+    const folders = job?.folders || [];
     this.#pending.delete(r.id);
     if (r.removed) {
       const a = this.list.find((x) => x.id === r.id);
@@ -178,7 +182,7 @@ class Apps {
       if (a?.location) this.sizes.delete(a.location.toLowerCase());
       this.related.delete(r.id);
       this.sizeV++;
-      if (folders.length) this.#cleanAfter(r.name, folders);
+      if (folders.length) this.#cleanAfter(r.name, folders, !!job.permanent);
       else toasts.success(t('apps.toast.uninstalled', { name: r.name }), [t('apps.toast.see_leftovers')]);
       this.left = null; // lần mở tab sau quét lại
     } else if (r.error) {
@@ -188,15 +192,19 @@ class Apps {
     }
   }
 
-  /** Gỡ xong: chuyển các thư mục đã chọn vào Thùng rác (thư mục trình gỡ đã tự xoá thì coi như xong). */
-  async #cleanAfter(name, folders) {
+  /** Gỡ xong: dọn các thư mục đã chọn (Thùng rác, hoặc vĩnh viễn nếu đã chọn trong popup); thư mục trình gỡ đã tự xoá
+   *  thì coi như xong. */
+  async #cleanAfter(name, folders, permanent) {
     try {
-      const res = await api.duDeletePaths(folders.map((f) => f.path), false);
+      const res = await api.duDeletePaths(folders.map((f) => f.path), permanent);
       const gone = (x) => x.ok || GONE.test(x.error || '');
       const fail = res.filter((x) => !gone(x));
       const okPaths = new Set(res.filter(gone).map((x) => x.path.toLowerCase()));
       const bytes = folders.filter((f) => okPaths.has(f.path.toLowerCase())).reduce((n, f) => n + f.bytes, 0);
-      toasts.success(t('apps.toast.uninstalled', { name }), [t('apps.toast.cleaned_related', { n: fmtInt(folders.length - fail.length), count: folders.length - fail.length, size: fmtBytes(bytes) })]);
+      const n = folders.length - fail.length;
+      const p = { n: fmtInt(n), count: n, size: fmtBytes(bytes) };
+      // không còn dòng "0 thư mục" khi mọi thư mục đều lỗi (đã có thông báo lỗi riêng)
+      toasts.success(t('apps.toast.uninstalled', { name }), n ? [permanent ? t('apps.toast.deleted_related', p) : t('apps.toast.cleaned_related', p)] : []);
       if (fail.length) toasts.error(t('apps.toast.folders_failed', { n: fmtInt(fail.length), count: fail.length }), fail.slice(0, 4).map((x) => `${x.path}: ${x.error}`));
     } catch (e) {
       toasts.error(t('apps.toast.related_failed', { name }), [errText(e)]);
@@ -239,30 +247,37 @@ class Apps {
     }
   }
 
-  /** Dọn các mục đã chọn: thư mục -> Thùng rác, gói WindowsApps của tài khoản khác -> gỡ qua Windows. */
+  /** Dọn các mục đã chọn: thư mục -> Thùng rác hoặc xoá vĩnh viễn (ô trong popup xác nhận, giá trị đầu theo Cài đặt),
+   *  gói WindowsApps của tài khoản khác -> gỡ qua Windows. */
   async cleanLeft() {
     const list = (this.left || []).filter((f) => this.leftChosen.has(leftId(f)) && f.kind !== 'info');
     if (!list.length || this.leftBusy) return;
     const folders = list.filter((f) => f.kind === 'folder');
     const pkgs = list.filter((f) => f.kind === 'package');
     const bytes = list.reduce((n, f) => n + f.bytes, 0);
-    const ok = await store.confirm({
+    const nf = { n: fmtInt(folders.length), count: folders.length };
+    const res = await store.confirm({
       title: t('apps.left.confirm.title', { n: fmtInt(list.length), count: list.length }),
-      message: [
-        folders.length ? t('apps.left.confirm.folders', { n: fmtInt(folders.length), count: folders.length }) : '',
+      // chữ đổi ngay khi tích / bỏ tích "Xoá vĩnh viễn"
+      message: (perm) => [
+        !folders.length ? '' : perm ? t('apps.left.confirm.folders_permanent', nf) : t('apps.left.confirm.folders', nf),
         pkgs.length ? t('apps.left.confirm.packages', { n: fmtInt(pkgs.length), count: pkgs.length }) : '',
         t('apps.left.confirm.total', { size: fmtBytes(bytes) }),
       ].filter(Boolean).join(' '),
-      okLabel: t('apps.left.clean'),
+      okLabel: (perm) => (perm ? t('apps.left.clean_permanent') : t('apps.left.clean')),
       danger: true,
+      // chỉ thư mục mới có hai cách dọn; gói luôn do Windows gỡ
+      ...(folders.length ? { checkLabel: t('ai.review.del.opt_permanent'), checked: prefs.leftoverMode === 'permanent', checkWarn: t('apps.left.confirm.permanent_warn'), checkDanger: true } : {}),
     });
+    const ok = typeof res === 'object' ? res.ok : res;
     if (!ok) return;
+    const permanent = typeof res === 'object' && !!res.checked;
     this.leftBusy = true;
     const done = new Set();
     const errs = [];
     try {
       if (folders.length) {
-        for (const x of await api.duDeletePaths(folders.map((f) => f.path), false)) {
+        for (const x of await api.duDeletePaths(folders.map((f) => f.path), permanent)) {
           if (x.ok || GONE.test(x.error || '')) done.add(x.path.toLowerCase());
           else errs.push(`${x.path}: ${x.error}`);
         }
@@ -281,7 +296,7 @@ class Apps {
     const freed = list.filter((f) => done.has(leftId(f).toLowerCase())).reduce((n, f) => n + f.bytes, 0);
     this.left = this.left.filter((f) => !done.has(leftId(f).toLowerCase()));
     for (const id of [...this.leftChosen]) if (done.has(id.toLowerCase())) this.leftChosen.delete(id);
-    if (done.size) toasts.success(t('apps.left.toast.cleaned', { n: fmtInt(done.size), count: done.size, size: fmtBytes(freed) }), folders.length ? [t('apps.left.toast.in_recycle')] : []);
+    if (done.size) toasts.success(t('apps.left.toast.cleaned', { n: fmtInt(done.size), count: done.size, size: fmtBytes(freed) }), folders.length && !permanent ? [t('apps.left.toast.in_recycle')] : []);
     if (errs.length) toasts.error(t('apps.left.toast.failed', { n: fmtInt(errs.length), count: errs.length }), errs.slice(0, 5));
   }
 

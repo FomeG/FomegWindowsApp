@@ -89,9 +89,9 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 - Nút "…" ở mỗi dòng (hoặc chuột phải) có: **Sửa đổi**, **Gỡ cài đặt**, **Mở thư mục cài đặt**, **Mở trong Registry**, **Sao chép lệnh gỡ**, **Hỏi trợ lý AI về ứng dụng này**.
 - **Gỡ cài đặt** hoạt động như sau:
   - App chạy đúng trình gỡ của ứng dụng (gói MSI thì dùng `MsiExec /X`) và theo dõi tới khi gỡ xong thật.
-  - Popup gỡ liệt kê thư mục liên quan (AppData, ProgramData…) để bạn tích chọn. Các thư mục này chỉ được chuyển vào Thùng rác khi ứng dụng đã gỡ xong.
-  - Thư mục mà ứng dụng khác cũng dùng không bao giờ được chọn sẵn.
-- Tab **Còn sót lại** cho thấy thư mục của ứng dụng đã gỡ, dữ liệu app Store không còn app đi kèm, và gói Store của tài khoản khác.
+  - Popup gỡ liệt kê thư mục liên quan (AppData, ProgramData…) để bạn tích chọn. Các thư mục này chỉ được dọn khi ứng dụng đã gỡ xong: mặc định vào Thùng rác, hoặc xoá vĩnh viễn nếu bạn tích ô "Xoá vĩnh viễn (không qua Thùng rác)". Ô này lấy giá trị đầu từ **Cài đặt → Các trang → Dọn thư mục liên quan sau khi gỡ** và đổi được cho từng lần.
+  - Thư mục mà ứng dụng khác cũng dùng không bao giờ được chọn sẵn. Thư mục cài đặt mà ứng dụng khai là thư mục chung (AppData, Program Files, Documents…) hoặc có ứng dụng khác cài bên trong (vd. thư viện game) không tích được.
+- Tab **Còn sót lại** cho thấy thư mục của ứng dụng đã gỡ, dữ liệu app Store không còn app đi kèm, và gói Store của tài khoản khác. Nút **Dọn** hỏi lại trước, với cùng ô "Xoá vĩnh viễn" như popup gỡ (gói Store luôn do Windows gỡ).
 
 <!-- ảnh: screenshots/ung-dung.png – trang Ứng dụng với cột Dung lượng / Dùng lần cuối, menu "…" đang mở -->
 <!-- ảnh: screenshots/go-cai-dat.png – popup Gỡ cài đặt với danh sách thư mục liên quan -->
@@ -184,7 +184,7 @@ Các nhóm cài đặt:
 
 - **Giao diện**: chủ đề Tối / Sáng, ngôn ngữ, thu gọn thanh bên, độ rộng panel trợ lý.
 - **Cập nhật & hiệu năng**: chu kỳ cập nhật số liệu, app làm gì khi cửa sổ ẩn, giữ lịch sử hiệu năng bao lâu (15 phút – 6 giờ, kèm RAM ước tính), có tự đo dung lượng thật ở trang Ứng dụng hay không.
-- **Các trang**: nguồn hiện mặc định ở trang Khởi động, hỏi lại trước khi kết thúc tiến trình, ngưỡng "Lâu không dùng".
+- **Các trang**: nguồn hiện mặc định ở trang Khởi động, hỏi lại trước khi kết thúc tiến trình, ngưỡng "Lâu không dùng", cách dọn thư mục liên quan sau khi gỡ (Chuyển vào Thùng rác hoặc Xoá vĩnh viễn).
 - **Trợ lý AI**: nhà cung cấp, khoá, model, mức suy nghĩ, những gì trợ lý được xem.
 - **Agent (MCP)**: hướng dẫn nối MCP cho từng ứng dụng AI.
 - **Windows**: tuỳ chọn "Tự mở lại app sau khi khởi động lại" của Windows, thu xuống khay hệ thống khi đóng cửa sổ, trạng thái quyền Admin, và chạy app cùng Windows (mở ẩn ở khay khi đăng nhập, không hỏi UAC).
@@ -267,8 +267,8 @@ Mọi thay đổi trên máy đều phải qua một bước xác nhận: hộp 
   - Junction / symlink không bao giờ bị đi theo.
   - Trang Dọn dẹp chỉ xoá bên trong các thư mục nó đã quét và giữ lại thư mục gốc. Trang chỉ nhận mục từ lần quét mới nhất, không nhận đường dẫn tuỳ ý.
 - **Gỡ ứng dụng:**
-  - Thư mục liên quan chỉ vào Thùng rác, và chỉ sau khi ứng dụng đã gỡ xong.
-  - Thư mục dùng chung với ứng dụng khác không được chọn sẵn.
+  - Thư mục liên quan chỉ được dọn sau khi ứng dụng đã gỡ xong. Mặc định vào Thùng rác; xoá vĩnh viễn chỉ khi ô "Xoá vĩnh viễn" đang được tích lúc bạn xác nhận.
+  - Thư mục dùng chung với ứng dụng khác không được chọn sẵn. Thư mục cài đặt khai là thư mục chung (AppData, Program Files, Documents…) hoặc có ứng dụng khác cài bên trong không tích được.
   - Thư mục trong WindowsApps chỉ được báo cáo, app không xoá tay.
 - **Biến môi trường:**
   - Biến Windows cần không xoá được, Path không để trống được.

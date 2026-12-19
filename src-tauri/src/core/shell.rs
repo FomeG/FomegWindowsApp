@@ -191,6 +191,8 @@ fn build_menu(hwnd: HWND, path: &str, app_items: &[(&str, &str)], shift: bool) -
 
 /// Xoá các đường dẫn: vào Thùng rác (`permanent = false`) hoặc vĩnh viễn. Có hộp tiến trình của Windows;
 /// app đã hỏi xác nhận trước nên không hỏi lại. Gọi trên luồng nền.
+/// Ok(true) = xong hết; Ok(false) = có mục bị huỷ / bỏ qua (Không / Bỏ qua / Huỷ trong hộp thoại của Windows, vd.
+/// "quá lớn cho Thùng rác, xoá vĩnh viễn?", hoặc Windows tự bỏ qua khi có FOF_NOCONFIRMATION); Err = lỗi đã dịch.
 pub fn delete(paths: &[String], permanent: bool) -> Result<bool, String> {
     if paths.is_empty() {
         return Ok(true);
@@ -214,15 +216,20 @@ pub fn delete(paths: &[String], permanent: bool) -> Result<bool, String> {
         ..Default::default()
     };
     let r = unsafe { SHFileOperationW(&mut op) };
-    if r != 0 {
-        return Err(match r {
-            0x78 | 5 => tr!("shell.err.delete_denied"),
-            0x20 => tr!("shell.err.in_use"),
-            2 | 3 | 0x7C => tr!("shell.err.not_found"),
-            _ => tr!("shell.err.delete_code", code = format!("{r:#x}")),
-        });
+    op_result(r, op.fAnyOperationsAborted.as_bool())
+}
+
+/// Mã trả về của SHFileOperationW -> kết quả của `delete`.
+fn op_result(code: i32, aborted: bool) -> Result<bool, String> {
+    match code {
+        0 => Ok(!aborted),
+        // DE_OPCANCELLED / ERROR_CANCELLED: bị huỷ (người dùng bấm Không / Huỷ, hoặc Windows tự huỷ) – không phải lỗi, không thử lại
+        0x75 | 0x4C7 => Ok(false),
+        0x78 | 5 => Err(tr!("shell.err.delete_denied")),
+        0x20 => Err(tr!("shell.err.in_use")),
+        2 | 3 | 0x7C => Err(tr!("shell.err.not_found")),
+        _ => Err(tr!("shell.err.delete_code", code = format!("{code:#x}"))),
     }
-    Ok(!op.fAnyOperationsAborted.as_bool())
 }
 
 /// Hộp chọn thư mục của Windows. None = người dùng huỷ. Gọi trên luồng giao diện.
@@ -365,5 +372,43 @@ verbs: {verbs:?}");
         assert!(delete(std::slice::from_ref(&p), true).unwrap());
         assert!(!exists(&p));
         assert!(delete(std::slice::from_ref(&p), true).is_err(), "xoá đường dẫn không tồn tại phải báo lỗi");
+    }
+
+    #[test]
+    fn op_result_maps_cancel_to_aborted() {
+        assert_eq!(op_result(0, false), Ok(true));
+        assert_eq!(op_result(0, true), Ok(false));
+        assert_eq!(op_result(0x75, false), Ok(false));
+        assert_eq!(op_result(0x4C7, true), Ok(false));
+        assert!(op_result(5, false).is_err());
+        assert!(op_result(0x7C, false).is_err());
+        assert!(op_result(0x402, false).is_err());
+        assert!(!crate::tr!("du.err.cancelled").contains("du.err"), "thiếu khoá du.err.cancelled trong locales/du.yml");
+    }
+
+    /// Xoá vĩnh viễn một thư mục có junction bên trong: chỉ gỡ junction, KHÔNG đi theo nó xoá thư mục đích.
+    #[test]
+    fn permanent_delete_removes_junction_not_its_target() {
+        let base = std::env::temp_dir().join(format!("fomeg-shell-junc-{}", std::process::id()));
+        let (victim, outside) = (base.join("victim"), base.join("outside"));
+        std::fs::create_dir_all(victim.join("sub")).unwrap();
+        std::fs::write(victim.join("sub").join("a.txt"), b"a").unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("precious.txt"), b"keep").unwrap();
+        let linked = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(victim.join("link"))
+            .arg(&outside)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !linked {
+            eprintln!("không tạo được junction (mklink /J) – chỉ kiểm tra xoá vĩnh viễn thường");
+        }
+        let victim_str = victim.to_str().unwrap().to_owned();
+        assert!(delete(std::slice::from_ref(&victim_str), true).unwrap());
+        assert!(!exists(&victim_str));
+        assert!(outside.join("precious.txt").exists(), "không đi theo junction");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

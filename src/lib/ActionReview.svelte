@@ -27,6 +27,10 @@
   const selectable = $derived(rows.filter((r) => !r.blocked && r.status !== 'ok'));
   const chosen = $derived(selectable.filter((r) => r.checked));
   const allOn = $derived(selectable.length > 0 && chosen.length === selectable.length);
+  // tuỳ chọn đang hiện: `when(review, rows)` ẩn tuỳ chọn không áp dụng (xét khi đã tải xong, tránh nháy trên hàng tạm)
+  const shown = $derived(open && K ? (K.options || []).filter((o) => !o.when || (!loading && o.when(open, rows))) : []);
+  // giá trị dùng cho chữ và lệnh: chỉ các tuỳ chọn đang hiện; tuỳ chọn bị ẩn luôn coi là TẮT (giá trị init() không lọt vào lệnh)
+  const eff = $derived(Object.fromEntries(shown.map((o) => [o.id, !!opts[o.id]])));
 
   $effect(() => {
     if (allBox) allBox.indeterminate = chosen.length > 0 && !allOn;
@@ -92,15 +96,17 @@
     if ((!chosen.length && !K?.allowEmpty) || busy || !K) return;
     busy = true;
     const targets = chosen.slice();
+    // chốt các tuỳ chọn ĐANG HIỆN lúc bấm (tuỳ chọn ẩn = tắt)
+    const o = { ...eff };
     try {
-      const res = await K.run(targets, opts);
+      const res = await K.run(targets, o);
       const ok = [], fail = [];
       for (const r of targets) {
         const x = res.get(r.key);
         if (x?.ok) { r.status = 'ok'; r.checked = false; ok.push(r); }
         else { r.status = 'fail'; r.error = x?.error || t('ai.review.run_failed'); fail.push(r); }
       }
-      K.after?.(ok, fail, opts);
+      K.after?.(ok, fail, o);
       if (!fail.length) { busy = false; close(); }
     } catch (e) {
       toasts.error(t('ai.review.run_failed'), [errText(e)]);
@@ -127,8 +133,8 @@
 {#if open && K}
   <div class="modal-backdrop" role="presentation" onclick={close}></div>
   <div class="modal del-review" bind:this={box} role="dialog" aria-modal="true" aria-labelledby="act-title">
-    <h2 id="act-title">{typeof K.title === 'function' ? K.title(open) : K.title}</h2>
-    <p class="muted small">{typeof K.hint === 'function' ? K.hint(open) : K.hint}</p>
+    <h2 id="act-title">{typeof K.title === 'function' ? K.title(open, eff) : K.title}</h2>
+    <p class="muted small">{typeof K.hint === 'function' ? K.hint(open, eff) : K.hint}</p>
 
     <div class="del-list" role="group" aria-label={t('ai.review.list_aria')}>
       <label class="del-row del-all">
@@ -155,7 +161,7 @@
               <span class="muted small ellipsis" title={r.reason}>{r.reason}</span>
             {/if}
           </span>
-          <span class="del-size small">{#if loading}<span class="spin xs"></span>{:else}{(K.view ? K.view(r, opts) : r).side}{/if}</span>
+          <span class="del-size small">{#if loading}<span class="spin xs"></span>{:else}{(K.view ? K.view(r, eff) : r).side}{/if}</span>
           {#if r.details?.length > 1}
             <button type="button" class="icon-btn xs del-exp" aria-expanded={open} title={open ? t('ai.review.collapse') : t('ai.review.expand_procs', { count: r.details.length, n: fmtInt(r.details.length) })} aria-label={open ? t('ai.review.collapse') : t('ai.review.expand')}
               onclick={(e) => { e.preventDefault(); const n = new Set(expanded); open ? n.delete(r.key) : n.add(r.key); expanded = n; }}>
@@ -173,8 +179,9 @@
       {/each}
     </div>
 
-    {#each K.options || [] as o (o.id)}
-      <label class="check del-perm">
+    {#each shown as o (o.id)}
+      <!-- danger: lựa chọn không hoàn tác được (vd. xoá vĩnh viễn) -> nhãn đỏ khi đang tích -->
+      <label class="check del-perm" class:danger={o.danger && opts[o.id]}>
         <input type="checkbox" bind:checked={opts[o.id]} disabled={busy} />
         <span>{o.label}</span>
       </label>
@@ -182,10 +189,10 @@
     {/each}
 
     <div class="modal-actions">
-      <span class="grow muted small">{#if chosen.length && K.summary}{K.summary(chosen, opts)}{/if}</span>
+      <span class="grow muted small">{#if chosen.length && K.summary}{K.summary(chosen, eff)}{/if}</span>
       <button type="button" class="btn danger solid" disabled={(!chosen.length && !K.allowEmpty) || busy || loading} onclick={confirm}>
         {#if busy}<span class="spin sm" aria-hidden="true"></span>{/if}
-        {K.confirmLabel(opts, chosen.length)}
+        {K.confirmLabel(eff, chosen.length)}
       </button>
       <button type="button" class="btn" disabled={busy} onclick={close}>{t('ai.review.close')}</button>
     </div>

@@ -11,7 +11,8 @@
 //!   thư mục trong WindowsApps không còn thuộc tài khoản này (gói của tài khoản khác: gỡ qua PackageManager; mồ côi /
 //!   bản cũ: chỉ báo, Windows tự dọn – không xoá tay thư mục do TrustedInstaller giữ).
 //!
-//! Chỉ đọc. Xoá thư mục đi qua `du_delete_paths` (Thùng rác, chặn thư mục hệ thống); gỡ gói qua `remove_packages`.
+//! Chỉ đọc. Xoá thư mục đi qua `du_delete_paths` (Thùng rác hoặc vĩnh viễn theo lựa chọn của người dùng, chặn thư mục
+//! hệ thống); thư mục cài đặt khai là thư mục chung (`install_shared`) không bao giờ cho tích; gỡ gói qua `remove_packages`.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use crate::tr;
@@ -209,6 +210,71 @@ struct Entry {
 
 fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default().trim_end_matches('\\').to_owned()
+}
+
+/// Tên chỉ là GỐC dùng chung khi đứng làm thư mục cài đặt (Program Files / ProgramData / Users trên mọi ổ). Chỉ dùng cho
+/// `install_shared`, không lọc `entries()`.
+const SHARED_ROOTS: &[&str] = &["programfiles", "programfilesx86", "programfilesarm", "programdata", "users"];
+
+/// Thư mục cài đặt khai trong registry (hoặc suy ra) mà thực ra là thư mục CHUNG: gốc ổ, mọi thứ trong %SystemRoot%,
+/// gốc AppData / Programs / Program Files / ProgramData (trên mọi ổ), hồ sơ người dùng (`Users\<tên>`, `Users\Public`),
+/// Local / Roaming / LocalLow, OneDrive, đường dẫn có Windows / Temp / Installer / Package Cache / Common Files
+/// (`apps::NOT_APP_DIR`), hoặc tên như Documents, Desktop, Downloads, AppData, Microsoft… (`NEVER`).
+/// Xét cả cách viết đã chuẩn hoá lẫn đường dẫn thật trên đĩa (tên 8.3 như `PROGRA~1`, `.` / `..`, liên kết); không đọc
+/// được đường dẫn thật thì coi là chung. Không bao giờ cho tích để dọn (nhất là khi người dùng chọn xoá vĩnh viễn).
+pub(crate) fn install_shared(location: &str) -> bool {
+    let Some(p) = du::normalize_abs(location) else { return true };
+    if shared_spelling(&p) {
+        return true;
+    }
+    match real_path(&p) {
+        Some(r) => shared_spelling(&r),
+        None => true,
+    }
+}
+
+/// Đường dẫn tuyệt đối đã chuẩn hoá (`du::normalize_abs`) là thư mục chung, không phải thư mục riêng của một app. Chỉ so chuỗi.
+fn shared_spelling(p: &str) -> bool {
+    let sys = env("SystemRoot");
+    if !apps::measurable(p) || (!sys.is_empty() && inside(p, &sys)) {
+        return true;
+    }
+    let l = format!("{}\\", p.to_lowercase());
+    if apps::NOT_APP_DIR.iter().any(|b| l.contains(b)) {
+        return true;
+    }
+    let path = Path::new(p);
+    let name_of = |q: Option<&Path>| q.and_then(Path::file_name).map(|n| norm(&n.to_string_lossy())).unwrap_or_default();
+    let (name, parent) = (name_of(Some(path)), name_of(path.parent()));
+    name.is_empty()
+        || NEVER.contains(&name.as_str())
+        || SHARED_ROOTS.contains(&name.as_str())
+        || name.starts_with("onedrive")
+        // hồ sơ người dùng (Users\<tên>, Users\Public) và Local / Roaming / LocalLow của mọi tài khoản
+        || matches!(parent.as_str(), "users" | "appdata")
+}
+
+/// Đường dẫn thật trên đĩa (tên dài thay tên 8.3, bỏ `.` / `..`, liên kết -> đích), dạng thường (không có `\\?\`).
+fn real_path(p: &str) -> Option<String> {
+    let c = std::fs::canonicalize(p).ok()?;
+    let s = c.to_string_lossy();
+    let s = match s.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!(r"\\{unc}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned(),
+    };
+    du::normalize_abs(&s)
+}
+
+/// App đang cài khác (kể cả mục ẩn của registry) có thư mục cài đặt nằm trong `dir` hoặc trùng nó (vd. game trong thư
+/// viện Steam): xoá `dir` sẽ xoá luôn app đó.
+fn installed_inside<'a>(owners: &'a Owners, dir: &str, except: &str) -> Option<&'a str> {
+    let d = du::normalize_abs(dir)?;
+    owners
+        .ids
+        .iter()
+        .filter(|(i, _)| i.name != except && i.location.len() > 3)
+        .find(|(i, _)| du::normalize_abs(&i.location).is_some_and(|l| inside(&l, &d)))
+        .map(|(i, _)| i.name.as_str())
 }
 
 /// Nhãn nơi "hồ sơ người dùng" (khoá yml); các nhãn khác là tên thư mục, không dịch.
@@ -478,19 +544,37 @@ pub fn related(id: &str) -> Result<Vec<Found>, String> {
     let mut out = Vec::new();
     let store = app.kind == "store";
     if !app.location.is_empty() && Path::new(&app.location).is_dir() {
+        // thư mục cài đặt khai là thư mục chung (AppData, Programs, Documents…): chỉ báo, không bao giờ cho tích
+        let shared_root = !store && install_shared(&app.location);
+        // app khác cài bên trong (hoặc cùng thư mục): cũng chỉ báo, không bao giờ cho tích
+        let holds = if store || shared_root { None } else { installed_inside(owners, &app.location, &app.name) };
+        let blocked = store || shared_root || holds.is_some();
+        // app khác cũng nhận thư mục này (tên khớp / nằm trong thư mục cài của nó): cho tích nhưng không tích sẵn
+        let shared = if blocked {
+            holds.map(str::to_owned)
+        } else {
+            let base = Path::new(&app.location).file_name().map(|n| norm(&n.to_string_lossy())).unwrap_or_default();
+            owners.owner(&app.location, &base, Some(&app.name)).map(str::to_owned)
+        };
         out.push(Found {
             path: app.location.clone(),
-            kind: if store { "info" } else { "folder" },
+            kind: if blocked { "info" } else { "folder" },
             area: tr!("leftovers.area.install"),
             owner: app.name.clone(),
             reason: if store {
                 tr!("leftovers.reason.store_install")
+            } else if shared_root {
+                tr!("leftovers.reason.install_shared")
+            } else if let Some(other) = holds {
+                tr!("leftovers.reason.install_holds", name = other)
             } else if app.location_guessed {
                 tr!("leftovers.reason.install_guessed")
             } else {
                 tr!("leftovers.reason.install")
             },
-            sure: !store && !app.location_guessed && apps::measurable(&app.location),
+            // `!shared_root` đã gồm `apps::measurable`
+            sure: !blocked && shared.is_none() && !app.location_guessed,
+            shared,
             ..Default::default()
         });
     }
@@ -645,7 +729,8 @@ pub fn scan() -> ScanOut {
     for id in &removed {
         let k = keys(id);
         let mut found = Vec::new();
-        if !id.location.is_empty() && Path::new(&id.location).is_dir() && apps::measurable(&id.location) && owners.owner(&id.location, &norm(&id.location), None).is_none() {
+        // thư mục cài cũ là thư mục chung (Documents, AppData, Programs…) -> không bao giờ liệt kê (hàng này được tích sẵn)
+        if !id.location.is_empty() && Path::new(&id.location).is_dir() && !install_shared(&id.location) && owners.owner(&id.location, &norm(&id.location), None).is_none() {
             found.push(Found { path: id.location.clone(), kind: "folder", area: tr!("leftovers.area.old_install"), owner: id.name.clone(), reason: tr!("leftovers.reason.old_install"), sure: true, ..Default::default() });
         }
         find_for(id, &k, ents, owners, &mut buf, &mut found);
@@ -799,6 +884,72 @@ mod tests {
         assert!(matches("code", &vs) && matches("visualstudiocode", &vs));
         assert!(!matches("visualstudio", &vs) && !matches("microsoft", &vs));
         assert_eq!(family_of("Microsoft.WindowsCalculator_11.2411.1.0_x64__8wekyb3d8bbwe").as_deref(), Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
+    }
+
+    /// Thư mục cài đặt khai là thư mục chung không bao giờ được tích (so chuỗi, đọc biến môi trường; chỉ tạo / xoá trong
+    /// thư mục tạm).
+    #[test]
+    fn install_shared_blocks_common_folders() {
+        let (la, prof, sys) = (env("LOCALAPPDATA"), env("USERPROFILE"), env("SystemRoot"));
+        for p in [
+            la.clone(),
+            format!(r"{la}\Programs"),
+            env("APPDATA"),
+            format!(r"{prof}\AppData"),
+            format!(r"{prof}\AppData\LocalLow"),
+            format!(r"{prof}\Documents"),
+            format!(r"{prof}\Desktop\"),
+            format!(r"{prof}\OneDrive - Contoso"),
+            // cách viết khác của cùng thư mục: `/`, `.` cuối, `..`
+            la.replace('\\', "/"),
+            format!(r"{la}\."),
+            format!(r"{la}\Discord\.."),
+            format!(r"{sys}\SysWOW64"),
+            format!(r"{sys}\Installer"),
+            r"C:\Program Files".into(),
+            r"C:\Program Files\.".into(),
+            // tên 8.3: có thì là Program Files, không có thì không đọc được đường dẫn thật -> vẫn là chung
+            r"C:\PROGRA~1".into(),
+            r"D:\Program Files".into(),
+            r"D:\Program Files (x86)".into(),
+            r"E:\Users\Public".into(),
+            r"E:\Users\Someone".into(),
+            r"E:\Users\Someone\AppData\Roaming".into(),
+            r"E:\Windows\SysWOW64".into(),
+            r"C:\ProgramData\Package Cache\{0A1B2C3D}".into(),
+            r"D:\".into(),
+            "D:".into(),
+            r"relative\dir".into(),
+            String::new(),
+        ] {
+            assert!(install_shared(&p), "phải là thư mục chung: {p}");
+        }
+        // thư mục riêng của một app (chỉ so chuỗi; đường dẫn thật xét riêng ở dưới)
+        for p in [r"C:\Program Files\7-Zip".to_owned(), format!(r"{la}\Programs\Microsoft VS Code"), format!(r"{la}\Discord"), r"D:\Games\Steam".into()] {
+            assert!(!shared_spelling(&p), "không phải thư mục chung: {p}");
+        }
+        // đường dẫn thật (chỉ trong thư mục tạm): `.` / `..` / `/` được giải; không có trên đĩa -> None (= coi là chung)
+        let base = std::env::temp_dir().join(format!("fomeg-leftovers-{}", std::process::id()));
+        let dir = base.join("Some App");
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        let real = real_path(&d);
+        assert!(real.as_deref().is_some_and(|r| r.ends_with(r"\Some App") && !r.starts_with(r"\\?\")), "{real:?}");
+        assert_eq!(real_path(&format!(r"{d}\..\Some App\.")), real);
+        assert_eq!(real_path(&d.replace('\\', "/")), real);
+        assert_eq!(real_path(&format!(r"{d}\missing")), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Thư mục cài đặt chứa (hoặc trùng) thư mục cài của app khác thì không cho tích.
+    #[test]
+    fn install_folder_holding_another_app() {
+        let id = |name: &str, location: &str| Ident { name: name.into(), location: location.into(), ..Default::default() };
+        let owners = Owners::new(vec![id("Steam", r"D:\Steam"), id("Game", "D:/Steam/steamapps/common/Game"), id("Twin", r"E:\Tools\Twin\")]);
+        assert_eq!(installed_inside(&owners, r"D:\Steam", "Steam"), Some("Game"));
+        assert_eq!(installed_inside(&owners, r"D:\Steam\steamapps\common\Game", "Game"), None);
+        assert_eq!(installed_inside(&owners, r"E:\Tools\Twin", "Other"), Some("Twin"));
+        assert_eq!(installed_inside(&owners, r"D:\Steamy", "Other"), None);
     }
 
     /// Chạy thật trên máy này (chỉ đọc): thư mục liên quan của vài app + phần còn sót.

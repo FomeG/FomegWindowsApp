@@ -69,6 +69,12 @@ leftovers.reason.install_guessed:
 leftovers.reason.install:
   vi: 'Trình gỡ thường tự xoá; nếu còn sót sẽ xoá nốt'
   en: 'The uninstaller usually removes it; anything left is deleted afterwards'
+leftovers.reason.install_shared:
+  vi: 'Khai là thư mục cài đặt nhưng đây là thư mục chung (AppData, Programs, Documents…) – không dọn để khỏi xoá nhầm dữ liệu khác'
+  en: 'Declared as the install folder, but it is a shared folder (AppData, Programs, Documents…) – not cleaned so nothing else is deleted by mistake'
+leftovers.reason.install_holds:
+  vi: 'Ứng dụng khác (%{name}) cũng cài trong thư mục này – không dọn để khỏi xoá nhầm ứng dụng đó'
+  en: 'Another app (%{name}) is also installed in this folder – not cleaned so that app is not deleted by mistake'
 leftovers.reason.store_data:
   vi: 'Windows tự xoá cùng app'
   en: 'Windows removes it together with the app'

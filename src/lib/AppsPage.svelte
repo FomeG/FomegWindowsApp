@@ -12,7 +12,7 @@
   import { procs } from './procs.svelte.js';
   import * as api from './api.js';
   import { collator, fmtBytes, fmtInt, copyText, errText } from './format.js';
-  import { loadPref, savePref } from './prefs.svelte.js';
+  import { prefs, loadPref, savePref } from './prefs.svelte.js';
   import { InspState } from './inspector.svelte.js';
   import { toasts } from './toasts.svelte.js';
   import { t, i18n } from './i18n.svelte.js';
@@ -225,7 +225,7 @@
         {/if}
         {#if isLeft}
           <RefreshButton onclick={() => apps.scanLeft()} busy={apps.leftLoading} disabled={apps.leftBusy} label={t('apps.left.rescan')} busyLabel={t('apps.left.scanning')} info={apps.left ? `${(apps.leftInfo.took_ms / 1000).toFixed(1)} s` : ''} title={t('apps.left.rescan_tip')} />
-          <button type="button" class="btn danger solid" onclick={() => apps.cleanLeft()} disabled={apps.leftBusy || !leftChosen.length} title={t('apps.left.clean_tip')}>
+          <button type="button" class="btn danger solid" onclick={() => apps.cleanLeft()} disabled={apps.leftBusy || !leftChosen.length} title={prefs.leftoverMode === 'permanent' ? t('apps.left.clean_tip_permanent') : t('apps.left.clean_tip')}>
             <Glyph name="delete" size={12} /> {apps.leftBusy ? t('apps.left.cleaning') : leftChosen.length ? t('apps.left.clean_n', { n: fmtInt(leftChosen.length), count: leftChosen.length }) : t('apps.left.clean')}
           </button>
         {:else}
@@ -250,7 +250,8 @@
         {#if apps.leftLoading}· <span class="spin xs"></span> {t('apps.left.searching')}{/if}
         {#if apps.left}· {t('apps.left.remembered', { n: fmtInt(apps.leftInfo.removed_known), count: apps.leftInfo.removed_known })}{/if}
         {#if apps.leftInfo.windowsapps_error}· <span class="warn-text" title={apps.leftInfo.windowsapps_error}>{t('apps.left.windowsapps_error')}</span>{/if}
-        · {t('apps.left.to_recycle')}
+        <!-- cách dọn thư mục theo Cài đặt → Các trang (mỗi lần dọn vẫn đổi được trong popup xác nhận) -->
+        {#if prefs.leftoverMode === 'permanent'}· <span class="warn-text">{t('apps.left.to_permanent')}</span>{:else}· {t('apps.left.to_recycle')}{/if}
       </p>
     {:else}
       <p class="muted small count-line">

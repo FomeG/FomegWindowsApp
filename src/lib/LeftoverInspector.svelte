@@ -3,6 +3,7 @@
   // - Có mục đang trỏ -> dung lượng, lần sửa cuối, vì sao bị coi là còn sót, chọn để dọn.
   // - Không có -> tổng quan: tổng còn sót / đã chọn, theo nơi, lớn nhất.
   import { apps, leftId, isStoreArea } from './apps.svelte.js';
+  import { prefs } from './prefs.svelte.js';
   import { t, i18n } from './i18n.svelte.js';
   import { C } from './colors.js';
   import { fmtBytes, fmtInt } from './format.js';
@@ -62,7 +63,7 @@
     {:else if item.kind === 'info'}
       <p class="note"><Glyph name="info" size={13} /> {t('apps.left.insp.info_note')}</p>
     {:else}
-      <p class="faint small">{t('apps.left.insp.folder_note')}</p>
+      <p class="faint small">{prefs.leftoverMode === 'permanent' ? t('apps.left.insp.folder_note_permanent') : t('apps.left.insp.folder_note')}</p>
     {/if}
 
     <div class="cmd-block">

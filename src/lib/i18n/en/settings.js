@@ -98,9 +98,11 @@ export default {
   'settings.pages.days_one': '{count} day',
   'settings.pages.days_other': '{count} days',
   'settings.pages.leftover': 'Clean related folders after uninstall',
-  'settings.pages.leftover_desc': 'Folders you tick in the uninstall popup are moved to the Recycle Bin (recoverable). Permanent delete will come in a later version.',
+  'settings.pages.leftover_desc': "Applies to folders you tick in the uninstall popup and to Clean in the Leftovers tab. The Recycle Bin can be restored but frees space only when emptied; permanent delete frees it at once and can't be undone. You can still switch for each run in the popup.",
   'settings.pages.leftover_label': 'Cleanup method',
-  'settings.pages.recycle': 'To Recycle Bin',
+  'settings.pages.recycle': 'Move to Recycle Bin',
+  'settings.pages.permanent': 'Delete permanently',
+  'settings.pages.leftover_warn': "Ticked folders will be deleted for good and can't be restored.",
 
   'settings.ai.connect': 'Connection',
   'settings.ai.usage': 'Usage',

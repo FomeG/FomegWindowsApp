@@ -27,6 +27,8 @@
   const HIST = $derived([[900_000, t('settings.hist.15')], [1_800_000, t('settings.hist.30')], [3_600_000, t('settings.hist.60')], [10_800_000, t('settings.hist.180')], [21_600_000, t('settings.hist.360')]]);
   const perPoint = $derived(historyPointBytes()); // số: sys.m đổi mỗi tick nhưng giá trị như cũ -> các option không vẽ lại
   const STALE = [30, 60, 90, 180, 365];
+  // Cách dọn thư mục liên quan sau khi gỡ (popup gỡ cài đặt + tab Còn sót lại): giá trị đầu của ô "Xoá vĩnh viễn" mỗi lần dọn.
+  const LEFTOVER = $derived([['recycle', t('settings.pages.recycle')], ['permanent', t('settings.pages.permanent')]]);
   // [nhóm, [[khoá-phím, mô tả]]]: khoá-phím có chữ (nhấp đúp, Phím Menu) cũng dịch
   const KEYS = $derived([
     [t('settings.keys.g.general'), [
@@ -290,8 +292,13 @@
             {#each STALE as d (d)}<option value={d}>{t('settings.pages.days', { count: d })}</option>{/each}
           </select>
         </OptionRow>
-        <OptionRow glyph="delete" title={t('settings.pages.leftover')} desc={t('settings.pages.leftover_desc')} soon>
-          <select class="inp" aria-label={t('settings.pages.leftover_label')} disabled><option>{t('settings.pages.recycle')}</option></select>
+        <OptionRow glyph="delete" title={t('settings.pages.leftover')} desc={t('settings.pages.leftover_desc')}>
+          {#snippet below()}
+            {#if prefs.leftoverMode === 'permanent'}<span class="small warn-text"><Glyph name="warning" size={11} /> {t('settings.pages.leftover_warn')}</span>{/if}
+          {/snippet}
+          <select class="inp" aria-label={t('settings.pages.leftover_label')} value={prefs.leftoverMode} onchange={(e) => prefs.set('leftoverMode', e.currentTarget.value === 'permanent' ? 'permanent' : 'recycle')}>
+            {#each LEFTOVER as [id, label] (id)}<option value={id}>{label}</option>{/each}
+          </select>
         </OptionRow>
       {:else if tab === 'ai'}
         <h2 class="opt-group">{t('settings.ai.connect')}</h2>

@@ -101,9 +101,11 @@ export default {
   'settings.pages.stale_label': 'Ngưỡng lâu không dùng',
   'settings.pages.days': '{count} ngày',
   'settings.pages.leftover': 'Dọn thư mục liên quan sau khi gỡ',
-  'settings.pages.leftover_desc': 'Thư mục bạn tích trong popup gỡ cài đặt được chuyển vào Thùng rác (khôi phục được). Xoá vĩnh viễn sẽ có ở bản sau.',
+  'settings.pages.leftover_desc': 'Áp dụng cho thư mục bạn tích trong popup gỡ cài đặt và nút Dọn ở tab Còn sót lại. Thùng rác khôi phục được nhưng ổ chỉ trống thêm khi dọn Thùng rác; xoá vĩnh viễn trống chỗ ngay, không lấy lại được. Mỗi lần dọn vẫn đổi được trong popup.',
   'settings.pages.leftover_label': 'Cách dọn',
-  'settings.pages.recycle': 'Vào Thùng rác',
+  'settings.pages.recycle': 'Chuyển vào Thùng rác',
+  'settings.pages.permanent': 'Xoá vĩnh viễn',
+  'settings.pages.leftover_warn': 'Thư mục đã tích sẽ bị xoá hẳn, không khôi phục được.',
 
   // Trợ lý AI
   'settings.ai.connect': 'Kết nối',

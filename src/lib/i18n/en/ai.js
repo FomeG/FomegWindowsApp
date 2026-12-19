@@ -248,8 +248,10 @@ export default {
 
   // go_cai
   'ai.review.uninstall.title': 'Uninstall {name}?',
-  'ai.review.uninstall.hint_store': 'Windows will remove the app and its data; Windows deletes the folders below itself.',
+  'ai.review.uninstall.hint_store': 'Windows will remove the app and its data (the rows marked "Windows removes it…"). Other folders you tick are cleaned AFTER uninstalling finishes.',
   'ai.review.uninstall.hint': '{name}\'s own uninstaller will open – follow its steps. Checked folders go to the Recycle Bin AFTER uninstalling finishes (cancelling the uninstaller deletes nothing).',
+  'ai.review.uninstall.hint_permanent': '{name}\'s own uninstaller will open – follow its steps. Checked folders are PERMANENTLY deleted (not moved to the Recycle Bin) AFTER uninstalling finishes (cancelling the uninstaller deletes nothing).',
+  'ai.review.uninstall.opt_permanent_warn': "Checked folders are deleted for good when uninstalling finishes and can't be restored from the Recycle Bin.",
   'ai.review.uninstall.empty': 'No related folders found – only the uninstaller will run.',
   'ai.review.uninstall.done': 'Will clean after uninstall',
   'ai.review.uninstall.shared': 'may be shared with {name}',
@@ -257,6 +259,10 @@ export default {
   'ai.review.uninstall.confirm': 'Uninstall',
   'ai.review.uninstall.confirm_n_one': 'Uninstall + clean {n} folder',
   'ai.review.uninstall.confirm_n_other': 'Uninstall + clean {n} folders',
+  'ai.review.uninstall.confirm_n_permanent_one': 'Uninstall + permanently delete {n} folder',
+  'ai.review.uninstall.confirm_n_permanent_other': 'Uninstall + permanently delete {n} folders',
   'ai.review.uninstall.summary_one': 'Clean after uninstall: {n} folder · {size}',
   'ai.review.uninstall.summary_other': 'Clean after uninstall: {n} folders · {size}',
+  'ai.review.uninstall.summary_permanent_one': 'Permanently delete after uninstall: {n} folder · {size}',
+  'ai.review.uninstall.summary_permanent_other': 'Permanently delete after uninstall: {n} folders · {size}',
 };

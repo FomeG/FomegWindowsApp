@@ -915,7 +915,8 @@ pub async fn du_close(state: St<'_>) -> Result<(), String> {
 pub struct DuDeleteOut {
     /// không bị huỷ giữa chừng
     done: bool,
-    /// lỗi của Windows (xoá không hoàn tất); số liệu vẫn đã được cập nhật theo những gì thật sự đã mất
+    /// lỗi của Windows (xoá không hoàn tất), hoặc `du.err.cancelled` khi bị huỷ / bỏ qua mà mục còn đó; số liệu vẫn đã
+    /// được cập nhật theo những gì thật sự đã mất
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     /// đường dẫn mà số liệu trong cây có thể chưa chính xác (nhánh quá lớn để đo lại kịp / lần quét còn đang chạy ở đó)
@@ -924,7 +925,7 @@ pub struct DuDeleteOut {
 
 /// Xoá các mục người dùng chọn trên trang Ổ cứng (Thùng rác hoặc vĩnh viễn, hộp tiến trình của Windows). Sau đó
 /// cây quét hiện tại được cập nhật NGAY ở backend (xem `du_sync_deleted`), kể cả khi Windows báo lỗi (có thể đã xoá
-/// được một phần): giao diện chỉ cần làm mới, không quét lại.
+/// được một phần): giao diện chỉ cần làm mới, không quét lại. Mỗi đường dẫn được ghi log.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<DuDeleteOut, String> {
     if let Some(p) = paths.iter().find(|p| du::protected(p)) {
@@ -936,10 +937,16 @@ pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Re
         let before: Vec<(String, Option<du::EntryInfo>)> = paths.iter().filter_map(|p| du::normalize_abs(p)).map(|p| { let i = du::entry_info(&p); (p, i) }).collect();
         let res = shell::delete(&paths, permanent);
         let inexact = du_sync_deleted(scan.as_deref(), &before);
-        match res {
-            Ok(done) => DuDeleteOut { done, error: None, inexact },
-            Err(e) => DuDeleteOut { done: false, error: Some(e), inexact },
+        let error = match &res {
+            Ok(true) => None,
+            // bị huỷ / bỏ qua ở hộp thoại của Windows mà mục còn đó -> nói rõ lý do (trước đây giao diện báo "bị khoá")
+            Ok(false) => before.iter().any(|(p, _)| shell::exists(p)).then(|| tr!("du.err.cancelled")),
+            Err(e) => Some(e.clone()),
+        };
+        for (p, _) in &before {
+            log_delete(permanent, p, shell::exists(p).then(|| error.as_deref().unwrap_or("chưa xoá hết")));
         }
+        DuDeleteOut { done: matches!(res, Ok(true)), error, inexact }
     })
     .await
 }
@@ -968,6 +975,11 @@ fn du_sync_deleted(scan: Option<&du::Scan>, items: &[(String, Option<du::EntryIn
         }
     }
     inexact
+}
+
+/// Ghi log từng mục đã thử xoá (Cài đặt → Nhật ký: mọi thay đổi app làm trên máy). Log không dịch.
+fn log_delete(permanent: bool, path: &str, error: Option<&str>) {
+    util::log_line(&format!("[Xoá] {} {path}: {}", if permanent { "vĩnh viễn" } else { "vào Thùng rác" }, error.unwrap_or("xong")));
 }
 
 #[derive(Serialize)]
@@ -1069,7 +1081,8 @@ pub struct DuDeleted {
 }
 
 /// Xoá nhiều mục người dùng đã chọn (vào Thùng rác hoặc vĩnh viễn), trả kết quả từng mục và bỏ các mục
-/// đã xoá khỏi cây quét hiện tại. Một lần SHFileOperation cho cả nhóm; lỗi thì thử lại từng mục để biết mục nào hỏng.
+/// đã xoá khỏi cây quét hiện tại. Một lần SHFileOperation cho cả nhóm; nhóm LỖI thì thử lại từng mục để biết mục nào
+/// hỏng; bị huỷ / bỏ qua (Ok(false)) thì không thử lại (không hỏi lại từng mục). Mỗi mục đã thử được ghi log.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_delete_paths(state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
     let scan = state.du.lock().ok().and_then(|g| g.clone());
@@ -1097,18 +1110,25 @@ pub async fn du_delete_paths(state: St<'_>, paths: Vec<String>, permanent: bool)
         }
         let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
         let batch = shell::delete(&all, permanent);
+        // đã bị huỷ / bỏ qua (Không / Huỷ ở hộp thoại của Windows) -> không thử lại, không hỏi lại từng mục
+        let mut cancelled = matches!(batch, Ok(false));
         for (path, _) in &todo {
             let mut error = None;
-            if shell::exists(path) && batch.is_err() {
-                // thử lại riêng mục này để lấy lỗi cụ thể (có thể xoá thêm được một phần)
-                if let Err(e) = shell::delete(std::slice::from_ref(path), permanent) {
-                    error = Some(e);
+            // cả nhóm LỖI -> thử lại riêng mục này để biết lỗi cụ thể (có thể xoá thêm được một phần)
+            if batch.is_err() && !cancelled && shell::exists(path) {
+                match shell::delete(std::slice::from_ref(path), permanent) {
+                    Err(e) => error = Some(e),
+                    Ok(false) => cancelled = true,
+                    Ok(true) => {}
                 }
             }
             let ok = !shell::exists(path);
-            if !ok && error.is_none() {
-                error = Some(batch.as_ref().err().cloned().unwrap_or_else(|| tr!("du.err.not_deleted")));
-            }
+            let error = if ok {
+                None
+            } else {
+                Some(error.unwrap_or_else(|| if cancelled { tr!("du.err.cancelled") } else { batch.as_ref().err().cloned().unwrap_or_else(|| tr!("du.err.not_deleted")) }))
+            };
+            log_delete(permanent, path, error.as_deref());
             out.push(DuDeleted { path: path.clone(), ok, error, inexact: false });
         }
         // cây quét: chỉ nhánh bị ảnh hưởng (mất hẳn -> trừ đúng số liệu; còn một phần -> đo lại riêng nhánh đó)

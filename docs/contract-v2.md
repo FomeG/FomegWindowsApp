@@ -272,14 +272,20 @@ Files are NOT kept in the tree: `du_files` lists one folder's files on demand (t
 | `du_children` | `scan, ids[], sort: size\|alloc\|files\|dirs\|name\|mtime, desc, limit` | `[{ node: Node, path, children: Node[] (top-k by sort), more }]` |
 | `du_files` | `path, limit` | `{ total, items: [{ name, size, alloc, mtime }] }` largest first |
 | `du_cancel` / `du_close` | – | stop / stop and free the tree |
-| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`: `done` = nothing was aborted; `error` = Windows' message (the deletion may be partial); `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses drive roots / Windows / Program Files / ProgramData / Users / the profile root |
+| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`. `done` = nothing was aborted. `error` = Windows' message (the deletion may be partial), or the translated `du.err.cancelled` when the operation was cancelled / skipped (a Windows dialog answered No / Skip / Cancel, e.g. "too big for the Recycle Bin, delete permanently?", or a silent abort) and a path is still there. `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses drive roots / Windows / Program Files / ProgramData / Users / the profile root. Each path is logged |
 | `du_exists` | `path` | bool (after a native-menu command) |
 | `du_open` | `path, is_dir` | folder → opens it in Explorer; file → Explorer with the file selected |
 | `du_menu` | `path, is_dir, shift` | the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
 | `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked? }]`; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, protected) |
-| `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item on failure; refuses relative and protected paths; the current scan tree is synced (see "Tree sync") |
+| `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item only when the batch FAILED. After a cancel / skip (batch or retry), nothing more is retried and items still there get `du.err.cancelled`, so the user is not asked again for each folder. Refuses relative and protected paths. Every attempted item is logged (`[Xoá] vĩnh viễn\|vào Thùng rác <path>: xong\|<error>`). The current scan tree is synced (see "Tree sync") |
 | `du_sync_paths` | `paths[]` (first 20 used) | `{ inexact: string[] }`. Called after an operation outside the app that changed the disk (Windows context menu delete / cut / paste). Applies the same tree-sync rules as `du_delete` (no sizes taken beforehand, so the item kind is read from the disk, or from the tree if it is gone). Does not rescan the drive |
 | `du_pick_folder` | – | folder path from the Windows folder picker, or `null` |
+
+**Deleting (`core/shell.rs::delete`).** `SHFileOperationW` with `FOF_NOCONFIRMATION` (+ `FOF_ALLOWUNDO | FOF_WANTNUKEWARNING` when not
+`permanent`), with Windows' own progress and error dialogs (no owner window). Result: 0 = done unless `fAnyOperationsAborted`;
+`DE_OPCANCELLED` (0x75) / `ERROR_CANCELLED` (0x4C7) = aborted, which is not an error; other codes = a translated error. With the
+Recycle Bin, Windows itself asks before permanently deleting an item that is too big for the bin or is on a drive without one.
+Yes deletes it permanently; No / Cancel keeps it. Junctions / symlinks inside a deleted folder are removed as links, never followed.
 
 **Tree sync after delete (`du_delete`, `du_delete_paths`, `du_sync_paths`).** The backend updates the current scan tree itself, right after
 Windows finishes, so the UI only refreshes its view and never rescans. `du_delete` and `du_delete_paths` take each item's size
@@ -344,7 +350,12 @@ Model replies may contain fenced blocks whose language is a registered action (`
 paths) and `dong_cong` (end the programs holding ports). Each line is `target | short reason`. `markdown.js` renders a card
 (max 4 lines + "Xem lại…" button with `data-act` = kind, `data-idx` = action-block index in the message); `parseActionBlocks`
 reads the raw text. Clicking sets `ai.review = { kind, items }` and `ActionReview.svelte` opens: it loads/validates the items
-with that kind's handler in `src/lib/reviewKinds.js` (`load`, `options`, `confirmLabel`, `summary`, `run`, `after`), shows
+with that kind's handler in `src/lib/reviewKinds.js` (`load`, `options`, `confirmLabel`, `summary`, `run`, `after`).
+Options are `{ id, label, warn?, init?(), danger?, when?(review, rows) }`. `init` gives the first value (e.g. `go_cai`'s
+"Xoá vĩnh viễn" starts from the user's setting). `danger` draws the label red while ticked (irreversible choices). `when` hides
+an option that does not apply to these rows (checked once loading is done). A hidden option always counts as off: the handler's
+`title` / `hint` / `view` / `summary` / `confirmLabel` / `run` / `after` only see the values of the options shown. `title` / `hint`
+may be functions of `(review, opts)`, so the text follows the ticked options. The popup shows
 per-item checkboxes (pre-checked unless blocked), "Chọn tất cả", the kind's extra options, then runs only the checked ones
 and marks each row done / failed. The model never acts by itself, and the backend re-checks every target when acting.
 To add a kind: register it in `aiActions.js` (title, button, parse), add a handler in `reviewKinds.js`, and teach the
@@ -395,8 +406,20 @@ leftovers_remove_packages({ names }) -> [{ name, ok, error }]   // only packages
 leftovers_forget({ name }) -> ()          // drop a removed app from the history
 ```
 
-Folders are deleted with `du_delete_paths(paths, false)` (Recycle Bin). Uninstalling from the Apps page opens the shared
-`ActionReview` popup with kind `go_cai`; checked folders are deleted only after `app_uninstall.removed` is true.
+An install folder declared in the registry (or guessed) that is a shared folder (drive roots, anything in `%SystemRoot%`,
+AppData / Programs / profile roots, Program Files / ProgramData / Users on any drive, Local / Roaming / LocalLow, OneDrive, Temp /
+Installer / Package Cache / Common Files, or names such as Documents, Desktop, Downloads, AppData; judged on both the spelling and
+the real path, so `/`, `.`/`..` and 8.3 names don't slip through) comes as `kind: 'info'` with a reason and can never be ticked
+(`leftovers::install_shared`); `leftovers_scan` never lists such a remembered install folder. An install folder that contains (or
+is) another installed app's install folder is also `kind: 'info'`, with that app in `shared`.
+
+Folders are deleted with `du_delete_paths(paths, permanent)`, where `permanent` is the user's choice. The UI setting
+`ui:leftoverMode` (`'recycle'` default → `false`, `'permanent'` → `true`; Settings → Các trang → "Dọn thư mục liên quan sau khi
+gỡ") gives the first value of a per-run checkbox. Uninstalling from the Apps page opens the shared `ActionReview` popup with kind
+`go_cai`. Its option "Xoá vĩnh viễn (không qua Thùng rác)" is shown whenever a folder can be selected (Store apps included) and
+counts as off when hidden. Checked folders are deleted only after `app_uninstall.removed` is true, with the mode captured when
+the user confirmed. The Leftovers tab's "Dọn" offers the same setting as the checkbox of its confirm; packages
+(`leftovers_remove_packages`) are always removed by Windows. The backend never picks a mode on its own.
 
 The backend re-reads every entry by `id`; the UI never sends paths or commands to run. AI: the `installed_apps` tool
 (`name`, `sort: size|name|date`, `limit`, `include_system`, `measure`) – read-only, uninstalling is always the user's click.

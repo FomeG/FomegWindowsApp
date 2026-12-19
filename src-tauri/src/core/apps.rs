@@ -229,12 +229,16 @@ fn icon_path(raw: &str) -> String {
     if l.ends_with(".exe") || l.ends_with(".ico") || l.ends_with(".dll") { p } else { String::new() }
 }
 
+/// Đoạn đường dẫn cho biết thư mục KHÔNG phải thư mục riêng của một app (Windows, Temp, bộ đệm cài đặt, Common Files…).
+/// So với đường dẫn chữ thường có thêm `\` ở cuối. Dùng cho thư mục suy ra (`guess_dir`) và thư mục cài đặt khai báo
+/// (`leftovers::install_shared`).
+pub(crate) const NOT_APP_DIR: &[&str] = &["\\windows\\", "\\temp\\", "\\package cache\\", "\\installer\\", "\\installshield installation information\\", "\\common files\\"];
+
 /// Thư mục chứa tệp, nếu là thư mục riêng của app (không phải Windows, Temp, bộ đệm cài đặt, gốc Program Files…).
 fn guess_dir(file: &str) -> Option<String> {
     let dir = std::path::Path::new(file).parent()?.to_string_lossy().trim_end_matches('\\').to_owned();
     let l = format!("{}\\", dir.to_lowercase());
-    let bad = ["\\windows\\", "\\temp\\", "\\package cache\\", "\\installer\\", "\\installshield installation information\\", "\\common files\\"];
-    if dir.len() <= 3 || bad.iter().any(|b| l.contains(b)) || !measurable(&dir) || !std::path::Path::new(&dir).is_dir() {
+    if dir.len() <= 3 || NOT_APP_DIR.iter().any(|b| l.contains(b)) || !measurable(&dir) || !std::path::Path::new(&dir).is_dir() {
         return None;
     }
     Some(dir)

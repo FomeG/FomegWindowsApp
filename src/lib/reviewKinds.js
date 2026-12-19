@@ -6,7 +6,9 @@
 //                                 [{ key, label, reason, sub?, side?, icon, blocked, checked }]
 //                                 exe? = đường dẫn exe -> icon thật của ứng dụng thay cho Glyph `icon`
 //                                 details? = [{ text, side?, warn? }] -> nút mở / thu gọn danh sách con (vd. từng PID)
-//   options?                    – ô tích thêm: [{ id, label, warn?, init?() }] (vd. "Xoá vĩnh viễn"; init = giá trị đầu)
+//   options?                    – ô tích thêm: [{ id, label, warn?, init?(), danger?, when?(review, rows) }] (vd. "Xoá vĩnh viễn";
+//                                 init = giá trị đầu; danger = nhãn đỏ khi tích, cho lựa chọn không hoàn tác được;
+//                                 when = chỉ hiện khi áp dụng được – tuỳ chọn bị ẩn luôn coi là tắt)
 //   plainLabel?                 – nhãn hàng là tên thường (mặc định: chữ mono như đường dẫn)
 //   confirmLabel(opts, n)       – chữ nút thực hiện
 //   summary?(chosen, opts)      – chữ ở chân popup
@@ -14,8 +16,9 @@
 //   doneText                    – nhãn của hàng đã thực hiện xong
 //   async run(chosen, opts)     – thực hiện, trả Map key -> { ok, error }
 //   after?(okRows, failRows, opts) – thông báo / làm mới dữ liệu
-//   title / hint có thể là hàm (review) -> chữ; allowEmpty = bấm thực hiện được khi không tích mục nào (vd. gỡ app mà
-//   không xoá thư mục nào); emptyText = chữ khi không có hàng nào
+//   title / hint có thể là hàm (review, opts) -> chữ; allowEmpty = bấm thực hiện được khi không tích mục nào (vd. gỡ app
+//   mà không xoá thư mục nào); emptyText = chữ khi không có hàng nào
+//   `opts` mọi hàm nhận được chỉ gồm các tuỳ chọn ĐANG HIỆN (ẩn = tắt)
 import * as api from './api.js';
 import { du } from './du.svelte.js';
 import { ai } from './ai.svelte.js';
@@ -27,6 +30,7 @@ import { store } from './store.svelte.js';
 import { procs } from './procs.svelte.js';
 import { OP_LABELS } from './aiActions.js';
 import { apps } from './apps.svelte.js';
+import { prefs } from './prefs.svelte.js';
 import { i18n, t } from './i18n.svelte.js';
 import { env, entryKey } from './env.svelte.js';
 
@@ -40,7 +44,8 @@ const del = {
   get title() { return t('ai.review.del.title'); },
   get hint() { return t('ai.review.del.hint'); },
   get doneText() { return t('ai.review.del.done'); },
-  get options() { return [{ id: 'permanent', label: t('ai.review.del.opt_permanent'), warn: t('ai.review.del.opt_permanent_warn') }]; },
+  // đề xuất của trợ lý luôn bắt đầu ở Thùng rác (không theo cài đặt "Dọn thư mục liên quan sau khi gỡ")
+  get options() { return [{ id: 'permanent', label: t('ai.review.del.opt_permanent'), warn: t('ai.review.del.opt_permanent_warn'), danger: true }]; },
   async load(items) {
     const info = await api.duLookup(items.map((x) => x.path));
     return items.map((x, i) => {
@@ -503,7 +508,8 @@ const kill = {
 
 // ---------------- go_cai: gỡ cài đặt một ứng dụng + dọn thư mục liên quan ----------------
 // Mở từ trang Ứng dụng (apps.uninstall), không phải đề xuất của trợ lý. Hàng = thư mục cài đặt + thư mục liên quan
-// (leftovers.rs::related). Thư mục được tích chỉ chuyển vào Thùng rác SAU KHI trình gỡ xong và app đã thật sự biến mất.
+// (leftovers.rs::related). Thư mục được tích chỉ được dọn SAU KHI trình gỡ xong và app đã thật sự biến mất: vào Thùng rác,
+// hoặc xoá vĩnh viễn nếu ô "Xoá vĩnh viễn" được tích (giá trị đầu theo Cài đặt → Các trang).
 let goApp = null;
 const fmtMonth = (ms) => (ms ? new Date(ms).toLocaleDateString(i18n.intl, { month: '2-digit', year: 'numeric' }) : '');
 /** Một mục tìm thấy (Found) -> hàng popup. */
@@ -521,21 +527,39 @@ export function foundRow(f) {
 }
 const uninstall = {
   title: (r) => t('ai.review.uninstall.title', { name: r.app.name }),
-  hint: (r) =>
+  hint: (r, o) =>
     r.app.kind === 'store'
       ? t('ai.review.uninstall.hint_store')
-      : t('ai.review.uninstall.hint', { name: r.app.name }),
+      : o?.permanent
+        ? t('ai.review.uninstall.hint_permanent', { name: r.app.name })
+        : t('ai.review.uninstall.hint', { name: r.app.name }),
   allowEmpty: true,
   get emptyText() { return t('ai.review.uninstall.empty'); },
   get doneText() { return t('ai.review.uninstall.done'); },
+  // app Store cũng có thể có thư mục chọn được (tìm theo tên trong AppData); chỉ thư mục cài / dữ liệu gói là 'info'.
+  // Hiện khi còn hàng chọn được; ẩn = tắt (giá trị đầu theo cài đặt không lọt vào lệnh).
+  get options() {
+    return [{
+      id: 'permanent',
+      label: t('ai.review.del.opt_permanent'),
+      warn: t('ai.review.uninstall.opt_permanent_warn'),
+      danger: true,
+      init: () => prefs.leftoverMode === 'permanent',
+      when: (r, rows) => rows.some((x) => !x.blocked && x.status !== 'ok'),
+    }];
+  },
   async load(items) {
     goApp = items[0].app;
     return (await api.appsRelated(goApp.id)).map(foundRow);
   },
-  confirmLabel: (o, n) => (n ? t('ai.review.uninstall.confirm_n', cnt(n)) : t('ai.review.uninstall.confirm')),
-  summary: (chosen) => t('ai.review.uninstall.summary', cnt(chosen.length, { size: fmtBytes(chosen.reduce((a, r) => a + (r.size || 0), 0)) })),
-  async run(chosen) {
-    await apps.start(goApp, chosen.map((r) => ({ path: r.label, bytes: r.size || 0 })));
+  confirmLabel: (o, n) => (!n ? t('ai.review.uninstall.confirm') : o.permanent ? t('ai.review.uninstall.confirm_n_permanent', cnt(n)) : t('ai.review.uninstall.confirm_n', cnt(n))),
+  summary: (chosen, o) => {
+    const p = cnt(chosen.length, { size: fmtBytes(chosen.reduce((a, r) => a + (r.size || 0), 0)) });
+    return o.permanent ? t('ai.review.uninstall.summary_permanent', p) : t('ai.review.uninstall.summary', p);
+  },
+  async run(chosen, o) {
+    // cách dọn chốt lúc bấm xác nhận (không đọc lại Cài đặt khi gỡ xong)
+    await apps.start(goApp, chosen.map((r) => ({ path: r.label, bytes: r.size || 0 })), { permanent: !!o.permanent && chosen.length > 0 });
     return new Map(chosen.map((r) => [r.key, { ok: true }]));
   },
 };

@@ -213,13 +213,17 @@ export default {
 
   // go_cai
   'ai.review.uninstall.title': 'Gỡ cài đặt {name}?',
-  'ai.review.uninstall.hint_store': 'Windows sẽ gỡ ứng dụng và dữ liệu của nó; các thư mục dưới đây Windows tự xoá.',
+  'ai.review.uninstall.hint_store': 'Windows sẽ gỡ ứng dụng và dữ liệu của nó (các hàng "Windows tự xoá…"). Thư mục khác bạn tích được dọn SAU KHI gỡ xong.',
   'ai.review.uninstall.hint': 'Trình gỡ của chính {name} sẽ mở ra – làm theo các bước trong đó. Thư mục được tích sẽ vào Thùng rác SAU KHI gỡ xong (bấm Huỷ trong trình gỡ thì không xoá gì).',
+  'ai.review.uninstall.hint_permanent': 'Trình gỡ của chính {name} sẽ mở ra – làm theo các bước trong đó. Thư mục được tích sẽ bị XOÁ VĨNH VIỄN (không qua Thùng rác) SAU KHI gỡ xong (bấm Huỷ trong trình gỡ thì không xoá gì).',
+  'ai.review.uninstall.opt_permanent_warn': 'Thư mục đã tích bị xoá hẳn khi gỡ xong, không khôi phục được từ Thùng rác.',
   'ai.review.uninstall.empty': 'Không tìm thấy thư mục liên quan nào – chỉ chạy trình gỡ.',
   'ai.review.uninstall.done': 'Sẽ dọn khi gỡ xong',
   'ai.review.uninstall.shared': 'có thể dùng chung với {name}',
   'ai.review.uninstall.modified': 'sửa {date}',
   'ai.review.uninstall.confirm': 'Gỡ cài đặt',
   'ai.review.uninstall.confirm_n_other': 'Gỡ cài đặt + dọn {n} thư mục',
+  'ai.review.uninstall.confirm_n_permanent_other': 'Gỡ cài đặt + xoá vĩnh viễn {n} thư mục',
   'ai.review.uninstall.summary_other': 'Dọn sau khi gỡ: {n} thư mục · {size}',
+  'ai.review.uninstall.summary_permanent_other': 'Xoá vĩnh viễn sau khi gỡ: {n} thư mục · {size}',
 };

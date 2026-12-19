@@ -30,6 +30,8 @@ class Prefs {
   historyMs = $state(load('ui:historyMs', 3_600_000)); // độ dài lịch sử hiệu năng (ms), xem sys.setHistory / historyLen
   staleDays = $state(load('ui:staleDays', 90)); // ngưỡng "Lâu không dùng" (trang Ứng dụng)
   appsMeasure = $state(load('ui:appsMeasure', true)); // tự đo dung lượng thật khi mở trang Ứng dụng
+  // thư mục liên quan sau khi gỡ + tab Còn sót lại: 'recycle' | 'permanent' (giá trị lạ = 'recycle'; mỗi lần dọn vẫn đổi được trong popup)
+  leftoverMode = $state(load('ui:leftoverMode', 'recycle') === 'permanent' ? 'permanent' : 'recycle');
   // Nguồn hiện khi mở trang Khởi động ([] = mọi nguồn). Khoá cũ `ui:startupAll` (true = mọi nguồn) vẫn được đọc.
   startupKinds = $state(startupKindsPref());
   trayOnClose = $state(load('ui:trayOnClose', true)); // nút đóng thu cửa sổ xuống khay hệ thống (backend: tray.rs)

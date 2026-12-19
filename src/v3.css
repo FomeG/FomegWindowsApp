@@ -458,6 +458,11 @@ select.inp { flex: none; width: 100%; }
 .del-size { flex: none; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .del-perm { margin: 12px 0 4px; }
 .del-warn { margin: 0 0 4px; display: flex; align-items: center; gap: 6px; }
+/* chữ cảnh báo trong popup: `.modal p` (app.css) đè màu của .warn-text */
+.modal p.warn-text { color: var(--orange); }
+.modal p.modal-warn { margin: -10px 0 14px; display: flex; align-items: center; gap: 6px; }
+/* ô tích của lựa chọn không hoàn tác được (xoá vĩnh viễn): nhãn đỏ khi đang tích */
+.del-perm.danger, .del-perm.danger:hover, .modal-check.danger, .modal-check.danger:hover { color: var(--red); }
 .del-review .modal-actions { align-items: center; margin-top: 10px; }
 .ok-text { color: var(--green); display: inline-flex; align-items: center; gap: 4px; }
 

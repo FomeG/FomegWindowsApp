@@ -266,6 +266,8 @@ export function createDuMock(emit) {
         if (PROTECTED.test(path)) { res.push({ path, ok: false, error: 'Thư mục hệ thống / gốc ổ – không cho phép xoá' }); continue; }
         // mô phỏng một mục đang bị khoá để xem cách hiện lỗi từng mục
         if (/\\inetcache$/i.test(path)) { res.push({ path, ok: false, error: 'Tệp đang được một chương trình khác sử dụng.' }); continue; }
+        // mô phỏng Windows hỏi "quá lớn cho Thùng rác, xoá vĩnh viễn?" và người dùng chọn Không (chỉ khi vào Thùng rác)
+        if (!permanent && path.toLowerCase().endsWith('xuanzhi9')) { res.push({ path, ok: false, error: 'Chưa xoá: thao tác bị huỷ hoặc bỏ qua (đã chọn Không / Bỏ qua / Huỷ trong hộp thoại của Windows, vd. thư mục quá lớn cho Thùng rác, hoặc Windows tự bỏ qua mục này).' }); continue; }
         await applyDelete(path, permanent);
         deleted.push(path);
         res.push({ path, ok: true });

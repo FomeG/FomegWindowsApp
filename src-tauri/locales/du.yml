@@ -21,6 +21,9 @@ du.err.gone:
 du.err.not_deleted:
   vi: 'Chưa xoá được (bị khoá hoặc không đủ quyền).'
   en: 'Not deleted (locked or access denied).'
+du.err.cancelled:
+  vi: 'Chưa xoá: thao tác bị huỷ hoặc bỏ qua (đã chọn Không / Bỏ qua / Huỷ trong hộp thoại của Windows, vd. thư mục quá lớn cho Thùng rác, hoặc Windows tự bỏ qua mục này).'
+  en: 'Not deleted: the operation was cancelled or skipped (No / Skip / Cancel in a Windows dialog, e.g. the folder is too big for the Recycle Bin, or Windows skipped it).'
 du.err.open_explorer:
   vi: 'Không mở được Explorer: %{e}'
   en: 'Could not open Explorer: %{e}'

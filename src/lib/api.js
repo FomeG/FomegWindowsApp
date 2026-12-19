@@ -123,7 +123,8 @@ export const duSyncPaths = (paths) => call('du_sync_paths', { paths });
 export const duDelete = (paths, permanent) => call('du_delete', { paths, permanent });
 /** Thông tin các đường dẫn trợ lý đề xuất xoá: [{ path, exists, is_dir, size, files, blocked? }] */
 export const duLookup = (paths) => call('du_lookup', { paths });
-/** Xoá nhiều mục đã chọn, trả [{ path, ok, error? }] và bỏ chúng khỏi cây quét. */
+/** Xoá nhiều mục đã chọn (permanent = không qua Thùng rác), trả [{ path, ok, error?, inexact? }] và bỏ chúng khỏi cây quét.
+ *  Bị huỷ / bỏ qua ở hộp thoại của Windows -> mục còn đó có error = du.err.cancelled (không hỏi lại từng mục). */
 export const duDeletePaths = (paths, permanent) => call('du_delete_paths', { paths, permanent });
 export const duExists = (path) => call('du_exists', { path });
 export const duOpen = (path, isDir) => call('du_open', { path, is_dir: isDir });

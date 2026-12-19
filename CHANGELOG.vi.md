@@ -15,6 +15,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Thu xuống khay hệ thống.** Đóng cửa sổ thì app ẩn xuống khay cạnh đồng hồ và vẫn chạy nền; bấm icon để mở lại, chuột phải → Thoát để tắt hẳn. Tắt được ở Cài đặt → Windows. Mở app lần nữa khi nó đang chạy sẽ hiện lại cửa sổ đang có thay vì mở thêm một bản.
 - **Chạy app cùng Windows.** Bật ở Cài đặt → Windows → "Chạy app cùng Windows": mỗi lần bạn đăng nhập, khoảng 10 giây sau app tự mở ở khay hệ thống, không hiện cửa sổ và không hỏi UAC; chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. Đó là một tác vụ trong thư mục `fomeg-windows-app` của Task Scheduler (thấy ở trang Khởi động, nguồn Scheduled Task), bị xoá khi tắt tuỳ chọn hoặc gỡ app. Chỉ bật được với bản cài trong Program Files, khi tài khoản đang đăng nhập là Admin.
 - **Chọn độ dài lịch sử hiệu năng.** Ở Cài đặt → Cập nhật & hiệu năng → "Độ dài lịch sử hiệu năng", chọn 15 phút, 30 phút, 1 giờ (mặc định), 3 giờ hoặc 6 giờ; mỗi lựa chọn ghi kèm dung lượng RAM ước tính cho máy của bạn. Trang Hiệu năng có thêm khoảng xem 3 giờ và 6 giờ (chỉ hiện tới độ dài đã chọn), và trợ lý AI / MCP xem lại được cả khoảng đó.
+- **Chọn xoá vĩnh viễn thư mục liên quan sau khi gỡ.** Cài đặt → Các trang → "Dọn thư mục liên quan sau khi gỡ" có hai cách: Chuyển vào Thùng rác (mặc định) hoặc Xoá vĩnh viễn. Khi có thư mục để dọn, popup gỡ cài đặt và nút Dọn ở tab Còn sót lại (trang Ứng dụng) có ô "Xoá vĩnh viễn (không qua Thùng rác)" lấy theo cài đặt, đổi được cho từng lần, và khi tích thì nút xác nhận ghi rõ "xoá vĩnh viễn".
 
 ### Thay đổi
 
@@ -31,6 +32,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Cửa sổ không còn khựng khi hỏi ổ đĩa.** Kiểm tra đường dẫn (ví dụ mục Path trỏ tới ổ mạng đã ngắt), mở nhánh trong lúc quét Ổ cứng, đóng kết quả quét và mở log không còn chạy trên luồng của cửa sổ.
 - **App tự mở lại sau khi cập nhật.** Trước đây cập nhật xong app đóng hẳn và phải tự mở lại bằng tay.
 - **Biểu đồ Hiệu năng có cả lúc cửa sổ ẩn.** Mở lại cửa sổ sau khi ẩn xuống khay, thu nhỏ hoặc tạm dừng cập nhật, biểu đồ hiện số liệu app đã đo trong lúc đó thay vì một đường thẳng nối qua khoảng trống.
+- **Chọn Không / Huỷ khi Windows hỏi xoá vĩnh viễn được báo đúng.** Khi chuyển vào Thùng rác một thư mục quá lớn (hoặc trên ổ không có Thùng rác), Windows hỏi có xoá vĩnh viễn không; chọn Không / Huỷ thì thư mục được giữ nguyên, app báo "Chưa xoá: thao tác bị huỷ hoặc bỏ qua…" thay cho "bị khoá hoặc không đủ quyền" hay một mã lỗi, và không hỏi lại cho từng thư mục (trang Ổ cứng, popup xoá của trợ lý AI, gỡ cài đặt, tab Còn sót lại).
+- **Không còn tích nhầm được thư mục chung khi gỡ.** Nếu một ứng dụng khai thư mục cài đặt là thư mục chung (như AppData, Program Files trên bất kỳ ổ nào, thư mục Windows, Documents), hoặc là thư mục có ứng dụng khác cài bên trong (như thư viện game Steam), popup gỡ cài đặt hiện thư mục đó là "không dọn" và không cho tích; tab Còn sót lại cũng không liệt kê nó.
 
 ### Bảo mật
 

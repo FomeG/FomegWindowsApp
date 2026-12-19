@@ -822,8 +822,12 @@ export function createMockBackend() {
     if (!a) throw 'Không tìm thấy ứng dụng này nữa.';
     const short = a.name.split(' ')[0];
     const out = [];
-    if (a.location) out.push(found(a.location, 'Thư mục cài đặt', a.name, a.kind === 'store' ? 'Windows tự xoá khi gỡ app Store' : 'Trình gỡ thường tự xoá; nếu còn sót sẽ xoá nốt', appSizes[Object.keys(appSizes).find((k) => a.location.includes(k))] || 80 * MB, { kind: a.kind === 'store' ? 'info' : 'folder', sure: a.kind !== 'store' && !a.location_guessed }));
-    if (a.kind === 'store') return out;
+    // Steam: game (app khác) cài bên trong thư mục cài đặt -> chỉ báo, không tích được (leftovers::installed_inside)
+    const holds = a.name.startsWith('Steam') ? 'Counter-Strike 2' : null;
+    const installWhy = a.kind === 'store' ? 'Windows tự xoá khi gỡ app Store' : holds ? `Ứng dụng khác (${holds}) cũng cài trong thư mục này – không dọn để khỏi xoá nhầm ứng dụng đó` : 'Trình gỡ thường tự xoá; nếu còn sót sẽ xoá nốt';
+    if (a.location) out.push(found(a.location, 'Thư mục cài đặt', a.name, installWhy, appSizes[Object.keys(appSizes).find((k) => a.location.includes(k))] || 80 * MB, { kind: a.kind === 'store' || holds ? 'info' : 'folder', sure: a.kind !== 'store' && !holds && !a.location_guessed, shared: holds }));
+    // app Store: thư mục cài / dữ liệu gói chỉ báo; backend thật vẫn có thể tìm thêm thư mục chọn được theo tên (Xbox)
+    if (a.kind === 'store') return a.name === 'Xbox' ? [...out, found(`${RO}\\Xbox`, 'AppData\\Roaming', a.name, `Tên thư mục khớp với ${a.name}`, 35 * MB, { sure: false })] : out;
     if (a.name.startsWith('Dolphin')) out.push(found(`${RO}\\dolphin_anty`, 'AppData\\Roaming', a.name, `Tên thư mục khớp với ${a.name}`, 944 * MB));
     if (a.name.startsWith('Steam')) out.push(found(`${LA}\\Steam`, 'AppData\\Local', a.name, `Tên thư mục khớp với ${a.name}`, 410 * MB), found(`${LA}\\Valve`, 'AppData\\Local', a.name, 'Thư mục của nhà phát hành Valve Corporation', 12 * MB, { sure: false }));
     if (a.name.startsWith('Microsoft Visual')) out.push(found(`${RO}\\Code`, 'AppData\\Roaming', a.name, `Tên thư mục khớp với ${a.name}`, 1.3 * GB), found('C:\\Users\\An\\.vscode', 'Hồ sơ người dùng', a.name, `Tên thư mục khớp với ${a.name}`, 520 * MB));

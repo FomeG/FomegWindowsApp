@@ -15,6 +15,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Minimize to the system tray.** Closing the window hides the app in the tray next to the clock and keeps it running; click the icon to reopen, right-click → Quit to exit. Turn it off in Settings → Windows. Starting the app again while it is running shows the existing window instead of opening a second copy.
 - **Start the app with Windows.** Turn it on in Settings → Windows → "Start the app with Windows": each time you sign in, the app starts about 10 seconds later in the system tray, with no window and no UAC prompt; until you open the window it draws no UI and scans nothing. It is a task in Task Scheduler's `fomeg-windows-app` folder (shown on the Startup page under the Scheduled Task source), removed when you turn the option off or uninstall the app. It can only be turned on for the copy installed in Program Files, when the signed-in account is an administrator.
 - **Choose the performance history length.** In Settings → Updates & performance → "Performance history length", pick 15 minutes, 30 minutes, 1 hour (default), 3 hours or 6 hours; each choice shows the estimated RAM for your PC. The Performance page gets 3 h and 6 h ranges (shown up to the chosen length), and the AI assistant / MCP can look back over the whole period.
+- **Option to permanently delete related folders after uninstalling.** Settings → Pages → "Clean related folders after uninstall" offers Move to Recycle Bin (default) or Delete permanently. Whenever there are folders to clean, the uninstall popup and Clean in the Leftovers tab (Apps page) show a "Delete permanently (skip the Recycle Bin)" box that follows the setting and can be switched for each run; while it is ticked, the confirm button says the folders are deleted permanently.
 
 ### Changed
 
@@ -31,6 +32,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The window no longer freezes on disk checks.** Checking a path (e.g. a Path entry on a disconnected network drive), expanding folders during a Disk scan, closing a scan and opening the log no longer run on the window's thread.
 - **The app reopens after updating.** It used to stay closed after an update and had to be started by hand.
 - **Performance charts include the time the window was hidden.** After the window was hidden to the tray, minimized or paused, the charts show what the app measured meanwhile instead of a straight line across the gap.
+- **Answering No / Cancel when Windows asks to delete permanently is reported correctly.** When a folder sent to the Recycle Bin is too big for it (or the drive has no Recycle Bin), Windows asks whether to delete it permanently; No / Cancel keeps the folder, the app says "Not deleted: the operation was cancelled or skipped…" instead of "locked or access denied" or an error code, and you are not asked again for each folder (Disk page, the AI assistant's delete popup, uninstall, Leftovers tab).
+- **Shared folders can no longer be ticked by mistake when uninstalling.** If an app declares a shared folder (such as AppData, Program Files on any drive, the Windows folder or Documents) as its install folder, or a folder another app is installed in (such as a Steam game library), the uninstall popup shows it as "not cleaned" and it can't be ticked; the Leftovers tab doesn't list it either.
 
 ### Security
 
