@@ -8,6 +8,7 @@
   import { toasts } from './toasts.svelte.js';
   import Glyph from './Glyph.svelte';
   import AiSettings from './AiSettings.svelte';
+  import AiChatList from './AiChatList.svelte';
   import { t, hasT } from './i18n.svelte.js';
 
   // gợi ý + lời chào theo trang đang mở (ai.help.<trang>, ai.suggest.<trang>.1..n); chip gợi ý được GỬI cho model
@@ -101,7 +102,13 @@
     }
   }
   function panelKey(e) {
-    if (e.key === 'Escape' && ai.showSettings) { e.stopPropagation(); ai.showSettings = false; }
+    if (e.key !== 'Escape') return;
+    if (ai.showSettings) { e.stopPropagation(); ai.showSettings = false; }
+    else if (ai.showChats) { e.stopPropagation(); ai.toggleChats(false); }
+  }
+  function toggleSettings() {
+    ai.showSettings = !ai.showSettings;
+    if (ai.showSettings) ai.showChats = false;
   }
 </script>
 
@@ -114,8 +121,11 @@
       <h2>{t('ai.title')}</h2>
       {#if ai.subtitle}<p class="muted small" title={ai.subtitle}>{ai.subtitle}</p>{/if}
     </div>
-    <button type="button" class="icon-btn" title={t('ai.panel.new_chat')} aria-label={t('ai.panel.new_chat')} onclick={() => ai.newChat()}><Glyph name="add" size={14} /></button>
-    <button type="button" class="icon-btn" class:on={ai.showSettings} title={t('ai.panel.settings')} aria-label={t('ai.panel.settings')} aria-pressed={ai.showSettings} onclick={() => (ai.showSettings = !ai.showSettings)}><Glyph name="settings" size={15} /></button>
+    <button type="button" class="icon-btn" title={t('ai.panel.new_chat')} aria-label={t('ai.panel.new_chat')} onclick={() => { ai.showChats = false; ai.newChat(); }}><Glyph name="add" size={14} /></button>
+    {#if ai.cfg?.keep_chats}
+      <button type="button" class="icon-btn" class:on={ai.showChats} title={t('ai.panel.chats')} aria-label={t('ai.panel.chats')} aria-pressed={ai.showChats} onclick={() => ai.toggleChats()}><Glyph name="history" size={14} /></button>
+    {/if}
+    <button type="button" class="icon-btn" class:on={ai.showSettings} title={t('ai.panel.settings')} aria-label={t('ai.panel.settings')} aria-pressed={ai.showSettings} onclick={toggleSettings}><Glyph name="settings" size={15} /></button>
     <button type="button" class="icon-btn" title={t('ai.panel.close_tip')} aria-label={t('ai.panel.close_aria')} onclick={() => ai.toggle(false)}><Glyph name="close" size={13} /></button>
   </header>
 
@@ -131,19 +141,30 @@
       <AiSettings />
       <button type="button" class="btn" onclick={() => (ai.showSettings = false)}>{t('ai.panel.done')}</button>
     </div>
+  {:else if ai.showChats}
+    <AiChatList />
   {:else}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="ai-list" bind:this={list} onscroll={onScroll} onclick={listClick}>
       {#if !ai.msgs.length}
-        <div class="ai-empty">
-          <span class="ai-big"><Glyph name="chat" size={28} /></span>
-          <p class="muted">{pageHelp[0]}</p>
-          {#if ai.ready}
-            <div class="sugg">
-              {#each pageHelp[1] as s (s)}<button type="button" class="chip" disabled={ai.saving} onclick={() => { stick = true; ai.send(s); }}>{s}</button>{/each}
-            </div>
-          {/if}
-        </div>
+        {#if ai.restoring}
+          <div class="ai-empty" role="status">
+            <span class="spin sm"></span>
+            <p class="muted small">{t('ai.chats.opening')}</p>
+          </div>
+        {:else}
+          <div class="ai-empty">
+            <span class="ai-big"><Glyph name="chat" size={28} /></span>
+            <p class="muted">{pageHelp[0]}</p>
+            {#if ai.ready}
+              <div class="sugg">
+                {#each pageHelp[1] as s (s)}<button type="button" class="chip" disabled={ai.saving} onclick={() => { stick = true; ai.send(s); }}>{s}</button>{/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {:else if ai.dropped}
+        <p class="faint small ai-dropped">{t('ai.chats.dropped', { count: ai.dropped })}</p>
       {/if}
       {#each ai.msgs as m (m.id)}
         {#if m.role === 'user'}
@@ -196,7 +217,7 @@
           {#if ai.busy}
             <button type="button" class="btn danger sm" title={t('ai.stop')} onclick={() => ai.cancel()}><Glyph name="stop" size={12} /> {t('ai.stop')}</button>
           {:else}
-            <button type="button" class="btn primary sm" title={t('ai.send_tip')} disabled={ai.saving || !ai.draft.trim()} onclick={() => { stick = true; ai.send(); }}><Glyph name="send" size={13} /></button>
+            <button type="button" class="btn primary sm" title={t('ai.send_tip')} disabled={ai.saving || ai.restoring || !ai.draft.trim()} onclick={() => { stick = true; ai.send(); }}><Glyph name="send" size={13} /></button>
           {/if}
         </div>
       {:else if ai.loadError}

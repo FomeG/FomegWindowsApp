@@ -5,7 +5,7 @@
   import { onMount, untrack } from 'svelte';
   import { store, DEFAULT_KINDS } from './store.svelte.js';
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
-  import { ai, PROVIDERS } from './ai.svelte.js';
+  import { ai, PROVIDERS, MAX_SAVED_CHATS } from './ai.svelte.js';
   import { sys, historyLen, historyPoints, historyPointBytes } from './sys.svelte.js';
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
@@ -178,6 +178,21 @@
     if (tab === 'win') untrack(loadAutostart);
   });
 
+  // Giữ cuộc trò chuyện khi đóng app (lưu ở ai.json, backend xoá các cuộc đã lưu khi tắt; xem ai.setKeepChats)
+  let keepBusy = $state(false);
+  async function setKeep(v) {
+    keepBusy = true;
+    try {
+      await ai.setKeepChats(v);
+    } finally {
+      keepBusy = false;
+    }
+  }
+  // số cuộc đã lưu cho dòng tuỳ chọn: chỉ đọc khi đang ở mục Trợ lý AI (backend trả từ bộ nhớ đệm)
+  $effect(() => {
+    if (tab === 'ai' && ai.cfg?.keep_chats && ai.chats === null) untrack(() => ai.loadChats());
+  });
+
   const day = (ms) => (ms > 0 ? new Date(ms).toLocaleDateString(i18n.intl) : '–');
   const dayTime = (ms) => (ms > 0 ? new Date(ms).toLocaleString(i18n.intl, { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : '–');
   function since(ms, now) {
@@ -315,7 +330,22 @@
         </OptionRow>
         <OptionRow glyph="shield" title={t('settings.ai.confirm')} desc={t('settings.ai.confirm_desc')}
           on={true} disabled />
-        <OptionRow glyph="history" title={t('settings.ai.keep')} desc={t('settings.ai.keep_desc')} soon on={false} />
+        {#snippet keepBelow()}
+          {#if !ai.cfg && ai.loadError}
+            <span class="small warn-text">{t('settings.ai.load_error', { error: ai.loadError })}</span>
+            <span class="opt-actions"><button type="button" class="btn xs" onclick={() => ai.loadConfig()}>{t('settings.retry')}</button></span>
+          {:else if ai.keepLeft && ai.cfg && !ai.cfg.keep_chats}
+            <span class="small warn-text"><Glyph name="warning" size={11} /> {t('ai.chats.off_partial')}</span>
+            <span class="opt-actions"><button type="button" class="btn xs" disabled={keepBusy} onclick={() => setKeep(false)}>{t('settings.retry')}</button></span>
+          {:else if ai.cfg?.keep_chats && ai.chats?.length}
+            <span class="faint small">{t('settings.ai.keep_count', { count: ai.chats.length })}</span>
+            <span class="opt-actions">
+              <button type="button" class="btn xs danger" onclick={() => ai.clearChats()}><Glyph name="delete" size={11} /> {t('ai.chats.clear')}</button>
+            </span>
+          {/if}
+        {/snippet}
+        <OptionRow glyph="history" title={t('settings.ai.keep')} desc={t('settings.ai.keep_desc', { n: MAX_SAVED_CHATS })}
+          on={!!ai.cfg?.keep_chats} stateLabel={ai.cfg ? '' : '–'} pending={keepBusy} disabled={!ai.cfg} onchange={setKeep} below={keepBelow} />
       {:else if tab === 'mcp'}
         <h2 class="opt-group">{t('settings.mcp.server')}</h2>
         <OptionRow glyph="robot" title={t('settings.mcp.server_title')} desc={t('settings.mcp.server_desc')}>

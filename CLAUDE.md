@@ -59,7 +59,7 @@ cargo test --release --test scan exe_path_parsing   # single test
 - `core/agent_tools.rs` is ONE read-only `Toolbox` shared by the in-app assistant and the MCP server. **No tool may change the machine.** A feature with new data gets its tool in the same change (description + schema + a case in `real_tools_run`).
 - The AI never acts. It proposes changes in a fenced block whose language is a registered kind (`xoa`, `don_dep`, `dich_vu`, `ket_thuc`, `tat_khoi_dong`, `bien_moi_truong`…), and the user confirms them in the shared `ActionReview` popup. A new kind = register it in `aiActions.js` + a handler in `reviewKinds.js` + teach the block in `SYSTEM` (`core/ai.rs`).
 - Machine/page context goes into the user turn as a tagged block (`<system_snapshot>`, `<disk_scan>`, `<cleanup>`, `<ports>`), never into the cached system prompt, and is not re-sent unchanged.
-- API keys are DPAPI-encrypted in `ai.json` and stay in Rust; all AI traffic goes from Rust. Tests use a temp config path, never the user's real `ai.json`.
+- API keys are DPAPI-encrypted in `ai.json` and stay in Rust; all AI traffic goes from Rust. Saved conversations (`chats\*.chat`) are DPAPI-encrypted too and never contain thinking blocks. Tests use a temp config path / `ChatStore::at(temp dir, temp ai.json)`, never the user's real `ai.json`, chats or log.
 - The MCP server is a separate crate (`mcp/`) because tauri-build embeds the admin manifest into every `src-tauri` binary.
 
 ### i18n (`docs/i18n.md`)

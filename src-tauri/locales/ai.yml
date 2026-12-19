@@ -111,3 +111,19 @@ ai.err.stream_ended:
 ai.err.server_failed:
   vi: 'Máy chủ AI báo lỗi khi trả lời.'
   en: 'The AI server reported an error while answering.'
+# Cuộc trò chuyện đã lưu (Giữ cuộc trò chuyện khi đóng app, core/ai/store.rs)
+ai.err.chat_id:
+  vi: 'Mã cuộc trò chuyện không hợp lệ.'
+  en: 'Invalid conversation id.'
+ai.err.chat_read:
+  vi: 'Không mở được tệp cuộc trò chuyện đã lưu, hãy thử lại.'
+  en: 'Could not open the saved conversation file, try again.'
+ai.err.chat_unreadable:
+  vi: 'Không đọc được cuộc trò chuyện đã lưu (tệp hỏng hoặc do tài khoản Windows khác lưu), đã để riêng ra.'
+  en: 'Could not read the saved conversation (the file is damaged or was saved by another Windows account); it was set aside.'
+ai.err.chat_save:
+  vi: 'Không lưu được cuộc trò chuyện.'
+  en: 'Could not save the conversation.'
+ai.err.chat_delete:
+  vi: 'Không xoá được một số cuộc trò chuyện đã lưu.'
+  en: 'Some saved conversations could not be deleted.'

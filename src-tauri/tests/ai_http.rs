@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fomeg_windows_app_lib::core::ai::{self, AiConfig, AiConfigUpdate, Chats};
+use fomeg_windows_app_lib::core::ai::{self, AiConfig, AiConfigUpdate, ChatStore, Chats};
 use serde_json::{json, Value};
 
 const ANTHROPIC_REPLY: &str = concat!(
@@ -218,7 +218,95 @@ fn tool_loop_runs_read_only_tools_and_resends_results_on_both_wires() {
     assert_eq!(m[5], json!({"role":"tool","tool_call_id":"call_1","content":"RESULT services"}));
 }
 
+#[test]
+fn saved_chat_reopens_and_the_model_gets_the_same_history() {
+    let (base, server) = mock_server(&[
+        ("200 OK", "text/event-stream", ANTHROPIC_TOOL_USE),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+        ("200 OK", "text/event-stream", OPENAI_REPLY),
+    ]);
+    let config = TempConfig::new();
+    let dir = config.0.parent().unwrap().join("chats");
+    ai::set_config_at(
+        &config.0,
+        AiConfigUpdate {
+            base_url: Some(base.clone()),
+            api_key: Some("anthropic-test-key".into()),
+            ..AiConfigUpdate::default()
+        },
+    )
+    .unwrap();
+
+    // Lần chạy 1: một lượt có tool, được lưu ra đĩa khi xong.
+    let chats = Chats::with_store(ChatStore::at(dir.clone(), config.0.clone()));
+    let events = send_in(&config.0, &chats, "ctest0001", "how much RAM", true);
+    assert_eq!(events.as_array().unwrap().last().unwrap()["kind"], "done");
+    assert!(dir.join("ctest0001.chat").exists());
+    drop(chats);
+
+    // Lần chạy 2 (khởi động lại): mở lại từ đĩa, giao diện thấy đúng các tin nhắn và bước tra cứu.
+    let chats = Chats::with_store(ChatStore::at(dir, config.0.clone()));
+    let view = serde_json::to_value(chats.open_saved("ctest0001").unwrap().unwrap()).unwrap();
+    assert_eq!(
+        view["msgs"][0],
+        json!({"role": "user", "text": "how much RAM", "disk": false, "ports": false, "cleanup": false})
+    );
+    assert_eq!(view["msgs"][1]["text"], "Checking.\n\nClaude reply");
+    assert_eq!(view["msgs"][1]["tools"][0]["name"], "process_tree");
+    assert_eq!(view["msgs"][1]["tools"][0]["done"], true);
+    assert_eq!(view["msgs"][1]["tools"][0]["ok"], true);
+    send_in(&config.0, &chats, "ctest0001", "second", true);
+    let list = chats.saved_list().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].turns, 2);
+    assert_eq!(list[0].title, "how much RAM");
+
+    // Đổi nhà cung cấp sau khi mở lại: lịch sử vẫn đủ, lời nhắc chỉ ở lượt đầu sau khi mở lại.
+    ai::set_config_at(
+        &config.0,
+        AiConfigUpdate {
+            provider: Some("custom".into()),
+            target: Some("custom".into()),
+            model: Some("local-model".into()),
+            base_url: Some(base),
+            ..AiConfigUpdate::default()
+        },
+    )
+    .unwrap();
+    send_in(&config.0, &chats, "ctest0001", "third", false);
+
+    let requests = server.join().unwrap();
+    // Claude nhận lại đúng lịch sử của lần chạy trước (tool_use + tool_result), không còn khối thinking nào.
+    let m = requests[2].body["messages"].as_array().unwrap();
+    assert_eq!(m.len(), 5);
+    assert_eq!(m[0], requests[0].body["messages"][0]);
+    assert_eq!(m[1], requests[1].body["messages"][1]);
+    assert_eq!(m[1]["content"][1]["type"], "tool_use");
+    assert_eq!(m[2], requests[1].body["messages"][2]);
+    assert_eq!(m[3], json!({"role": "assistant", "content": [{"type": "text", "text": "Claude reply"}]}));
+    assert_eq!(m[4]["role"], "user");
+    assert!(m[4]["content"][0]["text"].as_str().unwrap().starts_with("<resumed_chat>\n"));
+    assert_eq!(m[4]["content"][1], json!({"type": "text", "text": "second"}));
+    let wire = serde_json::to_string(&requests[2].body["messages"]).unwrap();
+    assert!(!wire.contains("\"thinking\"") && !wire.contains("redacted_thinking") && !wire.contains("signed"));
+
+    let m = requests[3].body["messages"].as_array().unwrap();
+    assert_eq!(m.len(), 6);
+    assert_eq!(m[0]["role"], "system");
+    assert_eq!(m[1], json!({"role": "user", "content": "how much RAM"}));
+    assert_eq!(m[2], json!({"role": "assistant", "content": "Checking.\n\nClaude reply"}));
+    let resumed = m[3]["content"].as_str().unwrap();
+    assert!(resumed.starts_with("<resumed_chat>\n") && resumed.ends_with("\n\nsecond"), "{resumed}");
+    assert_eq!(m[4], json!({"role": "assistant", "content": "Claude reply"}));
+    assert_eq!(m[5], json!({"role": "user", "content": "third"}));
+}
+
 fn send_with_tools(config: &Path, chats: &Chats, text: &str) -> Value {
+    send_in(config, chats, "chat", text, true)
+}
+
+fn send_in(config: &Path, chats: &Chats, chat_id: &str, text: &str, tools: bool) -> Value {
     let events = RefCell::new(Vec::new());
     let prepared = AiConfig::load(config).unwrap().prepare_send().unwrap();
     let mut run = |name: &str, _: &Value| Ok(format!("RESULT {name}"));
@@ -226,8 +314,12 @@ fn send_with_tools(config: &Path, chats: &Chats, text: &str) -> Value {
         json!({"name": "process_tree", "description": "tree", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}}}}),
         json!({"name": "services", "description": "services", "inputSchema": {"type": "object", "properties": {}}}),
     ];
-    let kit = ai::ToolKit { defs, run: &mut run, label: |_| "dữ liệu" };
-    chats.send(prepared, "chat", text, None, &[], Some(kit), &AtomicBool::new(false), &|event| {
+    let kit = if tools {
+        Some(ai::ToolKit { defs, run: &mut run, label: |_| "dữ liệu" })
+    } else {
+        None
+    };
+    chats.send(prepared, chat_id, text, None, &[], kit, &AtomicBool::new(false), &|event| {
         events.borrow_mut().push(serde_json::to_value(event).unwrap());
     });
     Value::Array(events.into_inner())
@@ -333,8 +425,8 @@ impl TempConfig {
 
 impl Drop for TempConfig {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-        let _ = fs::remove_dir(self.0.parent().unwrap());
+        // thư mục tạm riêng của test (có thể có thêm `chats\`)
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
     }
 }
 

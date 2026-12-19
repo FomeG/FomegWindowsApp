@@ -209,6 +209,7 @@ Mở trợ lý bằng **Ctrl+J** ở bất kỳ trang nào. Bạn cũng có th�
 - **Tự tra cứu máy.** Trợ lý có 20 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng (tới 6 giờ), khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
 - **Gửi kèm tình trạng máy** là tuỳ chọn: nếu bật, mỗi câu hỏi gửi kèm CPU, RAM và các tiến trình nặng.
 - Trợ lý trả lời bằng ngôn ngữ giao diện đang chọn.
+- **Giữ cuộc trò chuyện khi đóng app** (mặc định bật): mở lại panel là thấy cuộc trò chuyện đang dở và trợ lý vẫn nhớ nội dung (trợ lý được báo là số liệu máy trong các lượt cũ có thể đã cũ). Nút **Cuộc trò chuyện đã lưu** (biểu tượng đồng hồ) trên đầu panel liệt kê 20 cuộc gần nhất để mở lại hoặc xoá. Tắt ở **Cài đặt → Trợ lý AI**; tắt là xoá các cuộc đã lưu.
 
 **Trợ lý chỉ đề xuất, bạn quyết định.** Khi trợ lý muốn làm gì đó, câu trả lời có một thẻ đề xuất kèm nút "Xem lại và …". Trợ lý đề xuất được các việc sau:
 
@@ -227,7 +228,7 @@ Bấm nút trên thẻ sẽ mở một popup. App kiểm tra lại từng mục 
 - Khoá API được mã hoá bằng DPAPI của Windows và chỉ lưu trên máy này (`%LOCALAPPDATA%\fomeg-windows-app\ai.json`). Khoá không hiện lại sau khi lưu.
 - App gọi thẳng tới nhà cung cấp bạn chọn qua HTTPS, không qua máy chủ trung gian nào.
 - Giá trị của biến môi trường trông như bí mật luôn bị che. Mật khẩu / token trong dòng lệnh của tiến trình được che theo các dạng thường gặp trước khi gửi (không chắc bắt được hết).
-- Cuộc trò chuyện chỉ nằm trong RAM, đóng app là mất.
+- Cuộc trò chuyện được lưu mã hoá bằng DPAPI trong `%LOCALAPPDATA%\fomeg-windows-app\chats\` (tối đa 20 cuộc). Phần suy luận nội bộ của model không được lưu; kết quả tra cứu cũ chỉ giữ cho vài lượt cuối. Tắt **Giữ cuộc trò chuyện khi đóng app** để không lưu gì và xoá các cuộc đã lưu. Gỡ cài đặt app không xoá thư mục này.
 - Liên kết trong câu trả lời hiện dạng chữ, không bấm được.
 
 <!-- ảnh: screenshots/tro-ly-ai.png – panel Trợ lý AI đang trả lời, có các bước "Đã xem …" và một thẻ đề xuất -->
@@ -340,6 +341,7 @@ Số đo trên máy thử:
 | --- | --- |
 | `%LOCALAPPDATA%\fomeg-windows-app\log.txt` | Log mọi thay đổi app đã làm trên máy, kèm lỗi. Đổi thư mục log ở Cài đặt → Nhật ký (khi đó `log_dir.txt` ghi thư mục bạn chọn) |
 | `%LOCALAPPDATA%\fomeg-windows-app\ai.json` | Cấu hình trợ lý AI; khoá API đã mã hoá bằng DPAPI |
+| `%LOCALAPPDATA%\fomeg-windows-app\chats\` | Tối đa 20 cuộc trò chuyện gần nhất với trợ lý AI, mã hoá bằng DPAPI (khi bật Giữ cuộc trò chuyện khi đóng app) |
 | `%LOCALAPPDATA%\fomeg-windows-app\pubcache.json` | Cache nhà phát hành, giúp mở app nhanh |
 | `%LOCALAPPDATA%\fomeg-windows-app\env_history.json` | 100 thay đổi biến môi trường gần nhất, để Hoàn tác |
 | `%LOCALAPPDATA%\fomeg-windows-app\apps_seen.json`, `apps_removed.json` | Ứng dụng đã thấy / đã gỡ, để tìm phần còn sót |

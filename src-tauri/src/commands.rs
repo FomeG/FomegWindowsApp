@@ -697,26 +697,39 @@ pub async fn ai_get_config() -> Result<ai::AiConfigView, String> {
 #[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)] // mỗi trường cài đặt là một tham số tuỳ chọn của command
 pub async fn ai_set_config(
+    state: St<'_>,
     provider: Option<String>,
     include_context: Option<bool>,
     tools: Option<bool>,
+    keep_chats: Option<bool>,
     target: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     base_url: Option<String>,
     api_key: Option<String>,
 ) -> Result<ai::AiConfigView, String> {
+    let purge = keep_chats == Some(false);
     let update = ai::AiConfigUpdate {
         provider,
         include_context,
         tools,
+        keep_chats,
         target,
         model,
         effort,
         base_url,
         api_key,
     };
-    blocking(move || ai::set_config(update)).await?
+    let st = state.inner().clone();
+    blocking(move || {
+        let view = ai::set_config(update)?;
+        // tắt "Giữ cuộc trò chuyện khi đóng app": xoá mọi cuộc đã lưu (cuộc đang mở vẫn chạy tiếp trong RAM)
+        if purge {
+            st.chats.delete_all_saved(false)?;
+        }
+        Ok(view)
+    })
+    .await?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -818,10 +831,54 @@ pub fn ai_cancel(state: St<'_>, chat_id: String) {
     }
 }
 
+/// Chỉ quên cuộc trò chuyện trong RAM; bản đã lưu vẫn ở danh sách "Cuộc trò chuyện đã lưu".
 #[tauri::command(rename_all = "snake_case")]
 pub fn ai_reset(state: St<'_>, chat_id: String) {
     ai_cancel(state.clone(), chat_id.clone());
     state.chats.reset(&chat_id);
+}
+
+// Cuộc trò chuyện đã lưu (Giữ cuộc trò chuyện khi đóng app, core/ai/store.rs): mọi lệnh đều đọc / ghi đĩa.
+
+/// [{ id, title, updated_ms, turns }], mới nhất trước; [] khi tuỳ chọn tắt.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_chats_list(state: St<'_>) -> Result<Vec<ai::ChatMeta>, String> {
+    let st = state.inner().clone();
+    blocking(move || st.chats.saved_list()).await?
+}
+
+/// Mở lại một cuộc: backend nạp lịch sử để `ai_send` cùng `chat_id` trò chuyện tiếp. None = không có.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_chat_open(state: St<'_>, chat_id: String) -> Result<Option<ai::ChatView>, String> {
+    let st = state.inner().clone();
+    blocking(move || st.chats.open_saved(&chat_id)).await?
+}
+
+/// Lưu ngay cuộc đang mở (vừa bật tuỳ chọn). false = không có gì để lưu / đang có lượt chạy / tuỳ chọn tắt.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_chat_save(state: St<'_>, chat_id: String) -> Result<bool, String> {
+    let st = state.inner().clone();
+    blocking(move || st.chats.save_now(&chat_id)).await?
+}
+
+/// Xoá một cuộc đã lưu: huỷ lượt đang chạy của nó, quên trong RAM rồi xoá tệp.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_chat_delete(state: St<'_>, chat_id: String) -> Result<(), String> {
+    ai_cancel(state.clone(), chat_id.clone());
+    let st = state.inner().clone();
+    blocking(move || st.chats.delete_saved(&chat_id)).await?
+}
+
+/// "Xoá tất cả": huỷ mọi lượt đang chạy, quên mọi cuộc trong RAM, xoá mọi cuộc đã lưu. Trả số cuộc đã xoá.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_chats_clear(state: St<'_>) -> Result<usize, String> {
+    if let Ok(m) = state.ai_cancel.lock() {
+        for cancel in m.values() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+    let st = state.inner().clone();
+    blocking(move || st.chats.delete_all_saved(true)).await?
 }
 
 // ---------------------------------------------------------------------------

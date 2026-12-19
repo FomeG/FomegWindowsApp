@@ -394,7 +394,8 @@ impl AppState {
             context: Mutex::new(String::new()),
             scan_summary: Mutex::new(String::new()),
             wake: Mutex::new(None),
-            chats: ai::Chats::default(),
+            // giữ cuộc trò chuyện khi đóng app (chỉ đọc biến môi trường ở đây, không I/O lúc mở app)
+            chats: ai::Chats::with_store(ai::ChatStore::user()),
             ai_cancel: Mutex::new(HashMap::new()),
             cleanup: Default::default(),
             du: Mutex::new(None),

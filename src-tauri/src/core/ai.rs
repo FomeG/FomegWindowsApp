@@ -94,6 +94,8 @@ pub struct AiConfigView {
     pub provider: Provider,
     pub include_context: bool,
     pub tools: bool,
+    /// Giữ cuộc trò chuyện khi đóng app (lưu mã hoá trong `chats\`, xem ai/store.rs).
+    pub keep_chats: bool,
     pub providers: BTreeMap<Provider, ProviderSettingsView>,
 }
 
@@ -112,6 +114,7 @@ pub struct AiConfigUpdate {
     pub provider: Option<String>,
     pub include_context: Option<bool>,
     pub tools: Option<bool>,
+    pub keep_chats: Option<bool>,
     pub target: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -181,6 +184,8 @@ pub struct AiConfig {
     include_context: bool,
     /// Tắt việc cho trợ lý tự tra cứu máy bằng tool (mặc định bật nên lưu dạng "không").
     no_tools: bool,
+    /// Không lưu cuộc trò chuyện ra đĩa (mặc định lưu nên ghi dạng "không"); xem `keep_chats_at`.
+    no_keep_chats: bool,
     providers: Providers,
 }
 
@@ -298,6 +303,9 @@ impl AiConfig {
         if let Some(tools) = update.tools {
             self.no_tools = !tools;
         }
+        if let Some(keep) = update.keep_chats {
+            self.no_keep_chats = !keep;
+        }
         let target = update
             .target
             .as_deref()
@@ -366,6 +374,7 @@ impl AiConfig {
             provider: self.provider,
             include_context: self.include_context,
             tools: !self.no_tools,
+            keep_chats: !self.no_keep_chats,
             providers: [Provider::Anthropic, Provider::Openai, Provider::Custom]
                 .into_iter()
                 .map(|provider| (provider, self.settings(provider).view(provider)))
@@ -415,10 +424,20 @@ fn config_path() -> Option<PathBuf> {
 }
 
 pub fn get_config() -> AiConfigView {
-    config_path()
-        .and_then(|path| get_config_at(&path).ok())
-        .unwrap_or_default()
-        .view()
+    config_view_at(config_path().as_deref())
+}
+
+/// Cấu hình cho giao diện. ai.json không đọc / không hiểu được: giá trị mặc định, trừ "Giữ cuộc trò chuyện" theo
+/// đúng những gì store làm (`keep_chats_at`: tắt), để công tắc không báo "Bật" khi không có gì được lưu.
+fn config_view_at(path: Option<&Path>) -> AiConfigView {
+    match path.map(get_config_at) {
+        Some(Ok(config)) => config.view(),
+        _ => {
+            let mut view = AiConfig::default().view();
+            view.keep_chats = path.is_some_and(keep_chats_at);
+            view
+        }
+    }
 }
 
 fn get_config_at(path: &Path) -> Result<AiConfig, String> {
@@ -441,6 +460,27 @@ pub fn include_context_enabled() -> bool {
         .and_then(|path| fs::read(path).ok())
         .and_then(|data| serde_json::from_slice::<ContextSetting>(&data).ok())
         .is_some_and(|config| config.include_context)
+}
+
+/// Có lưu cuộc trò chuyện không, đọc thẳng ai.json (store gọi dưới khoá của nó, nên tắt xong là không ghi thêm tệp nào).
+/// Chưa có tệp = có (mặc định); tệp không đọc / không hiểu được = KHÔNG (riêng tư trước).
+fn keep_chats_at(path: &Path) -> bool {
+    #[derive(Deserialize)]
+    struct KeepSetting {
+        #[serde(default)]
+        no_keep_chats: bool,
+    }
+
+    match fs::read(path) {
+        Ok(data) => serde_json::from_slice::<KeepSetting>(&data).is_ok_and(|k| !k.no_keep_chats),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 pub fn set_config(u: AiConfigUpdate) -> Result<AiConfigView, String> {
@@ -629,15 +669,24 @@ struct ToolCall {
     input: Value,
 }
 
+// Cuộc trò chuyện đã lưu (Giữ cuộc trò chuyện khi đóng app): tệp mã hoá trong `chats\`, xem ai/store.rs.
+mod store;
+pub use store::{ChatMeta, ChatStore, ChatView};
+
 #[derive(Default)]
 pub struct Chats {
     chats: Mutex<HashMap<String, Chat>>,
+    /// Nơi lưu cuộc trò chuyện ra đĩa. None = không lưu (mặc định, test); app dùng `ChatStore::user()`.
+    /// Khoá `chats` và khoá của store KHÔNG BAO GIỜ giữ cùng lúc.
+    store: Option<ChatStore>,
 }
 
 #[derive(Default)]
 struct Chat {
     history: Vec<HistoryTurn>,
     reset_in_flight: Option<Arc<AtomicBool>>,
+    /// Vừa mở lại từ đĩa: lúc lượt cuối được lưu (ms). Lượt hoàn tất kế tiếp kèm khối <resumed_chat> rồi xoá.
+    resumed_ms: Option<u64>,
 }
 
 struct Turn<'a> {
@@ -645,6 +694,9 @@ struct Turn<'a> {
     chat_id: &'a str,
     reset: Arc<AtomicBool>,
     history: Vec<HistoryTurn>,
+    resumed: Option<u64>,
+    /// Lượt đã hoàn tất: bỏ dấu "vừa mở lại" (lượt bị huỷ thì giữ để lượt sau vẫn kèm lời nhắc).
+    clear_resumed: bool,
 }
 
 impl Drop for Turn<'_> {
@@ -655,8 +707,27 @@ impl Drop for Turn<'_> {
         } else if let Some(chat) = chats.get_mut(self.chat_id) {
             chat.history = std::mem::take(&mut self.history);
             chat.reset_in_flight = None;
+            if self.clear_resumed {
+                chat.resumed_ms = None;
+            }
         }
     }
+}
+
+/// Khối cho model (không dịch, như SYSTEM): cuộc trò chuyện được mở lại sau khi khởi động lại, số liệu cũ có thể đã cũ.
+fn resumed_note(updated_ms: u64) -> String {
+    let mins = now_ms().saturating_sub(updated_ms) / 60_000;
+    let ago = if mins < 60 {
+        format!("{mins} phút")
+    } else if mins < 48 * 60 {
+        format!("{} giờ", mins / 60)
+    } else {
+        format!("{} ngày", mins / 1440)
+    };
+    format!(
+        "Cuộc trò chuyện này vừa được mở lại sau khi ứng dụng khởi động lại; lượt trước cách đây khoảng {ago}. \
+Số liệu máy trong các lượt trước (kết quả công cụ, ảnh chụp hệ thống, dữ liệu trang) có thể đã cũ: tra cứu lại trước khi dựa vào chúng."
+    )
 }
 
 impl Chats {
@@ -704,6 +775,111 @@ impl Chats {
         }
     }
 
+    /// App: lưu cuộc trò chuyện ra đĩa sau mỗi lượt hoàn tất (ai/store.rs). Không có I/O lúc tạo.
+    pub fn with_store(store: ChatStore) -> Self {
+        Self {
+            chats: Mutex::default(),
+            store: Some(store),
+        }
+    }
+
+    /// Các cuộc trò chuyện đã lưu, mới nhất trước. Luồng nền.
+    pub fn saved_list(&self) -> Result<Vec<ChatMeta>, String> {
+        self.store.as_ref().map_or(Ok(Vec::new()), ChatStore::list)
+    }
+
+    /// Mở lại một cuộc trò chuyện cho giao diện. Còn trong RAM (vd. tải lại webview) thì lấy ở đó; không thì nạp bản đã
+    /// lưu vào RAM để `send` với cùng `chat_id` trò chuyện tiếp (model nhớ như trước). None = không có / đã tắt lưu.
+    /// Luồng nền; khoá `chats` và khoá của store không bao giờ giữ cùng lúc.
+    pub fn open_saved(&self, chat_id: &str) -> Result<Option<ChatView>, String> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        store::check_id(chat_id)?;
+        if let Some((msgs, first)) = self.memory_view(chat_id)? {
+            let (title, dropped) = store.meta_for(chat_id, &first);
+            return Ok(Some(ChatView::new(chat_id, title, dropped, msgs)));
+        }
+        let Some(loaded) = store.load(chat_id)? else {
+            return Ok(None);
+        };
+        let view = ChatView::new(chat_id, loaded.title, loaded.dropped, store::messages(&loaded.turns));
+        let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let chat = chats.entry(chat_id.to_owned()).or_default();
+        if chat.reset_in_flight.is_some() {
+            return Err(tr!("ai.err.busy"));
+        }
+        if !chat.history.is_empty() {
+            // một lượt vừa chen vào trong lúc đọc tệp: bản trong RAM mới là bản đúng
+            let (msgs, first) = (store::messages(&chat.history), chat.history[0].user.text.clone());
+            drop(chats);
+            let (title, dropped) = store.meta_for(chat_id, &first);
+            return Ok(Some(ChatView::new(chat_id, title, dropped, msgs)));
+        }
+        chat.history = loaded.turns;
+        // chỉ bản lưu của lần chạy trước mới là "mở lại sau khi khởi động lại" (đổi qua lại giữa các cuộc thì không)
+        chat.resumed_ms = loaded.resumed.then_some(loaded.updated_ms);
+        Ok(Some(view))
+    }
+
+    /// Tin nhắn cho giao diện + câu hỏi đầu của cuộc đang có trong RAM. Lỗi nếu đang có lượt trả lời.
+    fn memory_view(&self, chat_id: &str) -> Result<Option<(Vec<store::MsgView>, String)>, String> {
+        let chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        match chats.get(chat_id) {
+            Some(chat) if chat.reset_in_flight.is_some() => Err(tr!("ai.err.busy")),
+            Some(chat) if !chat.history.is_empty() => Ok(Some((
+                store::messages(&chat.history),
+                chat.history[0].user.text.clone(),
+            ))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Lưu ngay cuộc đang có trong RAM (vừa bật "Giữ cuộc trò chuyện khi đóng app"). false = không có gì để lưu,
+    /// đang có lượt chạy (lượt đó tự lưu khi xong) hoặc tuỳ chọn đang tắt.
+    pub fn save_now(&self, chat_id: &str) -> Result<bool, String> {
+        let Some(store) = &self.store else {
+            return Ok(false);
+        };
+        let history = {
+            let chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+            match chats.get(chat_id) {
+                Some(chat) if chat.reset_in_flight.is_none() && !chat.history.is_empty() => chat.history.clone(),
+                _ => return Ok(false),
+            }
+        };
+        store.save(chat_id, &history, &AtomicBool::new(false))
+    }
+
+    /// Xoá một cuộc đã lưu: huỷ lượt đang chạy của nó (lượt đó sẽ không ghi lại tệp) / bỏ khỏi RAM, rồi xoá tệp.
+    pub fn delete_saved(&self, chat_id: &str) -> Result<(), String> {
+        store::check_id(chat_id)?;
+        self.reset(chat_id);
+        self.store.as_ref().map_or(Ok(()), |store| store.delete(chat_id))
+    }
+
+    /// Xoá mọi cuộc đã lưu, trả số cuộc đã xoá. `stop_running` ("Xoá tất cả"): huỷ mọi lượt đang chạy và bỏ mọi cuộc khỏi
+    /// RAM. Tắt tuỳ chọn thì không: cuộc đang mở vẫn chạy trong RAM, store không ghi nữa vì ai.json đã tắt.
+    pub fn delete_all_saved(&self, stop_running: bool) -> Result<usize, String> {
+        if stop_running {
+            let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+            let idle: Vec<String> = chats
+                .iter()
+                .filter_map(|(id, chat)| match &chat.reset_in_flight {
+                    Some(reset) => {
+                        reset.store(true, Ordering::Relaxed);
+                        None
+                    }
+                    None => Some(id.clone()),
+                })
+                .collect();
+            let removed: Vec<Chat> = idle.iter().filter_map(|id| chats.remove(id)).collect();
+            drop(chats);
+            drop(removed);
+        }
+        self.store.as_ref().map_or(Ok(0), ChatStore::delete_all)
+    }
+
     fn begin<'a>(&'a self, chat_id: &'a str) -> Option<Turn<'a>> {
         let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
         let chat = chats.entry(chat_id.to_owned()).or_default();
@@ -718,6 +894,8 @@ impl Chats {
             chat_id,
             reset,
             history: std::mem::take(&mut chat.history),
+            resumed: chat.resumed_ms,
+            clear_resumed: false,
         })
     }
 
@@ -746,6 +924,13 @@ impl Chats {
             });
             return;
         };
+        // Cuộc vừa mở lại từ đĩa: lượt đầu tiên báo model là thời gian đã trôi qua, số liệu cũ có thể đã cũ.
+        let user = match turn.resumed {
+            Some(ms) => user.with_block("resumed_chat", &resumed_note(ms)),
+            None => user,
+        };
+        // các bước tra cứu của lượt (để dựng lại giao diện sau khi mở lại)
+        let steps = std::cell::RefCell::new(Vec::<ToolStep>::new());
         let cancelled = || cancel.load(Ordering::Relaxed) || turn.reset.load(Ordering::Relaxed);
         let response = if cancelled() {
             Ok(None)
@@ -758,16 +943,27 @@ impl Chats {
                 StreamEvent::Thinking => emit(AiEvent::Thinking {
                     chat_id: chat_id.into(),
                 }),
-                StreamEvent::Tool { id, name, label, args, done, ok, chars } => emit(AiEvent::Tool {
-                    chat_id: chat_id.into(),
-                    id: id.into(),
-                    name: name.into(),
-                    label: label.into(),
-                    args: args.clone(),
-                    phase: if done { "done" } else { "start" },
-                    ok,
-                    chars,
-                }),
+                StreamEvent::Tool { id, name, label, args, done, ok, chars } => {
+                    if done {
+                        let step = ToolStep { id: id.into(), name: name.into(), label: label.into(), args: args.clone(), done, ok, chars };
+                        let mut s = steps.borrow_mut();
+                        // id trùng (máy chủ OpenAI-compatible lặp `call_0` giữa các vòng): thay, như giao diện
+                        match s.iter_mut().find(|x| x.id == step.id) {
+                            Some(x) => *x = step,
+                            None => s.push(step),
+                        }
+                    }
+                    emit(AiEvent::Tool {
+                        chat_id: chat_id.into(),
+                        id: id.into(),
+                        name: name.into(),
+                        label: label.into(),
+                        args: args.clone(),
+                        phase: if done { "done" } else { "start" },
+                        ok,
+                        chars,
+                    })
+                }
                 StreamEvent::None | StreamEvent::Stop => {}
             })
         };
@@ -781,7 +977,17 @@ impl Chats {
                     assistant: reply.text,
                     anthropic_raw: reply.anthropic_raw,
                     exchange: reply.exchange,
+                    stop_reason: reply.stop_reason.clone(),
+                    usage: reply.usage.clone(),
+                    steps: steps.take(),
                 });
+                turn.clear_resumed = true;
+                // Giữ cuộc trò chuyện khi đóng app: ghi bản lưu (mã hoá, nguyên tử) trước khi báo kết thúc lượt.
+                if let Some(store) = &self.store {
+                    if let Err(e) = store.save(chat_id, &turn.history, &turn.reset) {
+                        store.log(&format!("Không lưu được cuộc trò chuyện AI {chat_id}: {e}"));
+                    }
+                }
                 if refused {
                     AiEvent::Error {
                         chat_id: chat_id.into(),
@@ -812,18 +1018,52 @@ impl Chats {
     }
 }
 
+// HistoryTurn / UserMessage / ToolStep cũng là định dạng tệp cuộc trò chuyện đã lưu (ai/store.rs): đổi tên hay kiểu
+// một trường = tăng `store::FORMAT`. Trường mới luôn có `#[serde(default)]` để đọc được tệp cũ.
+#[derive(Clone, Serialize, Deserialize)]
 struct HistoryTurn {
     user: UserMessage,
     assistant: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     anthropic_raw: Option<Vec<Value>>,
     /// Các tin nhắn gọi tool / kết quả tool giữa câu hỏi và câu trả lời cuối, theo định dạng của nhà cung cấp đã tạo
     /// ra chúng; chỉ gửi lại cho đúng nhà cung cấp đó (nhà khác chỉ thấy câu hỏi + câu trả lời).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     exchange: Option<(Provider, Vec<Value>)>,
+    /// Để dựng lại giao diện khi mở lại cuộc trò chuyện (không gửi cho model).
+    #[serde(default)]
+    stop_reason: String,
+    #[serde(default)]
+    usage: Value,
+    /// Các bước "Đã xem …" của lượt (theo id, như giao diện).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<ToolStep>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct UserMessage {
     text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     snapshot: Option<String>,
+    /// Tên các khối dữ liệu đã gửi kèm (disk_scan, ports, cleanup, resumed_chat): nhãn "kèm …" khi mở lại.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    blocks: Vec<String>,
+}
+
+/// Một lần tra cứu bằng tool của lượt, đúng dạng bước của giao diện (ai.svelte.js).
+#[derive(Clone, Serialize, Deserialize)]
+struct ToolStep {
+    id: String,
+    name: String,
+    label: String,
+    #[serde(default)]
+    args: Value,
+    #[serde(default)]
+    done: bool,
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    chars: usize,
 }
 
 impl UserMessage {
@@ -832,6 +1072,7 @@ impl UserMessage {
             text: text.into(),
             snapshot: context
                 .map(|context| format!("<system_snapshot>\n{context}\n</system_snapshot>")),
+            blocks: Vec::new(),
         }
     }
 
@@ -844,6 +1085,7 @@ impl UserMessage {
                 Some(s) => format!("{s}\n{block}"),
                 None => block,
             });
+            self.blocks.push(tag.to_owned());
         }
         self
     }
@@ -2006,6 +2248,29 @@ mod tests {
             loaded.prepare_send().err().as_deref(),
             Some("Chưa có API key OpenAI. Hãy thêm key trong phần cài đặt.")
         );
+
+        // Giữ cuộc trò chuyện khi đóng app: mặc định bật, lưu dạng "không"; ai.json hỏng = tắt (riêng tư trước)
+        assert_eq!(defaults["keep_chats"], true);
+        assert!(keep_chats_at(&path.0));
+        let off = set_config_at(
+            &path.0,
+            AiConfigUpdate {
+                keep_chats: Some(false),
+                ..AiConfigUpdate::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(off).unwrap()["keep_chats"], false);
+        let disk: Value = serde_json::from_slice(&fs::read(&path.0).unwrap()).unwrap();
+        assert_eq!(disk["no_keep_chats"], true);
+        assert!(!keep_chats_at(&path.0));
+        assert!(keep_chats_at(&directory.join("chưa-có.json")));
+        assert!(config_view_at(Some(&directory.join("chưa-có.json"))).keep_chats);
+        fs::write(&path.0, b"{not json").unwrap();
+        assert!(!keep_chats_at(&path.0));
+        // giao diện thấy đúng như store: ai.json hỏng = không lưu, công tắc "Tắt"
+        assert!(!config_view_at(Some(&path.0)).keep_chats);
+        assert!(!config_view_at(None).keep_chats);
     }
 
     #[test]
@@ -2343,5 +2608,168 @@ mod tests {
             assert!(rejected.get());
             assert!(retried.get());
         }
+    }
+
+    fn reply(text: &str) -> Reply {
+        Reply {
+            text: text.into(),
+            anthropic_raw: Some(vec![
+                json!({"type": "thinking", "thinking": "riêng", "signature": "chữ-ký"}),
+                json!({"type": "text", "text": text}),
+            ]),
+            stop_reason: "end_turn".into(),
+            usage: json!({"input_tokens": 1, "output_tokens": 2}),
+            exchange: None,
+            openai_calls: None,
+        }
+    }
+
+    /// Một lượt hoàn tất với câu trả lời `answer`; trả các khối dữ liệu (snapshot) model nhận được.
+    fn complete(chats: &Chats, chat_id: &str, text: &str, answer: &str) -> Option<String> {
+        let seen = RefCell::new(None);
+        chats.send_with(chat_id, UserMessage::new(text, None), &AtomicBool::new(false), &|_| {}, |_, user, _, _| {
+            *seen.borrow_mut() = user.snapshot.clone();
+            Ok(Some(reply(answer)))
+        });
+        seen.into_inner()
+    }
+
+    #[test]
+    fn completed_turn_is_saved_with_tool_steps_and_cancelled_turn_is_not() {
+        let tmp = store::TestDir::create();
+        let chats = Chats::with_store(tmp.store());
+        let done = RefCell::new(Vec::new());
+        chats.send_with(
+            "cabcdef01",
+            UserMessage::new("Q", None).with_block("ports", "p"),
+            &AtomicBool::new(false),
+            &|event| {
+                if let AiEvent::Done { stop_reason, .. } = event {
+                    // tệp đã có trước khi lượt báo kết thúc
+                    assert!(tmp.0.join("chats").join("cabcdef01.chat").exists());
+                    done.borrow_mut().push(stop_reason);
+                }
+            },
+            |_, _, _, emit| {
+                let args = json!({"udp": false});
+                let tool = |done, chars| StreamEvent::Tool { id: "t1", name: "ports", label: "cổng", args: &args, done, ok: done, chars };
+                emit(tool(false, 0));
+                emit(tool(true, 12));
+                // máy chủ OpenAI-compatible lặp id giữa các vòng: chỉ còn một bước
+                emit(tool(true, 30));
+                Ok(Some(reply("A")))
+            },
+        );
+        assert_eq!(done.into_inner(), ["end_turn"]);
+
+        // như sau khi khởi động lại: Chats mới, cùng thư mục
+        let reopened = Chats::with_store(tmp.store());
+        let view = serde_json::to_value(reopened.open_saved("cabcdef01").unwrap().unwrap()).unwrap();
+        assert_eq!(view["id"], "cabcdef01");
+        assert_eq!(view["title"], "Q");
+        assert_eq!(view["dropped"], 0);
+        assert_eq!(
+            view["msgs"],
+            json!([
+                {"role": "user", "text": "Q", "disk": false, "ports": true, "cleanup": false},
+                {"role": "assistant", "text": "A", "stop": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 2},
+                 "tools": [{"id": "t1", "name": "ports", "label": "cổng", "args": {"udp": false}, "done": true, "ok": true, "chars": 30}]},
+            ])
+        );
+
+        // lượt bị huỷ không được lưu
+        chats.send_with("cabcdef01", UserMessage::new("Q2", None), &AtomicBool::new(false), &|_| {}, |history, _, _, _| {
+            assert_eq!(history.len(), 1);
+            Ok(None)
+        });
+        assert_eq!(tmp.store().list().unwrap()[0].turns, 1);
+        // lưu ngay (vừa bật tuỳ chọn): có lịch sử trong RAM thì ghi
+        assert_eq!(chats.save_now("cabcdef01"), Ok(true));
+        assert_eq!(chats.save_now("cnothing1"), Ok(false));
+        assert_eq!(Chats::default().save_now("cabcdef01"), Ok(false));
+        assert!(Chats::default().open_saved("cabcdef01").unwrap().is_none());
+        assert!(Chats::default().saved_list().unwrap().is_empty());
+        assert_eq!(chats.open_saved("../x").err().as_deref(), Some("Mã cuộc trò chuyện không hợp lệ."));
+    }
+
+    #[test]
+    fn resumed_note_goes_once_into_the_next_completed_turn() {
+        let tmp = store::TestDir::create();
+        assert!(complete(&Chats::with_store(tmp.store()), "cresume01", "Q1", "A1").is_none());
+
+        let chats = Chats::with_store(tmp.store());
+        assert!(chats.open_saved("cresume01").unwrap().is_some());
+        // lượt đầu bị huỷ: lời nhắc vẫn còn cho lượt sau
+        let first = RefCell::new(None);
+        chats.send_with("cresume01", UserMessage::new("Q2", None), &AtomicBool::new(false), &|_| {}, |history, user, _, _| {
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].assistant, "A1");
+            *first.borrow_mut() = user.snapshot.clone();
+            Ok(None)
+        });
+        let first = first.into_inner().unwrap();
+        assert!(first.starts_with("<resumed_chat>\n") && first.contains("đã cũ"), "{first}");
+        let second = complete(&chats, "cresume01", "Q3", "A3").unwrap();
+        assert!(second.starts_with("<resumed_chat>"));
+        assert!(complete(&chats, "cresume01", "Q4", "A4").is_none());
+
+        // mở lại khi cuộc còn trong RAM (tải lại webview): không phải "khởi động lại", không có lời nhắc
+        let view = serde_json::to_value(chats.open_saved("cresume01").unwrap().unwrap()).unwrap();
+        assert_eq!(view["msgs"].as_array().unwrap().len(), 6);
+        assert_eq!(view["msgs"][2], json!({"role": "user", "text": "Q3", "disk": false, "ports": false, "cleanup": false}));
+        assert!(complete(&chats, "cresume01", "Q5", "A5").is_none());
+        // bản lưu: lượt có lời nhắc giữ khối đó, không lượt nào còn thinking
+        let saved = tmp.store().load("cresume01").unwrap().unwrap();
+        assert_eq!(saved.turns.len(), 4);
+        assert_eq!(saved.turns[1].user.blocks, ["resumed_chat"]);
+        assert!(!serde_json::to_string(&saved.turns).unwrap().contains("chữ-ký"));
+
+        // sang cuộc khác rồi quay lại trong cùng lần chạy (panel bỏ cuộc cũ khỏi RAM, nạp lại từ đĩa): không có lời nhắc
+        chats.reset("cresume01");
+        assert!(chats.open_saved("cresume01").unwrap().is_some());
+        assert!(complete(&chats, "cresume01", "Q6", "A6").is_none());
+    }
+
+    #[test]
+    fn delete_during_a_turn_does_not_resurrect_the_file() {
+        let tmp = store::TestDir::create();
+        let chats = Chats::with_store(tmp.store());
+        let file = tmp.0.join("chats").join("cdelete01.chat");
+        complete(&chats, "cdelete01", "Q1", "A1");
+        assert!(file.exists());
+        let last = RefCell::new(None);
+        chats.send_with("cdelete01", UserMessage::new("Q2", None), &AtomicBool::new(false), &|e| *last.borrow_mut() = Some(e), |_, _, _, _| {
+            chats.delete_saved("cdelete01").unwrap();
+            Ok(Some(reply("A2")))
+        });
+        assert!(matches!(last.into_inner(), Some(AiEvent::Done { stop_reason, .. }) if stop_reason == "cancelled"));
+        assert!(!file.exists());
+        assert!(chats.open_saved("cdelete01").unwrap().is_none());
+
+        // "Xoá tất cả" trong lúc một lượt đang chạy: huỷ lượt đó, không ghi lại tệp
+        complete(&chats, "cdelete02", "Q1", "A1");
+        chats.send_with("cdelete02", UserMessage::new("Q2", None), &AtomicBool::new(false), &|_| {}, |_, _, cancelled, _| {
+            assert_eq!(chats.delete_all_saved(true), Ok(1));
+            assert!(cancelled());
+            Ok(Some(reply("A2")))
+        });
+        assert!(!tmp.0.join("chats").exists());
+        assert!(chats.saved_list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_saved_is_refused_while_a_turn_runs() {
+        let tmp = store::TestDir::create();
+        let chats = Chats::with_store(tmp.store());
+        complete(&chats, "cbusy0001", "Q1", "A1");
+        chats.send_with("cbusy0001", UserMessage::new("Q2", None), &AtomicBool::new(false), &|_| {}, |_, _, _, _| {
+            assert_eq!(
+                chats.open_saved("cbusy0001").err().as_deref(),
+                Some("Cuộc trò chuyện đang có một lượt trả lời, hãy đợi hoặc bấm Dừng.")
+            );
+            assert_eq!(chats.save_now("cbusy0001"), Ok(false));
+            Ok(Some(reply("A2")))
+        });
+        assert_eq!(chats.saved_list().unwrap()[0].turns, 2);
     }
 }

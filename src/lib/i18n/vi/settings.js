@@ -116,7 +116,8 @@ export default {
   'settings.ai.confirm': 'Xác nhận trước khi làm theo đề xuất',
   'settings.ai.confirm_desc': 'Xoá, tắt khởi động, đổi dịch vụ, đóng cổng, kết thúc tiến trình, gỡ ứng dụng… luôn qua popup để bạn tự chọn. Không tắt được để an toàn.',
   'settings.ai.keep': 'Giữ cuộc trò chuyện khi đóng app',
-  'settings.ai.keep_desc': 'Hiện cuộc trò chuyện mất khi đóng app (chỉ nằm trong RAM).',
+  'settings.ai.keep_desc': 'Mở lại app vẫn thấy cuộc trò chuyện đang dở trong panel trợ lý; {n} cuộc gần nhất mở lại được từ nút "Cuộc trò chuyện đã lưu". Lưu mã hoá trên máy này (DPAPI). Tắt là xoá các cuộc đã lưu.',
+  'settings.ai.keep_count': 'Đang lưu {count} cuộc trò chuyện',
   'settings.ai.provider': 'Nhà cung cấp',
   'settings.ai.provider_desc': 'Chỉ dùng một nhà cung cấp tại một thời điểm, mỗi cái nhớ khoá và model riêng.',
   'settings.ai.key_optional': 'API key (không bắt buộc)',
@@ -247,7 +248,7 @@ export default {
   'settings.about.update': 'Tự kiểm tra bản mới',
   'settings.about.update_desc': 'Kiểm tra 10 giây sau khi mở app, rồi mỗi 6 giờ khi cửa sổ đang mở. Chỉ báo, không tự cài: bạn chọn Cập nhật, Để sau hoặc Bỏ qua bản này.',
   'settings.about.data': 'Thư mục dữ liệu',
-  'settings.about.data_desc': 'Cấu hình AI (khoá đã mã hoá), bộ nhớ đệm, lịch sử ứng dụng, MCP.',
+  'settings.about.data_desc': 'Cấu hình AI (khoá đã mã hoá), cuộc trò chuyện AI đã lưu (mã hoá), bộ nhớ đệm, lịch sử ứng dụng, MCP.',
   'settings.about.open_failed': 'Không mở được thư mục',
 
   // Máy này

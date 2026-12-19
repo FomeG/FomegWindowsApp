@@ -1,10 +1,11 @@
 // Store trợ lý AI theo contract v3: cấu hình theo nhà cung cấp và luồng trò chuyện.
 import * as api from './api.js';
-import { prefs } from './prefs.svelte.js';
+import { prefs, loadPref, savePref } from './prefs.svelte.js';
 import { errText } from './format.js';
 import { du } from './du.svelte.js';
 import { store } from './store.svelte.js';
 import { cleanup } from './cleanup.svelte.js';
+import { toasts } from './toasts.svelte.js';
 import { t, labels } from './i18n.svelte.js';
 
 export const PROVIDERS = labels({
@@ -22,7 +23,13 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'].map((id) => {
 let seq = 0;
 /** Danh sách cổng gửi lại sau khoảng này (ms) nếu vẫn hỏi từ trang Cổng. */
 const PORTS_TTL = 60000;
+// dạng c + base36: backend kiểm tra ^c[0-9a-z]{6,40}$ (tên tệp cuộc trò chuyện đã lưu) – đổi thì sửa cả core/ai/store.rs
 const newChatId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+/** Số cuộc trò chuyện đã lưu tối đa (= MAX_CHATS trong core/ai/store.rs). */
+export const MAX_SAVED_CHATS = 20;
+const CHAT_ID_RE = /^c[0-9a-z]{6,40}$/; // = store::check_id
+/** Cuộc trò chuyện đang mở trong panel (mở lại sau khi khởi động lại app). */
+const CHAT_PREF = 'ui:aiChat';
 
 /** Nhịp đưa chữ đang stream lên giao diện (ms). */
 const FLUSH_MS = 60;
@@ -41,6 +48,13 @@ class Ai {
   focusTick = $state(0); // tăng để yêu cầu focus ô nhập
   /** popup xem lại đề xuất hành động (ActionReview): { kind: 'xoa' | 'dong_cong' | …, items } */
   review = $state(null);
+  // Giữ cuộc trò chuyện khi đóng app (cfg.keep_chats): backend lưu sau mỗi lượt hoàn tất, panel mở lại cuộc đang dở.
+  /** [{ id, title, updated_ms, turns }] mới nhất trước; null = chưa tải (đọc lại khi cần, backend trả từ bộ nhớ đệm) */
+  chats = $state.raw(null);
+  showChats = $state(false); // panel đang hiện danh sách "Cuộc trò chuyện đã lưu"
+  restoring = $state(false); // đang mở lại một cuộc đã lưu
+  dropped = $state(0); // số lượt cũ nhất đã bỏ khỏi bản lưu của cuộc đang mở
+  keepLeft = $state(false); // đã tắt lưu nhưng còn cuộc đã lưu chưa xoá được (Cài đặt cho "Thử lại")
 
   // Kết quả quét ổ cứng chỉ gửi kèm khi cần (đang ở trang Ổ cứng hoặc hỏi về một thư mục) và không gửi lại
   // trong cùng cuộc trò chuyện (model đã có trong lịch sử) -> ít token. Gửi lại khi có lần quét mới / quét xong,
@@ -59,7 +73,8 @@ class Ai {
   #cleanupForce = false;
   #cleanupPending = '';
 
-  #started = false;
+  #initP = null; // init() một lần: tải cấu hình rồi mở lại cuộc đang dở
+  #chatsLoading = false;
   #cur = null; // tin nhắn assistant đang stream
   #configWrites = Promise.resolve();
   #pendingSaves = $state(0);
@@ -92,11 +107,39 @@ class Ai {
     return this.#pendingSaves > 0;
   }
 
+  /** Lần đầu panel mở (hoặc "Hỏi AI"): nghe sự kiện, tải cấu hình, mở lại cuộc đang dở. Trả promise (chờ được). */
   init() {
-    if (this.#started) return;
-    this.#started = true;
-    api.listen('ai', (e) => this.onEvent(e)).catch(() => {});
-    this.loadConfig();
+    if (!this.#initP) {
+      api.listen('ai', (e) => this.onEvent(e)).catch(() => {});
+      this.#initP = this.loadConfig().then(() => this.#restore());
+    }
+    return this.#initP;
+  }
+
+  // Mở lại cuộc trò chuyện đang mở lần trước (chỉ một lần, khi panel mở lần đầu; panel đóng thì không đọc gì từ đĩa).
+  async #restore() {
+    const id = loadPref(CHAT_PREF, '');
+    if (!this.cfg?.keep_chats || typeof id !== 'string' || !CHAT_ID_RE.test(id) || this.msgs.length || this.busy) return;
+    const cur = this.chatId;
+    this.restoring = true;
+    try {
+      const v = await api.aiChatOpen(id);
+      if (!v) return;
+      if (this.chatId === cur && !this.msgs.length && !this.busy) this.#show(v);
+      else if (v.id !== this.chatId) api.aiReset(v.id).catch(() => {}); // đã sang cuộc khác trong lúc mở: bỏ bản vừa nạp
+    } catch (e) {
+      toasts.error(t('ai.chats.open_failed'), [errText(e)]);
+    } finally {
+      this.restoring = false;
+    }
+  }
+
+  #show(v) {
+    this.chatId = v.id;
+    this.msgs = v.msgs.map((m) => ({ ...m, id: ++seq, streaming: false, thinking: false }));
+    this.dropped = v.dropped || 0;
+    this.#resetSent(); // dữ liệu trang được gửi lại ở câu hỏi kế tiếp (bản lưu chỉ giữ của vài lượt cuối)
+    savePref(CHAT_PREF, v.id);
   }
 
   async loadConfig() {
@@ -170,8 +213,10 @@ class Ai {
   async askNow(q) {
     this.toggle(true);
     this.showSettings = false;
-    if (!this.cfg && !this.loadError) await this.loadConfig();
-    if (this.ready && !this.busy && !this.saving) this.send(q);
+    this.showChats = false;
+    // cấu hình + mở lại cuộc đang dở xong mới gửi: câu hỏi vào đúng cuộc đó, kèm dữ liệu trang mới
+    await this.init();
+    if (this.ready && !this.busy && !this.saving && !this.restoring) this.send(q);
     else this.ask(q);
   }
 
@@ -179,6 +224,7 @@ class Ai {
   ask(text) {
     this.toggle(true);
     this.showSettings = false;
+    this.showChats = false;
     this.draft = text;
     this.focusTick++;
   }
@@ -261,7 +307,7 @@ class Ai {
 
   async send(text = this.draft) {
     text = (text || '').trim();
-    if (!text || this.busy || !this.ready || this.saving) return;
+    if (!text || this.busy || !this.ready || this.saving || this.restoring) return;
     const disk = this.#diskFor(this.#focus);
     const ports = this.#portsFor();
     this.#portsPending = ports;
@@ -334,6 +380,7 @@ class Ai {
         this.#cleanupPending = '';
         this.#cur = null;
         this.busy = false;
+        if (e.stop_reason !== 'cancelled') this.#savedChanged(); // backend đã lưu xong trước sự kiện này
         break;
       case 'error':
         this.#fail(e.message || t('common.unknown_error'));
@@ -366,6 +413,15 @@ class Ai {
     this.msgs.push({ id: ++seq, role: 'error', text: msg });
     this.#cur = null;
     this.busy = false;
+    this.#savedChanged(); // lượt bị từ chối vẫn được lưu; lỗi khác thì không có gì đổi
+  }
+
+  /** Một lượt vừa xong (backend đã lưu nếu tuỳ chọn bật): nhớ cuộc đang mở, danh sách đọc lại khi cần. */
+  #savedChanged() {
+    if (!this.cfg?.keep_chats) return;
+    savePref(CHAT_PREF, this.chatId);
+    if (this.showChats) this.loadChats();
+    else this.chats = null;
   }
 
   #cancelling = false;
@@ -396,6 +452,7 @@ class Ai {
     try { await api.aiCancel(id); } catch { this.#endCancel(); }
   }
 
+  /** Cuộc trò chuyện mới. Cuộc cũ chỉ bị quên trong RAM: bản đã lưu vẫn ở danh sách "Cuộc trò chuyện đã lưu". */
   async newChat() {
     const old = this.chatId;
     if (this.busy) await this.cancel();
@@ -403,6 +460,15 @@ class Ai {
     api.aiReset(old).catch(() => {});
     this.chatId = newChatId();
     this.msgs = [];
+    this.dropped = 0;
+    this.#resetSent();
+    this.draft = '';
+    this.focusTick++;
+    savePref(CHAT_PREF, this.chatId); // khởi động lại thì mở cuộc mới (trống) này, không phải cuộc cũ
+  }
+
+  // Dữ liệu trang đã gửi trong cuộc này (cuộc mới / mở lại một cuộc: gửi lại từ đầu).
+  #resetSent() {
     this.#diskScan = '';
     this.#diskFocus.clear();
     this.#diskPending = null;
@@ -410,8 +476,148 @@ class Ai {
     this.#portsPending = false;
     this.#cleanupSent = '';
     this.#cleanupPending = '';
-    this.draft = '';
-    this.focusTick++;
+  }
+
+  /** Đọc danh sách "Cuộc trò chuyện đã lưu" (backend trả từ bộ nhớ đệm, chỉ giải mã tệp lần đầu mỗi lần chạy). */
+  async loadChats() {
+    if (this.#chatsLoading) return;
+    this.#chatsLoading = true;
+    try {
+      this.chats = await api.aiChatsList();
+    } catch (e) {
+      this.chats = [];
+      toasts.error(t('ai.chats.list_failed'), [errText(e)]);
+    } finally {
+      this.#chatsLoading = false;
+    }
+  }
+
+  /** Mở / đóng danh sách "Cuộc trò chuyện đã lưu" trong panel. */
+  toggleChats(open = !this.showChats) {
+    this.showChats = open;
+    if (open) {
+      this.showSettings = false;
+      this.loadChats();
+    } else this.focusTick++;
+  }
+
+  /** Mở lại một cuộc đã lưu (cuộc đang mở được quên trong RAM, bản lưu của nó vẫn còn). */
+  async openChat(id) {
+    if (this.restoring) return;
+    if (id === this.chatId && this.msgs.length) {
+      this.showChats = false;
+      this.focusTick++;
+      return;
+    }
+    const old = this.chatId;
+    if (this.busy) await this.cancel();
+    this.#endCancel();
+    this.restoring = true;
+    try {
+      const v = await api.aiChatOpen(id);
+      // đã bấm "Cuộc trò chuyện mới" trong lúc mở: giữ cuộc mới, bỏ bản vừa nạp ở backend (như #restore)
+      if (this.chatId !== old) {
+        if (v && v.id !== this.chatId) api.aiReset(v.id).catch(() => {});
+        return;
+      }
+      if (!v) {
+        toasts.error(t('ai.chats.gone'));
+        this.loadChats();
+        return;
+      }
+      if (old !== v.id) api.aiReset(old).catch(() => {});
+      this.#show(v);
+      this.showChats = false;
+    } catch (e) {
+      if (this.chatId !== old) return; // người dùng đã sang cuộc khác
+      toasts.error(t('ai.chats.open_failed'), [errText(e)]);
+      this.loadChats();
+    } finally {
+      this.restoring = false;
+      this.focusTick++;
+    }
+  }
+
+  /** Xoá một cuộc đã lưu (hỏi trước). Đang mở cuộc đó thì sang cuộc mới. */
+  async deleteChat(c) {
+    const ok = await store.confirm({
+      title: t('ai.chats.delete_title'),
+      message: t('ai.chats.delete_msg', { title: c.title }),
+      okLabel: t('ai.chats.delete_ok'),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.aiChatDelete(c.id);
+      this.chats = (this.chats || []).filter((x) => x.id !== c.id);
+      if (c.id === this.chatId) this.newChat();
+    } catch (e) {
+      toasts.error(t('ai.chats.delete_failed'), [errText(e)]);
+      this.loadChats();
+    }
+  }
+
+  /** "Xoá tất cả" (hỏi trước): xoá mọi cuộc đã lưu, huỷ lượt đang chạy, sang cuộc mới. */
+  async clearChats() {
+    const n = this.chats?.length || 0;
+    const ok = await store.confirm({
+      title: t('ai.chats.clear_title'),
+      message: t('ai.chats.clear_msg', { count: n }),
+      okLabel: t('ai.chats.clear_ok'),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.aiChatsClear();
+      this.chats = [];
+      this.newChat();
+    } catch (e) {
+      toasts.error(t('ai.chats.delete_failed'), [errText(e)]);
+      this.loadChats();
+    }
+  }
+
+  /** Cài đặt → Trợ lý AI → "Giữ cuộc trò chuyện khi đóng app". Tắt = xoá mọi cuộc đã lưu (hỏi trước nếu có);
+   *  cuộc đang mở vẫn còn tới khi đóng app. Bật = lưu ngay cuộc đang mở. Trả true nếu đã đổi. */
+  async setKeepChats(on) {
+    if (!on) {
+      const list = this.chats ?? (await api.aiChatsList().catch(() => []));
+      if (list.length) {
+        const ok = await store.confirm({
+          title: t('ai.chats.off_title'),
+          message: t('ai.chats.off_msg', { count: list.length }),
+          okLabel: t('ai.chats.off_ok'),
+          danger: true,
+        });
+        if (!ok) return false;
+      }
+    }
+    if (!(await this.setConfig({ keep_chats: on }))) {
+      const details = this.saveStatus?.text ? [this.saveStatus.text] : [];
+      await this.loadConfig(); // công tắc về đúng trạng thái thật
+      this.chats = null;
+      if (!on && this.cfg && !this.cfg.keep_chats) {
+        // đã tắt (ai.json đã lưu) nhưng còn tệp chưa xoá được: Cài đặt hiện cảnh báo + "Thử lại" (gọi lại hàm này)
+        this.keepLeft = true;
+        this.showChats = false;
+        toasts.error(t('ai.chats.off_partial'), details);
+        return true;
+      }
+      toasts.error(t('ai.chats.keep_failed'), details);
+      return false;
+    }
+    this.keepLeft = false;
+    if (on) {
+      savePref(CHAT_PREF, this.chatId);
+      this.chats = null;
+      if (!this.busy && this.msgs.some((m) => m.role === 'assistant')) {
+        api.aiChatSave(this.chatId).then(() => this.#savedChanged()).catch(() => {});
+      }
+    } else {
+      this.chats = [];
+      this.showChats = false;
+    }
+    return true;
   }
 }
 

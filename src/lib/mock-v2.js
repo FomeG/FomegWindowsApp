@@ -457,6 +457,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     provider: 'anthropic',
     include_context: false,
     tools: true,
+    keep_chats: true,
     providers: {
       anthropic: { model: 'claude-opus-5-5', effort: 'medium', base_url: '', default_base_url: 'https://api.anthropic.com/v1', has_key: false },
       openai: { model: '', effort: '', base_url: '', default_base_url: 'https://api.openai.com/v1', has_key: false },
@@ -471,6 +472,49 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
   const badKeys = new Set();
   const streams = new Map(); // chat_id -> timer
   const cfgOut = () => structuredClone(ai);
+
+  // Cuộc trò chuyện đã lưu (giả lập): giữ trong localStorage 'mock:aiChats' để tải lại trang vẫn thấy "mở lại".
+  const MAX_CHATS = 20;
+  const CHAT_ID = /^c[0-9a-z]{6,40}$/;
+  const saved = (() => {
+    try {
+      return new Map(JSON.parse(localStorage.getItem('mock:aiChats') || '[]'));
+    } catch {
+      return new Map();
+    }
+  })();
+  const persist = () => {
+    try {
+      localStorage.setItem('mock:aiChats', JSON.stringify([...saved]));
+    } catch {}
+  };
+  // Lịch sử "trong RAM" của backend (có cả khi tắt lưu, như Chats): chat_id -> { id, title, dropped, msgs }
+  const memory = new Map();
+  const titleOf = (text) => {
+    const s = text.replace(/\s+/g, ' ').trim();
+    return s.length > 80 ? s.slice(0, 80) + '…' : s;
+  };
+  // như ChatStore::save: ghi cả cuộc (tuỳ chọn bật, id hợp lệ), mới nhất ở cuối Map, giữ tối đa MAX_CHATS
+  function saveChat(c) {
+    if (!ai.keep_chats || !CHAT_ID.test(c.id) || !c.msgs.length) return false;
+    saved.delete(c.id);
+    saved.set(c.id, { ...structuredClone(c), updated_ms: Date.now() });
+    while (saved.size > MAX_CHATS) saved.delete(saved.keys().next().value);
+    persist();
+    return true;
+  }
+  // lượt hoàn tất: vào lịch sử trong RAM rồi lưu (nếu bật)
+  function saveTurn(chat_id, user, bot) {
+    let c = memory.get(chat_id);
+    if (!c) memory.set(chat_id, (c = { id: chat_id, title: titleOf(user.text), dropped: 0, msgs: [] }));
+    c.msgs.push(user, bot);
+    saveChat(c);
+  }
+  // như backend: xoá cuộc đang trả lời = huỷ lượt đó (giao diện nhận done/cancelled)
+  function stopStream(chat_id) {
+    clearTimeout(streams.get(chat_id));
+    if (streams.delete(chat_id)) emit('ai', { chat_id, kind: 'done', stop_reason: 'cancelled', usage: null });
+  }
 
   function providerSettings(provider) {
     if (!Object.hasOwn(ai.providers, provider)) throw 'Nhà cung cấp AI không hợp lệ.';
@@ -518,10 +562,18 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     const words = (`Phản hồi mô phỏng từ **${provider}** · ${model}.\n\n` + body).split(/(\s+)/);
     let i = 0;
     const out = { chat_id };
+    const stop = provider === 'anthropic' ? 'end_turn' : 'stop';
     const step = () => {
       if (i >= words.length) {
         streams.delete(chat_id);
-        emit('ai', { ...out, kind: 'done', stop_reason: provider === 'anthropic' ? 'end_turn' : 'stop', usage: { input_tokens: 1180 + Math.floor(rand() * 400), output_tokens: Math.floor(words.length / 1.5) } });
+        const usage = { input_tokens: 1180 + Math.floor(rand() * 400), output_tokens: Math.floor(words.length / 1.5) };
+        // như backend: lưu xong rồi mới báo kết thúc lượt
+        saveTurn(
+          chat_id,
+          { role: 'user', text, disk: !!disk, ports: !!ports, cleanup: !!cleanup },
+          { role: 'assistant', text: words.join(''), stop, usage, tools: calls.map(([name, label, args], k) => ({ id: `tool_${chat_id}_${k}`, name, label, args, done: true, ok: true, chars: 1200 })) },
+        );
+        emit('ai', { ...out, kind: 'done', stop_reason: stop, usage });
         return;
       }
       const n = 1 + Math.floor(rand() * 4);
@@ -672,7 +724,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       return out;
     },
     async ai_get_config() { await sleep(30); return cfgOut(); },
-    async ai_set_config({ provider, include_context, tools, target, model, effort, base_url, api_key }) {
+    async ai_set_config({ provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key }) {
       await sleep(120);
       provider ??= ai.provider;
       target ??= provider;
@@ -693,6 +745,14 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       ai.provider = provider;
       if (include_context !== undefined) ai.include_context = include_context;
       if (tools !== undefined) ai.tools = tools;
+      if (keep_chats !== undefined) {
+        ai.keep_chats = keep_chats;
+        // tắt = xoá mọi cuộc đã lưu (cuộc đang mở vẫn chạy)
+        if (!keep_chats) {
+          saved.clear();
+          persist();
+        }
+      }
       if (model !== undefined) settings.model = model.trim();
       if (effort !== undefined && target === 'anthropic') settings.effort = effort;
       if (base_url !== undefined) settings.base_url = base_url;
@@ -736,6 +796,45 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       if (streams.delete(chat_id)) emit('ai', { chat_id, kind: 'done', stop_reason: 'cancelled', usage: null });
       return null;
     },
-    async ai_reset({ chat_id }) { clearTimeout(streams.get(chat_id)); streams.delete(chat_id); return null; },
+    async ai_reset({ chat_id }) { clearTimeout(streams.get(chat_id)); streams.delete(chat_id); memory.delete(chat_id); return null; },
+    async ai_chats_list() {
+      await sleep(30);
+      if (!ai.keep_chats) return [];
+      return [...saved.values()].reverse().map(({ id, title, updated_ms, msgs }) => ({ id, title, updated_ms, turns: msgs.length / 2 }));
+    },
+    async ai_chat_open({ chat_id }) {
+      await sleep(60);
+      if (!CHAT_ID.test(chat_id)) throw 'Mã cuộc trò chuyện không hợp lệ.';
+      if (streams.has(chat_id)) throw 'Cuộc trò chuyện đang có một lượt trả lời, hãy đợi hoặc bấm Dừng.';
+      // còn trong RAM thì lấy ở đó (như backend); không thì nạp bản đã lưu vào RAM để trò chuyện tiếp
+      let c = memory.get(chat_id);
+      if (!c) {
+        const s = ai.keep_chats && saved.get(chat_id);
+        if (!s) return null;
+        memory.set(chat_id, (c = structuredClone({ id: s.id, title: s.title, dropped: s.dropped, msgs: s.msgs })));
+      }
+      return structuredClone(c);
+    },
+    async ai_chat_save({ chat_id }) {
+      await sleep(30);
+      const c = memory.get(chat_id);
+      return !!c && !streams.has(chat_id) && saveChat(c);
+    },
+    async ai_chat_delete({ chat_id }) {
+      if (!CHAT_ID.test(chat_id)) throw 'Mã cuộc trò chuyện không hợp lệ.';
+      stopStream(chat_id);
+      memory.delete(chat_id);
+      saved.delete(chat_id);
+      persist();
+      return null;
+    },
+    async ai_chats_clear() {
+      for (const id of [...streams.keys()]) stopStream(id);
+      memory.clear();
+      const n = saved.size;
+      saved.clear();
+      persist();
+      return n;
+    },
   };
 }

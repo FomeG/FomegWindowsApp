@@ -97,9 +97,10 @@ export const procSetPriority = (pid, level) => call('proc_set_priority', { pid, 
 export const getIcons = (paths) => call('get_icons', { paths });
 
 export const aiGetConfig = () => call('ai_get_config');
-/** api_key '' = xoá khoá của target (mặc định là nhà cung cấp đang dùng). */
-export function aiSetConfig({ provider, include_context, tools, target, model, effort, base_url, api_key }) {
-  const fields = { provider, include_context, tools, target, model, effort, base_url, api_key };
+/** api_key '' = xoá khoá của target (mặc định là nhà cung cấp đang dùng).
+ *  keep_chats false = tắt "Giữ cuộc trò chuyện khi đóng app" VÀ xoá mọi cuộc đã lưu (cuộc đang mở vẫn còn trong RAM). */
+export function aiSetConfig({ provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key }) {
+  const fields = { provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key };
   return call('ai_set_config', Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
 }
 export const aiListModels = (provider) => call('ai_list_models', { provider });
@@ -107,7 +108,18 @@ export const aiListModels = (provider) => call('ai_list_models', { provider });
  *  ports: true = kèm danh sách cổng đang nghe (backend tự đọc, khối <ports>). */
 export const aiSend = (chat_id, text, disk = null, ports = false, cleanup = false) => call('ai_send', { chat_id, text, disk, ports, cleanup });
 export const aiCancel = (chat_id) => call('ai_cancel', { chat_id });
+/** Chỉ quên cuộc trò chuyện trong RAM; bản đã lưu vẫn ở danh sách "Cuộc trò chuyện đã lưu". */
 export const aiReset = (chat_id) => call('ai_reset', { chat_id });
+/** Cuộc trò chuyện đã lưu (Giữ cuộc trò chuyện khi đóng app): [{ id, title, updated_ms, turns }], mới nhất trước. */
+export const aiChatsList = () => call('ai_chats_list');
+/** Mở lại một cuộc đã lưu: backend nạp lịch sử để trò chuyện tiếp. Trả { id, title, dropped, msgs } hoặc null (không còn). */
+export const aiChatOpen = (chat_id) => call('ai_chat_open', { chat_id });
+/** Lưu ngay cuộc đang mở (khi vừa bật tuỳ chọn); true = đã lưu. */
+export const aiChatSave = (chat_id) => call('ai_chat_save', { chat_id });
+/** Xoá một cuộc đã lưu (huỷ lượt đang chạy của nó). */
+export const aiChatDelete = (chat_id) => call('ai_chat_delete', { chat_id });
+/** Xoá mọi cuộc đã lưu (huỷ mọi lượt đang chạy); trả số cuộc đã xoá. */
+export const aiChatsClear = () => call('ai_chats_clear');
 
 // ---------- Ổ cứng (phân tích dung lượng, xem docs/contract-v2.md "Disk usage") ----------
 // Sự kiện: 'du' (Progress, ~4 lần/giây trong lúc quét và một lần khi xong).

@@ -203,7 +203,7 @@ Each provider keeps its own settings; only one is active.
 ### Commands
 - `ai_get_config()` →
 ```json
-{ "provider": "anthropic", "include_context": false, "tools": true,
+{ "provider": "anthropic", "include_context": false, "tools": true, "keep_chats": true,
   "providers": {
     "anthropic": { "model": "claude-opus-5-5", "effort": "medium", "base_url": "", "default_base_url": "https://api.anthropic.com/v1", "has_key": true },
     "openai":    { "model": "", "effort": "", "base_url": "", "default_base_url": "https://api.openai.com/v1", "has_key": false },
@@ -211,8 +211,12 @@ Each provider keeps its own settings; only one is active.
 ```
   `model` may be `""` (OpenAI/custom start empty — the user picks one from `ai_list_models`). `base_url` `""` = use the default.
   `effort` is only meaningful for Anthropic (`low|medium|high|xhigh|max`); `""` for others.
-- `ai_set_config({ provider?, include_context?, tools?, target?, model?, effort?, base_url?, api_key? })` → same shape as get.
+- `ai_set_config({ provider?, include_context?, tools?, keep_chats?, target?, model?, effort?, base_url?, api_key? })` → same shape as get.
   `tools` (default true) lets the assistant call the read-only agent tools (see "Agent tools").
+  `keep_chats` (default true, stored as `no_keep_chats` in `ai.json`; an unreadable `ai.json` counts as off, and `ai_get_config`
+  then reports `keep_chats: false`) keeps conversations when the app closes (see "Saved conversations"). `keep_chats: false` also
+  deletes every saved conversation; the open one keeps working in RAM until the app closes. If a file can't be deleted, the call
+  rejects (the setting is already off); the UI then says so under the Settings row with a Retry that sends `keep_chats: false` again.
   `provider` switches the active provider. `target` (a provider id) selects which provider's settings `model/effort/base_url/api_key`
   apply to (default: the active provider). `api_key: ""` deletes that provider's key. Keys are DPAPI-encrypted per provider in
   `%LOCALAPPDATA%\fomeg-windows-app\ai.json` (the old single-key format is migrated to the anthropic entry).
@@ -228,7 +232,7 @@ Each provider keeps its own settings; only one is active.
   Rejects if no model is chosen ("Chưa chọn model cho <provider>.") or the provider needs a key and has none.
   A chat may switch provider between turns: history is kept provider-neutral (text), and Anthropic-produced turns additionally
   keep their raw content blocks (thinking) which are replayed only to Anthropic.
-- `ai_cancel({ chat_id })`, `ai_reset({ chat_id })` → null.
+- `ai_cancel({ chat_id })`, `ai_reset({ chat_id })` → null. `ai_reset` only forgets the chat in memory; a saved copy stays in the saved list.
 All AI command args are snake_case exactly as written.
 
 ### Event `ai` (unchanged)
@@ -241,6 +245,38 @@ All AI command args are snake_case exactly as written.
   "args": { "pid": 42 }, "phase": "start" | "done", "ok": true, "chars": 1830 }   // a read-only tool call of this turn
 ```
 A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"` delta separates rounds). `usage` sums all rounds.
+
+### Saved conversations (`core/ai/store.rs`)
+Files: `%LOCALAPPDATA%\fomeg-windows-app\chats\<chat_id>.chat`, one per conversation = `FWCHAT1\n` + a DPAPI (current user) blob of
+JSON `{ v: 1, id, title, updated_ms, dropped, turns: [HistoryTurn] }`. At most 20 conversations (on save, the oldest by `updated_ms`
+are deleted), ≤ ~512 KiB of JSON each (a single turn is never cut); files over 8 MiB are never read and never written. `chat_id` must match
+`^c[0-9a-z]{6,40}$` (the UI's `newChatId()`); other ids are never written and are rejected by the commands below. The `chats` folder
+must be a real folder (a junction / symlink there is an error: the elevated app writes and deletes in a user-writable place) and is
+held open without delete sharing during each operation; `.chat` files are opened without following links and must be plain files,
+and only our own file names (`<valid id>.chat`, `.chat.bad`, `.chat.<pid>.<n>.tmp`) are ever deleted.
+The backend writes the file after every completed turn (a `done` turn, or a refusal), on the `ai_send` background thread, BEFORE
+the terminal `ai` event, atomically (temp file + rename). Cancelled or failed turns are never saved. The saved copy contains NO
+`thinking` / `redacted_thinking` blocks (Anthropic binds them to the exact model and conversation). Tool exchanges, `<system_snapshot>` /
+page blocks and Anthropic raw blocks are kept only for the last 4 turns; older turns replay as plain question + full answer text.
+While the JSON is over the cap the oldest turns are dropped (`dropped` counts them). The running session's in-memory history is never trimmed.
+After a chat saved before this run of the app is loaded from disk, the next completed turn's user message carries one `<resumed_chat>`
+block (model-facing, Vietnamese) saying the chat was reopened after a restart, how long ago the last turn was, and that machine data
+in earlier turns may be stale. Reopening a chat this run already saved (switching back to it) adds no note.
+
+- `ai_chats_list()` → `[{ id, title, updated_ms, turns }]` newest first; `[]` when `keep_chats` is off. `title` = the first
+  question (≤ 80 chars). Files that can't be decrypted or parsed (damaged, too big, or saved by another Windows account) are renamed
+  `<id>.chat.bad` (removed after 30 days), logged and left out. Files saved by a newer app version (`v` > 1) are left alone and out.
+- `ai_chat_open({ chat_id })` → `null` (not in memory and not saved / gone / option off) or `{ id, title, dropped, msgs: [Msg] }`.
+  If the chat is still in memory (e.g. after a webview reload), memory wins. Otherwise the saved turns are loaded into the backend under
+  `chat_id`, so the next `ai_send` with that id continues the conversation. `Msg` = `{ role: "user", text, disk, ports, cleanup }` |
+  `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }] }` (tool ids unique per message) |
+  `{ role: "error", text }` (a refused turn). Rejects: bad id (`ai.err.chat_id`), a turn of that chat is running (`ai.err.busy`),
+  unreadable file (`ai.err.chat_unreadable`; the file is set aside), I/O error (`ai.err.chat_read`).
+- `ai_chat_save({ chat_id })` → bool: saves the chat's in-memory history now (the UI calls it when the option is turned on).
+  `false` = nothing to save, a turn is running (it saves itself when done), or the option is off.
+- `ai_chat_delete({ chat_id })` → null: cancels and forgets the chat in memory, then deletes its file (+ `.bad`).
+- `ai_chats_clear()` → number of conversations deleted: cancels running turns, forgets them and deletes every saved conversation.
+All args are snake_case. Every command reads or writes the disk and runs on a background thread.
 
 ## Agent tools (read-only) — `core/agent_tools.rs`, `core/mcp.rs`
 Shared by the in-app assistant (tool-use loop in `ai_send`) and `fomeg-windows-app-mcp.exe` (MCP over stdio). Names: `system_overview`,
