@@ -15,7 +15,7 @@ export default defineConfig({
     // chỉ theo dõi giao diện: target/ (build Rust ở gốc workspace, hàng chục nghìn tệp, exe/pdb bị khoá lúc
     // build -> "EBUSY") và các thư mục không phải giao diện không cần theo dõi
     watch: {
-      ignored: ['**/src-tauri/**', '**/target/**', '**/mcp/**', '**/RustWTM/**', '**/docs/**', '**/codex/**', '**/screenshots/**'],
+      ignored: ['**/src-tauri/**', '**/target/**', '**/mcp/**', '**/RustWTM/**', '**/docs/**', '**/screenshots/**'],
     },
   },
   envPrefix: ['VITE_', 'TAURI_ENV_'],

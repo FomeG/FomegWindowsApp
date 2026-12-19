@@ -14,10 +14,8 @@ yarn-error.log*
 pnpm-debug.log*
 
 # ---------- Rust / Tauri (backend) ----------
-# build output (app exe, qlkd-mcp.exe, bản dev / release)
+# build output của cả workspace (app exe, fomeg-windows-app-mcp.exe, bản dev / release)
 target/
-src-tauri/target/
-mcp/target/
 # schema do tauri-build tự sinh mỗi lần build
 src-tauri/gen/schemas/
 # file sao lưu của rustfmt
@@ -35,7 +33,7 @@ src-tauri/gen/schemas/
 *.key
 *.pfx
 *.p12
-# khoá ký bản cập nhật Tauri (nếu sau này dùng updater) – *.key ở trên đã chặn
+# khoá ký bản cập nhật Tauri – *.key ở trên đã chặn
 
 # ---------- Dự án tham khảo (repo riêng của người khác, giấy phép riêng) ----------
 RustWTM/
@@ -43,7 +41,6 @@ RustWTM/
 # ---------- Log & tệp tạm ----------
 *.log
 logs/
-codex/logs/
 *.tmp
 *.temp
 *.bak
