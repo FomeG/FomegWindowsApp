@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::agent_pipe::{self, Remote};
+use super::agent_pipe::{self, Remote, LOCAL_ONLY};
 use super::agent_tools::Toolbox;
 
 /// Sau khi không nối được app, đợi bấy lâu mới thử lại (app có thể vừa mở).
@@ -82,6 +82,9 @@ impl Server {
 impl Server {
     /// Chạy tool trong app đang mở. None = không có app (hoặc vừa mất kết nối) -> chạy tại chỗ.
     fn via_app(&mut self, name: &str, args: &Value) -> Option<Result<String, String>> {
+        if LOCAL_ONLY.contains(&name) {
+            return None;
+        }
         if self.remote.is_none() {
             let pipe = self.pipe.as_deref()?;
             if self.tried.is_some_and(|t| t.elapsed() < RETRY) {

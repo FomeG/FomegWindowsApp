@@ -192,7 +192,7 @@ pub async fn apps_open(id: String, what: String) -> Result<(), String> {
             "folder" => Err(tr!("apps.err.no_folder")),
             "registry" if a.kind == "win32" => {
                 registry::set_regedit_last_key(&a.key);
-                std::process::Command::new("regedit.exe").arg("/m").spawn().map(|_| ()).map_err(|e| e.to_string())
+                shell::open_regedit()
             }
             _ => Err(tr!("apps.err.unsupported")),
         }
@@ -315,7 +315,7 @@ pub async fn service_control(state: St<'_>, names: Vec<String>, action: String) 
 
 #[tauri::command]
 pub async fn open_location(item: Item) -> Result<(), String> {
-    blocking(move || actions::open_location(&item)).await
+    blocking(move || actions::open_location(&item)).await?
 }
 
 #[derive(Serialize)]
@@ -408,8 +408,8 @@ pub async fn open_log() -> Result<(), String> {
         if !p.exists() {
             util::log_line("Tạo file log.");
         }
-        std::process::Command::new("notepad.exe").arg(p).spawn().map_err(|e| e.to_string())?;
-        Ok(())
+        // Explorer mở bằng trình soạn thảo mặc định, quyền thường cả khi app chạy quyền Admin
+        shell::open_folder(&p.to_string_lossy())
     })
     .await?
 }
@@ -1274,8 +1274,7 @@ pub async fn du_exists(path: String) -> Result<bool, String> {
 pub async fn du_open(path: String, is_dir: bool) -> Result<(), String> {
     blocking(move || {
         if is_dir {
-            let explorer = format!(r"{}\explorer.exe", util::windir());
-            std::process::Command::new(explorer).arg(&path).spawn().map(|_| ()).map_err(|e| tr!("du.err.open_explorer", e = e))
+            shell::open_folder(&path)
         } else {
             proc_actions::open_location(&path)
         }

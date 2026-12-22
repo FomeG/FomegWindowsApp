@@ -1,6 +1,4 @@
-use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
 
 use super::registry;
 use super::scan::refresh_service;
@@ -62,34 +60,19 @@ pub fn service_control(name: &str, start: bool) -> Result<Item, String> {
     refresh_service(name)
 }
 
-const DETACHED: u32 = 0x0000_0008;
-
-fn spawn(exe: &str, args: &[&str]) {
-    let _ = Command::new(exe).args(args).creation_flags(DETACHED).spawn();
-}
-
-pub fn open_location(it: &Item) {
+/// Chọn tệp của mục trong Explorer; tệp không còn thì mở nơi mục được lưu.
+pub fn open_location(it: &Item) -> Result<(), String> {
     let fp = it.file_path.replace('/', "\\");
     if !fp.is_empty() && Path::new(&fp).exists() {
-        let _ = Command::new("explorer.exe").raw_arg(format!("/select,\"{fp}\"")).spawn();
-        return;
+        return super::proc_actions::open_location(&fp);
     }
     match it.kind.as_str() {
-        // mmc + .msc bằng đường dẫn tuyệt đối trong System32 (không lấy .msc từ thư mục hiện tại của app)
-        "Task" => {
-            let _ = super::shell::open_tool("tasks");
-        }
-        "Service" | "Svc" => {
-            let _ = super::shell::open_tool("services");
-        }
-        "Folder" => spawn("explorer.exe", &[&it.key3]),
-        "Run" => {
-            registry::set_regedit_last_key(&it.key3);
-            spawn("regedit.exe", &["/m"]);
-        }
-        _ => {
-            registry::set_regedit_last_key(&it.key1);
-            spawn("regedit.exe", &["/m"]);
+        "Task" => super::shell::open_tool("tasks"),
+        "Service" | "Svc" => super::shell::open_tool("services"),
+        "Folder" => super::shell::open_folder(&it.key3),
+        kind => {
+            registry::set_regedit_last_key(if kind == "Run" { &it.key3 } else { &it.key1 });
+            super::shell::open_regedit()
         }
     }
 }

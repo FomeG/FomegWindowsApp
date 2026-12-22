@@ -101,7 +101,7 @@ Sync command (reads flags and the command line). `main.js` subscribes to `tray` 
 
 ### Commands `set_restart_apps({ on })`, `open_log()`
 `set_restart_apps` writes the Windows setting "restart apps after signing in" (`restart_apps` in `Settings`). `open_log` opens `log.txt`
-in Notepad (creates it when missing).
+in the default text editor through Explorer, with normal rights (creates it when missing).
 
 ### Command `set_log_dir({ dir })` → `Settings`
 `dir` = an absolute folder (from `du_pick_folder`), or `null` = back to the default. Refused: drive roots, UNC paths,
@@ -116,7 +116,7 @@ write-tested (with the user's normal rights, also when the app is elevated) befo
 - `toggle_items({ items, on })` → `[{ id, ok, item?, error? }]` — `item` = the entry read again after the change. RunOnce / Policy entries (`RegMove`) are refused when their command is no longer the one in `item`, when the original key is not one of the four known keys, or when another command already has that name. `item.user_backup`: a machine-wide entry an older version stored in HKCU; the page shows the command and asks before enabling it.
 - `service_set_mode({ names, mode })` → `[{ name, ok, error?, service? }]` — `mode` ∈ auto|delayed|demand|disabled. `service` is the state read again, also on failure.
 - `service_control({ names, action })` → same rows — `action` ∈ start|stop; waits for each service, all in parallel.
-- `open_location({ item })` — selects its file in Explorer, or shows where the entry is stored when the file is gone (Registry Editor, Task Scheduler, Services, Startup folder).
+- `open_location({ item })` — selects its file in Explorer, or shows where the entry is stored when the file is gone (Registry Editor, Task Scheduler, Services, Startup folder). Registry Editor and the consoles need higher rights: a normal-rights app opens them through UAC, and answering No is not an error.
 
 ## Autostart (Cài đặt → Windows → "Chạy app cùng Windows") — `core/autostart.rs`
 One value in the account's Run key, like any other app: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `fomeg-windows-app` = `"<this exe>" --autostart`. The app then starts with normal rights, hidden in the tray. The value is the only source of truth (no UI pref). The Startup page and Task Manager list it as a normal `Run` item and can turn it off (`StartupApproved\Run`).
@@ -306,8 +306,9 @@ Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or s
   The Settings page shows `claude mcp add fomeg-windows-app -- "<path>"` and a JSON `mcpServers` entry.
 - Live app data for MCP (`core/agent_pipe.rs`): while the app runs it serves `\\.\pipe\fomeg-agent-<session>` (DACL =
   current user + SYSTEM, Medium label, remote clients rejected, ≤ 4 clients). One JSON per line:
-  `{"op":"call","name","args"}` → `{"ok","text"}`, `{"op":"ping"}` → app info. Only Toolbox tools run there. `fomeg-windows-app-mcp`
-  forwards every tool call through it when the pipe's server process is `fomeg-windows-app.exe`, else runs locally
+  `{"op":"call","name","args"}` → `{"ok","text"}`, `{"op":"ping"}` → app info. Only Toolbox tools run there, except
+  `scan_folder` and `folder_files` (`agent_pipe::LOCAL_ONLY`): the app may be elevated, so those read the disk with the agent's own rights.
+  `fomeg-windows-app-mcp` forwards every other tool call through it when the pipe's server process is `fomeg-windows-app.exe`, else runs locally
   (retries the pipe every 5 s).
 `stop_reason` for OpenAI-compatible providers is their `finish_reason` (`stop`, `length`, ...); `usage` may be null.
 

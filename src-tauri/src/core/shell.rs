@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use crate::tr;
 use std::ffi::c_void;
+use std::path::Path;
 
 use windows::core::{Interface, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -276,7 +277,7 @@ pub fn gone(path: &str) -> bool {
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
-/// Mở thư mục trong Explorer: `<thư mục Windows>\explorer.exe <thư mục>` giao cho Explorer đang chạy (quyền thường).
+/// Mở thư mục (hoặc tệp, bằng chương trình mặc định của nó) trong Explorer: `<thư mục Windows>\explorer.exe <thư mục>` giao cho Explorer đang chạy (quyền thường).
 /// KHÔNG dùng ShellExecute: app chạy quyền Admin thì Windows tra lệnh "open" của thư mục trong HKCR gộp cả
 /// `HKCU\Software\Classes` (tài khoản thường sửa được) và chạy lệnh đó với quyền Admin.
 pub fn open_folder(path: &str) -> Result<(), String> {
@@ -310,17 +311,49 @@ pub fn open_tool(name: &str) -> Result<(), String> {
     }
 }
 
-/// `<System32>\mmc.exe "<System32>\<file>"`, thư mục làm việc = System32 (không nạp gì từ thư mục hiện tại của app).
+/// `<System32>\mmc.exe "<System32>\<file>"`.
 fn open_msc(file: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
     let sys = super::util::system_dir();
-    std::process::Command::new(sys.join("mmc.exe"))
-        .arg(sys.join(file))
-        .current_dir(&sys)
-        .creation_flags(DETACHED_PROCESS)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| tr!("shell.err.open", target = file, e = e))
+    start_tool(&sys.join("mmc.exe"), &format!("\"{}\"", sys.join(file).display()), file)
+}
+
+/// Registry Editor ở khoá đã chọn trước bằng `registry::set_regedit_last_key` (/m: cửa sổ mới dù đang mở một cái khác).
+pub fn open_regedit() -> Result<(), String> {
+    start_tool(&Path::new(&super::util::windir()).join("regedit.exe"), "/m", "regedit.exe")
+}
+
+/// Chạy một công cụ của Windows (đường dẫn đầy đủ), thư mục làm việc = System32: không nạp gì từ thư mục hiện tại của app.
+/// App quyền Admin: mở thẳng, công cụ có luôn quyền đó. App quyền thường: mmc và regedit đòi quyền cao nhất của tài khoản, mở thẳng
+/// thì Windows từ chối (lỗi 740), nên nhờ ShellExecute để Windows hỏi UAC; người dùng chọn Không thì thôi, không phải lỗi.
+fn start_tool(exe: &Path, args: &str, name: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    let sys = super::util::system_dir();
+    if crate::is_elevated() {
+        return std::process::Command::new(exe)
+            .raw_arg(args)
+            .current_dir(&sys)
+            .creation_flags(DETACHED_PROCESS)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| tr!("shell.err.open", target = name, e = e));
+    }
+    let _com = super::icons::Com::initialize();
+    let (exe, args, dir) = (wide(&exe.to_string_lossy()), wide(args), wide(&sys.to_string_lossy()));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    match unsafe { ShellExecuteExW(&mut info) } {
+        Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => Err(tr!("shell.err.open", target = name, e = win_err(&e))),
+        _ => Ok(()),
+    }
 }
 
 /// Mở URL http/https trong trình duyệt mặc định, qua explorer.exe để trình duyệt chạy với quyền thường (app chạy quyền
@@ -421,6 +454,14 @@ verbs: {verbs:?}");
         });
         assert_eq!(text.as_deref().map(str::trim), Some("\"a b\""), "đúng tham số");
         let _ = std::fs::remove_file(&out);
+    }
+
+    /// rundll32 không tham số: thoát ngay, không cửa sổ, không cần quyền Admin.
+    #[test]
+    fn machine_start_tool_runs_and_reports_missing_ones() {
+        let sys = super::super::util::system_dir();
+        start_tool(&sys.join("rundll32.exe"), "", "rundll32").unwrap();
+        assert!(start_tool(&sys.join("fomeg-khong-co.exe"), "", "x").is_err());
     }
 
     #[test]

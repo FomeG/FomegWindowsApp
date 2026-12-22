@@ -98,12 +98,16 @@ fn serve(name: &str, app: Arc<dyn AppData + Send + Sync>) -> Result<(), String> 
     }
 }
 
+/// Tool đọc thẳng một thư mục bất kỳ: không chạy hộ qua pipe. App có thể đang có quyền Admin, còn agent thì không; chương trình MCP tự
+/// chạy chúng bằng quyền của chính nó (`mcp.rs::via_app`).
+pub const LOCAL_ONLY: [&str; 2] = ["scan_folder", "folder_files"];
+
 /// Phục vụ một client: mỗi dòng một yêu cầu, chỉ chạy tool của Toolbox (chỉ đọc).
 fn client(file: File, app: &dyn AppData) -> std::io::Result<()> {
     let mut out = file.try_clone()?;
     let mut input = BufReader::new(file);
     let mut tools = Toolbox::new(Some(app));
-    let names: Vec<String> = tools.tools().iter().filter_map(|t| t["name"].as_str().map(str::to_owned)).collect();
+    let names: Vec<String> = tools.tools().iter().filter_map(|t| t["name"].as_str().map(str::to_owned)).filter(|n| !LOCAL_ONLY.contains(&n.as_str())).collect();
     let mut line = String::new();
     loop {
         line.clear();
@@ -244,6 +248,9 @@ mod tests {
         assert_eq!(r.call("metrics_history", &json!({ "minutes": 5 })).unwrap(), Ok("lịch sử giả 5 phút".into()));
         // không có tool thao tác; tên lạ bị từ chối
         assert!(r.call("end_process", &json!({ "pid": 4 })).unwrap().is_err());
+        for n in LOCAL_ONLY {
+            assert!(r.call(n, &json!({ "path": "C:\\Windows" })).unwrap().is_err(), "{n} không chạy hộ qua pipe");
+        }
         assert!(r.call("drives", &json!({})).unwrap().unwrap().contains(':'));
         // pipe của test không phải do fomeg-windows-app.exe mở -> client thật (verify) không nhận
         assert!(Remote::connect(&name, true).is_none());
