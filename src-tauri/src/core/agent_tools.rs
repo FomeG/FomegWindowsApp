@@ -19,6 +19,7 @@ use super::du::{self, sz};
 use super::gpu::{GpuMetrics, GpuSampler};
 use super::metrics::{Metrics, MetricsSampler};
 use super::procs::{ProcRow, ProcSampler, ProcStatic};
+use super::util::ellipsis;
 use super::{ports, scan, Item, ScanResult};
 
 /// Trần độ dài một kết quả (ký tự).
@@ -506,7 +507,7 @@ impl<'a> Toolbox<'a> {
         for x in list.iter().take(120) {
             // tên tác vụ chạy cùng Windows của app chứa SID của người dùng: không gửi cho model
             let own = if crate::core::autostart::is_own_task(x) { " · tác vụ chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
-            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", crate::core::autostart::model_name(x), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), if cmd { redact(&x.command) } else { x.file_path.clone() }, last_run(&u, &x.file_path));
+            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&crate::core::autostart::model_name(x), 120), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), ellipsis(&if cmd { redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
         }
         Ok(s)
     }

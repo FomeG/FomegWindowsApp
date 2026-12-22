@@ -39,9 +39,12 @@ pub fn hive(path: &str) -> Result<(RegKey, &str), String> {
     }
 }
 
-fn string_values(k: &RegKey) -> Vec<(String, String)> {
-    k.enum_values()
-        .filter_map(|r| r.ok())
+/// Các giá trị chuỗi của một khoá; `skipped` cộng thêm số giá trị không đọc được.
+fn string_values(k: &RegKey, skipped: &mut usize) -> Vec<(String, String)> {
+    let (values, n) = super::util::reg_values_full(k);
+    *skipped += n;
+    values
+        .into_iter()
         .filter(|(n, _)| !n.is_empty())
         .map(|(n, v)| {
             let s = String::from_reg_value(&v).unwrap_or_default();
@@ -58,12 +61,13 @@ pub fn approved_on(h: &str, sub: &str, name: &str) -> bool {
         .unwrap_or(true)
 }
 
-/// Registry Run + RunOnce/Policy + khoá backup + App Store (MSIX).
-pub fn scan(out: &mut Vec<Item>) {
+/// Registry Run + RunOnce/Policy + khoá backup + App Store (MSIX). Trả số giá trị không đọc được (không hiện được trên trang).
+pub fn scan(out: &mut Vec<Item>) -> usize {
+    let mut skipped = 0;
     for (h, sub, ab, label) in RUN_DEFS {
         let Ok(k) = root(h).open_subkey(sub) else { continue };
         let ab_sub = format!(r"{AB}\{ab}");
-        for (n, cmd) in string_values(&k) {
+        for (n, cmd) in string_values(&k, &mut skipped) {
             out.push(Item {
                 kind: "Run".into(),
                 on: approved_on(h, &ab_sub, &n),
@@ -81,7 +85,7 @@ pub fn scan(out: &mut Vec<Item>) {
 
     for (h, sub, label) in MOVE_DEFS {
         let Ok(k) = root(h).open_subkey(sub) else { continue };
-        for (n, cmd) in string_values(&k) {
+        for (n, cmd) in string_values(&k, &mut skipped) {
             out.push(Item {
                 kind: "RegMove".into(),
                 on: true,
@@ -98,7 +102,7 @@ pub fn scan(out: &mut Vec<Item>) {
 
     if let Ok((r, s)) = hive(BACKUP_KEY) {
         if let Ok(bk) = r.open_subkey(s) {
-            for (bn, cmd) in string_values(&bk) {
+            for (bn, cmd) in string_values(&bk, &mut skipped) {
                 let Some(idx) = bn.find('|') else { continue };
                 if idx < 1 {
                     continue;
@@ -127,6 +131,7 @@ pub fn scan(out: &mut Vec<Item>) {
     }
 
     scan_packaged(out);
+    skipped
 }
 
 fn scan_packaged(out: &mut Vec<Item>) {

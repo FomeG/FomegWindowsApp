@@ -74,6 +74,62 @@ pub fn system_dir() -> PathBuf {
     DIR.clone()
 }
 
+/// Mọi giá trị của một khoá registry. Thay cho winreg::enum_values: hàm đó dùng bộ đệm tên cố định 2.048 ký tự rồi
+/// báo Windows kích thước lớn hơn khi tên dài hơn (tên giá trị được phép tới 16.383 ký tự) -> ghi tràn stack.
+pub fn reg_values(k: &winreg::RegKey) -> Vec<(String, winreg::RegValue)> {
+    reg_values_full(k).0
+}
+
+/// Như trên, kèm số giá trị phải bỏ qua (quá lớn, kiểu lạ, tên không phải Unicode hợp lệ, lỗi đọc giữa chừng).
+pub fn reg_values_full(k: &winreg::RegKey) -> (Vec<(String, winreg::RegValue)>, usize) {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
+    use windows::Win32::System::Registry::{RegEnumValueW, HKEY};
+    const MAX_DATA: usize = 16 << 20;
+    let (mut out, mut name, mut data) = (Vec::new(), vec![0u16; 16_384], vec![0u8; 4096]);
+    let (mut i, mut skipped) = (0, 0);
+    loop {
+        let (mut nl, mut dl, mut ty) = (name.len() as u32, data.len() as u32, 0u32);
+        let r = unsafe { RegEnumValueW(HKEY(k.raw_handle() as _), i, Some(PWSTR(name.as_mut_ptr())), &mut nl, None, Some(&mut ty), Some(data.as_mut_ptr()), Some(&mut dl)) };
+        if r == ERROR_MORE_DATA && data.len() < MAX_DATA {
+            let want = (dl as usize).max(data.len() * 2).min(MAX_DATA);
+            data.resize(want, 0);
+            continue;
+        }
+        if r == ERROR_MORE_DATA {
+            i += 1; // giá trị quá lớn: bỏ qua, không dừng cả khoá
+            skipped += 1;
+            continue;
+        }
+        if r.is_err() {
+            return (out, skipped + usize::from(r != ERROR_NO_MORE_ITEMS));
+        }
+        // tên dùng lại để tắt / bật mục nên không được đổi ký tự: tên hỏng thì bỏ qua
+        match (reg_type(ty), String::from_utf16(&name[..(nl as usize).min(name.len())])) {
+            (Some(vtype), Ok(n)) => out.push((n, winreg::RegValue { bytes: data[..(dl as usize).min(data.len())].to_vec(), vtype })),
+            _ => skipped += 1,
+        }
+        i += 1;
+    }
+}
+
+fn reg_type(t: u32) -> Option<winreg::enums::RegType> {
+    use winreg::enums::RegType::*;
+    [REG_NONE, REG_SZ, REG_EXPAND_SZ, REG_BINARY, REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_LINK, REG_MULTI_SZ, REG_RESOURCE_LIST, REG_FULL_RESOURCE_DESCRIPTOR, REG_RESOURCE_REQUIREMENTS_LIST, REG_QWORD].into_iter().nth(t as usize)
+}
+
+/// Các vị trí ngay sau một đuôi tệp chạy được, theo thứ tự. Đuôi nằm giữa một tên (Booking.com\…, an.company\…) không tính.
+fn exe_ends(c: &str) -> Vec<usize> {
+    let lower = c.to_ascii_lowercase();
+    let mut ends: Vec<usize> = [".exe", ".cmd", ".bat", ".com", ".lnk", ".vbs", ".ps1", ".dll"]
+        .iter()
+        .flat_map(|ext| lower.match_indices(ext).map(|(i, m)| i + m.len()))
+        .filter(|&end| c[end..].chars().next().is_none_or(|n| !n.is_alphanumeric() && !matches!(n, '\\' | '.' | '_' | '-')))
+        .collect();
+    ends.sort_unstable();
+    ends
+}
+
 /// Tách đường dẫn file thực thi từ một dòng lệnh (giống Get-ExePath trong bản cũ).
 pub fn exe_path(cmd: &str) -> String {
     let mut c = expand_env(cmd.trim());
@@ -83,7 +139,7 @@ pub fn exe_path(cmd: &str) -> String {
     if let Some(rest) = c.strip_prefix(r"\??\") {
         c = rest.to_string();
     }
-    if c.len() > 12 && c[..12].eq_ignore_ascii_case(r"\SystemRoot\") {
+    if c.get(..12).is_some_and(|p| p.eq_ignore_ascii_case(r"\SystemRoot\")) {
         c = format!(r"{}\{}", windir(), &c[12..]);
     }
     if let Some(rest) = c.strip_prefix('"') {
@@ -93,19 +149,14 @@ pub fn exe_path(cmd: &str) -> String {
             }
         }
     }
-    let lower = c.to_ascii_lowercase();
-    let mut best: Option<usize> = None;
-    for ext in [".exe", ".cmd", ".bat", ".com", ".lnk", ".vbs", ".ps1", ".dll"] {
-        if let Some(i) = lower.find(ext) {
-            let end = i + ext.len();
-            if best.is_none_or(|b| end < b) {
-                best = Some(end);
-            }
+    let p = match exe_ends(&c).as_slice() {
+        [] => c.split(' ').next().unwrap_or("").to_string(),
+        [end] => c[..*end].to_string(),
+        // nhiều chỗ cắt được (vd. thư mục tên "old.bat files"): lấy chỗ đầu tiên có tệp thật; không hỏi ổ mạng
+        ends => {
+            let end = if c.starts_with(r"\\") { None } else { ends.iter().find(|e| Path::new(&c[..**e]).is_file()) };
+            c[..*end.unwrap_or(&ends[0])].to_string()
         }
-    }
-    let p = match best {
-        Some(end) => c[..end].to_string(),
-        None => c.split(' ').next().unwrap_or("").to_string(),
     };
     if !p.is_empty() && !Path::new(&p).is_absolute() {
         let w = windir();
@@ -396,12 +447,26 @@ pub fn log_path() -> Option<PathBuf> {
 
 pub fn log_line(msg: &str) {
     // Mỗi lần ghi mở theo tên; junction bị đổi sau khi xác minh sẽ không được kiểm tra lại.
-    if let Some(d) = log_dir() {
-        let _ = std::fs::create_dir_all(&d);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("log.txt")) {
-            use std::io::Write;
-            let _ = writeln!(f, "{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), msg);
-        }
+    // thư mục người dùng chọn không ghi được (ổ rời đã rút…) -> ghi ở thư mục mặc định để không mất dòng nào
+    let _ = log_dir().is_some_and(|d| append_log(&d, msg)) || data_dir().is_some_and(|d| append_log(&d, msg));
+}
+
+pub(super) fn append_log(dir: &Path, msg: &str) -> bool {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(dir);
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("log.txt"))
+        .and_then(|mut f| writeln!(f, "{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), msg))
+        .is_ok()
+}
+
+/// Cắt chữ dài để hiển thị / gửi cho model (tên giá trị registry có thể dài tới 16.383 ký tự).
+pub fn ellipsis(s: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &s[..i]).into(),
+        None => s.into(),
     }
 }
 
@@ -498,6 +563,50 @@ mod tests {
         assert!(exe_path(r"%windir%\system32\svchost.exe -k netsvcs").to_lowercase().ends_with(r"\system32\svchost.exe"));
         assert!(exe_path(r"\SystemRoot\System32\smss.exe").to_lowercase().ends_with(r"\system32\smss.exe"));
         assert!(exe_path("rundll32.exe foo.dll,Bar").to_lowercase().ends_with(r"\system32\rundll32.exe"));
+        // chữ có dấu ở mọi vị trí, kể cả ngay chỗ so với "\SystemRoot\"
+        for dir in [r"C:\Users\Trần", r"C:\Users\Lê", r"C:\Users\Đức\Ứng dụng", r"D:\Phần mềm", r"D:\Tài liệu", r"D:\Ứng dụng", r"D:\İstanbul"] {
+            let exe = format!(r"{dir}\UniKey\UniKeyNT.exe");
+            assert_eq!(exe_path(&exe), exe);
+            assert_eq!(exe_path(&format!("{exe} -silent")), exe);
+            assert_eq!(exe_path(&format!("\"{exe}\" -silent")), exe);
+        }
+        for i in 0..24 {
+            exe_path(&format!("{}ệ.exe", "a".repeat(i)));
+            exe_path(&format!("\"{}ệ", "a".repeat(i)));
+        }
+        // đuôi tệp nằm giữa tên thư mục
+        assert_eq!(exe_path(r"C:\Program Files\Booking.com\agent.exe /q"), r"C:\Program Files\Booking.com\agent.exe");
+        assert_eq!(exe_path(r"C:\Users\an.company\my.exe-tools\x.bat"), r"C:\Users\an.company\my.exe-tools\x.bat");
+        assert_eq!(exe_path(r"C:\Tools\app.exe C:\Tools\other.exe"), r"C:\Tools\app.exe", "không tệp nào có thật -> chỗ đầu");
+    }
+
+    /// Tên giá trị registry dài tới giới hạn của Windows (16.383 ký tự) đọc được đủ, đúng thứ tự, đúng dữ liệu.
+    #[test]
+    fn long_registry_names_are_read_whole() {
+        // hive riêng trong tệp tạm: không đụng registry của máy
+        let dir = std::env::temp_dir().join(format!("fomeg-reg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let k = winreg::RegKey::load_app_key(dir.join("test.dat"), false).unwrap();
+        let names: Vec<String> = [1, 2_046, 2_047, 2_048, 2_049, 5_000, 16_383].map(|n| "x".repeat(n)).into();
+        for n in &names {
+            k.set_value(n, &format!("giá trị {}", n.len())).unwrap();
+        }
+        k.set_value("to", &"y".repeat(40_000)).unwrap();
+        let (got, skipped) = reg_values_full(&k);
+        assert_eq!((got.len(), skipped), (names.len() + 1, 0));
+        for n in &names {
+            let v = &got.iter().find(|(g, _)| g == n).unwrap().1;
+            assert_eq!(<String as winreg::types::FromRegValue>::from_reg_value(v).unwrap(), format!("giá trị {}", n.len()));
+        }
+        assert_eq!(got.iter().find(|(n, _)| n == "to").unwrap().1.bytes.len(), 80_002);
+        drop(k);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ellipsis_keeps_short_text() {
+        assert_eq!(ellipsis("Tiếng Việt", 10), "Tiếng Việt");
+        assert_eq!(ellipsis("Tiếng Việt", 5), "Tiếng…");
     }
 
     #[test]
@@ -518,3 +627,4 @@ mod tests {
         assert_eq!(system_windows_dir().as_deref(), Some(windir().as_str()));
     }
 }
+

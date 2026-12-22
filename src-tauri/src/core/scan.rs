@@ -20,8 +20,8 @@ pub fn run() -> ScanResult {
     let (reg, fold, task, svc) = std::thread::scope(|s| {
         let reg = s.spawn(|| timed(|| {
             let mut v = Vec::new();
-            registry::scan(&mut v);
-            v
+            let skipped = registry::scan(&mut v);
+            (v, skipped)
         }));
         let fold = s.spawn(|| timed(|| {
             let mut v = Vec::new();
@@ -39,8 +39,11 @@ pub fn run() -> ScanResult {
 
     let mut startup: Vec<Item> = Vec::with_capacity(512);
     match reg {
-        Ok((v, ms)) => {
+        Ok(((v, skipped), ms)) => {
             startup.extend(v);
+            if skipped > 0 {
+                res.warnings.push(tr!("startup.scan.warn_values", n = skipped));
+            }
             res.timings.push(("Registry + MSIX".into(), ms));
         }
         Err(_) => res.warnings.push(tr!("startup.scan.err_registry")),

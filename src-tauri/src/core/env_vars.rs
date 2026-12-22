@@ -132,7 +132,7 @@ fn decode(v: &RegValue) -> Option<Val> {
 fn read_scope(scope: &str) -> Vec<(String, Val)> {
     let Ok((root, sub)) = hive(scope) else { return Vec::new() };
     let Ok(k) = root.open_subkey_with_flags(sub, KEY_READ) else { return Vec::new() };
-    k.enum_values().filter_map(Result::ok).filter(|(n, _)| !n.is_empty()).filter_map(|(n, v)| decode(&v).map(|x| (n, x))).collect()
+    super::util::reg_values(&k).into_iter().filter(|(n, _)| !n.is_empty()).filter_map(|(n, v)| decode(&v).map(|x| (n, x))).collect()
 }
 
 fn read_one(scope: &str, name: &str) -> Option<Val> {
@@ -140,7 +140,10 @@ fn read_one(scope: &str, name: &str) -> Option<Val> {
     root.open_subkey_with_flags(sub, KEY_READ).ok()?.get_raw_value(name).ok().and_then(|v| decode(&v))
 }
 
-/// %TÊN% -> giá trị trong `map` (tên viết hoa); không có thì giữ nguyên như Windows.
+/// %TÊN% -> giá trị trong `map` (tên viết hoa); không có thì giữ nguyên như Windows. Kết quả vượt quá độ dài một biến có thể
+/// có thì cũng giữ nguyên phần đó: vài biến lồng nhau không phình thành hàng GB.
+const MAX_EXPANDED: usize = 64 * 1024;
+
 fn expand(s: &str, map: &HashMap<String, String>) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -150,7 +153,7 @@ fn expand(s: &str, map: &HashMap<String, String>) -> String {
         match after.find('%') {
             Some(b) if b > 0 => {
                 let name = &after[..b];
-                match map.get(&name.to_uppercase()) {
+                match map.get(&name.to_uppercase()).filter(|v| out.len() + v.len() <= MAX_EXPANDED) {
                     Some(v) => out.push_str(v),
                     None => {
                         out.push('%');
@@ -172,7 +175,7 @@ fn expand(s: &str, map: &HashMap<String, String>) -> String {
 
 /// Bảng để mở rộng: môi trường của app, rồi biến hệ thống, rồi biến người dùng (như Windows dựng cho phiên mới).
 fn expand_map(user: &[(String, Val)], system: &[(String, Val)]) -> HashMap<String, String> {
-    let mut map: HashMap<String, String> = std::env::vars().map(|(k, v)| (k.to_uppercase(), v)).collect();
+    let mut map: HashMap<String, String> = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().to_uppercase(), v.to_string_lossy().into_owned())).collect();
     for (n, v) in system.iter().chain(user) {
         let e = if v.expand { expand(&v.value, &map) } else { v.value.clone() };
         map.insert(n.to_uppercase(), e);
@@ -434,6 +437,16 @@ mod tests {
         assert!(is_list("MY_DIRS", r"C:\a;D:\b"));
         assert!(!is_list("PROMPT", "$P$G"));
         assert!(is_secret("OPENAI_API_KEY") && is_secret("GITHUB_TOKEN") && !is_secret("JAVA_HOME"));
+    }
+
+    #[test]
+    fn expansion_has_a_limit() {
+        let mut map = HashMap::from([("A".to_string(), "x".repeat(1000))]);
+        for _ in 0..8 {
+            let v = expand(&"%A%".repeat(100), &map);
+            assert!(v.len() <= MAX_EXPANDED + 300, "{}", v.len());
+            map.insert("A".into(), v);
+        }
     }
 
     #[test]

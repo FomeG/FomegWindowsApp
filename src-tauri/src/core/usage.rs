@@ -87,7 +87,7 @@ fn read() -> Usage {
         u.full = true;
         for sid in k.enum_keys().flatten() {
             let Ok(sk) = k.open_subkey_with_flags(&sid, KEY_READ) else { continue };
-            for (name, val) in sk.enum_values().flatten() {
+            for (name, val) in super::util::reg_values(&sk) {
                 if val.bytes.len() < 8 {
                     continue;
                 }
@@ -126,7 +126,7 @@ fn read() -> Usage {
     if let Ok(ua) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist", KEY_READ) {
         for g in ua.enum_keys().flatten() {
             let Ok(c) = ua.open_subkey_with_flags(format!(r"{g}\Count"), KEY_READ) else { continue };
-            for (name, val) in c.enum_values().flatten() {
+            for (name, val) in super::util::reg_values(&c) {
                 if val.bytes.len() < 68 {
                     continue;
                 }

@@ -70,15 +70,12 @@ fn registry() {
     let Some(new_path) = super::registry::BACKUP_KEY.strip_prefix(r"HKCU\") else { return };
     let Ok((new, _)) = hkcu.create_subkey(new_path) else { return };
     let mut ok = true;
-    for v in old.enum_values() {
-        match v {
-            Ok((name, value)) => {
-                // giá trị trùng tên ở khoá mới (hiếm) -> giữ cái mới
-                if new.get_raw_value(&name).is_err() && new.set_raw_value(&name, &value).is_err() {
-                    ok = false;
-                }
-            }
-            Err(_) => ok = false,
+    let (values, skipped) = util::reg_values_full(&old);
+    ok &= skipped == 0; // có giá trị không đọc được thì giữ lại khoá cũ
+    for (name, value) in values {
+        // giá trị trùng tên ở khoá mới (hiếm) -> giữ cái mới
+        if new.get_raw_value(&name).is_err() && new.set_raw_value(&name, &value).is_err() {
+            ok = false;
         }
     }
     drop(old);
