@@ -4,12 +4,14 @@
 // - xoá vào Thùng rác / xoá vĩnh viễn (SHFileOperationW, có hộp tiến trình của Windows);
 // - hộp chọn thư mục (IFileOpenDialog);
 // - mở chương trình bằng quyền thường khi app đang chạy quyền Admin (nhờ Explorer mở giúp).
-// Menu và hộp chọn phải chạy trên luồng giao diện (STA, sở hữu cửa sổ) – commands.rs gọi qua run_on_main_thread.
+// Menu phải chạy trên luồng giao diện (STA, sở hữu cửa sổ) – commands.rs gọi qua run_on_main_thread. Hộp chọn thư mục có luồng riêng:
+// trong lúc luồng giao diện chờ một hộp thoại, mọi sự kiện của app (số liệu, tiến độ quét, câu trả lời AI) đều đứng lại.
 
 use std::cell::RefCell;
 use crate::tr;
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::core::{Interface, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -304,8 +306,26 @@ fn op_result(code: i32, aborted: bool) -> Result<bool, String> {
     }
 }
 
-/// Hộp chọn thư mục của Windows. None = người dùng huỷ. Gọi trên luồng giao diện.
-pub fn pick_folder(hwnd: HWND) -> Result<Option<String>, String> {
+/// Hộp chọn thư mục của Windows, trên một luồng STA riêng; cửa sổ `owner` bị khoá tới khi hộp đóng, như mọi hộp thoại. Hàm này chờ tới lúc
+/// đó. None = người dùng huỷ, hoặc đang có một hộp khác mở.
+pub fn pick_folder(owner: isize) -> Result<Option<String>, String> {
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    if OPEN.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let picked = std::thread::Builder::new()
+        .name("chon-thu-muc".into())
+        .spawn(move || {
+            let _com = super::icons::Com::initialize();
+            folder_dialog(HWND(owner as *mut c_void))
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|t| t.join().map_err(|_| tr!("du.err.menu_cancelled")));
+    OPEN.store(false, Ordering::SeqCst);
+    picked?
+}
+
+fn folder_dialog(hwnd: HWND) -> Result<Option<String>, String> {
     unsafe {
         let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|e| win_err(&e))?;
         let opts = dlg.GetOptions().map_err(|e| win_err(&e))?;

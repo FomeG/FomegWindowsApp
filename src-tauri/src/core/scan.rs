@@ -4,7 +4,7 @@ use std::time::Instant;
 use crate::tr;
 
 use super::services::{self, SvcInfo};
-use super::util::{cached_ms_paths, cached_publisher, exe_path, is_ms_publisher, publisher};
+use super::util::{cached_ms_paths, cached_publisher, exe_path, is_ms_publisher, on_network, publisher, saved_network_drives};
 use super::{track, trust};
 use super::{folders, is_critical, registry, tasks, Item, ScanResult};
 
@@ -119,9 +119,11 @@ pub fn run() -> ScanResult {
     });
     res.timings.push((tr!("startup.scan.t_publisher"), pub_ms + sign_ms));
 
+    let saved = saved_network_drives();
     for it in startup.iter_mut().chain(services.iter_mut()) {
         if it.kind != "Packaged" {
             it.publisher = publisher(&it.file_path);
+            it.network = on_network(&it.file_path, &saved);
             // Task trong \Microsoft\ đã được đánh dấu is_ms từ trước (chỉ Admin tạo được ở đó).
             it.is_ms = it.is_ms || trust::is_ms(it);
         }
@@ -223,6 +225,7 @@ pub fn refresh_service(name: &str) -> Result<Item, String> {
     let info = services::query_one(name)?;
     let mut it = svc_item(info);
     it.publisher = publisher(&it.file_path);
+    it.network = on_network(&it.file_path, &saved_network_drives());
     it.is_ms = trust::is_ms(&it);
     Ok(it)
 }

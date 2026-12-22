@@ -115,6 +115,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Ổ cắm vào lúc app đang mở có đủ tên và dung lượng.** Ổ USB, thẻ nhớ không cho biết loại thì ghi "–", không còn bị ghi là SSD hay HDD.
 - **Trang Hiệu năng → Mạng ghi tên card thay cho một dãy 17 chữ số.** Trợ lý AI và MCP cũng nhận tên card khi xem lịch sử, và thẻ Mạng ở Tổng quan không còn cắt mất tên kết nối.
 - **Bộ đếm hiệu năng của Windows bị hỏng thì app nói rõ.** GPU và đĩa hiện "–" kèm cách sửa thay vì 0, và app tự thử đọc lại mỗi phút.
+- **Mục khởi động nằm trên máy khác không còn làm trang Khởi động đứng chờ.** Khi máy đó đang tắt, hai trang Khởi động và Dịch vụ từng phải chờ khoảng 8–21 giây mỗi lần đọc. App không đọc tệp trên mạng nữa và ghi "Tệp trên mạng" ở cột Nhà phát hành.
+- **Số liệu vẫn chạy khi hộp chọn thư mục đang mở.** Trước đây biểu đồ, tiến độ quét và câu trả lời của trợ lý AI đứng lại tới khi bạn chọn xong thư mục.
 
 ### Bảo mật
 

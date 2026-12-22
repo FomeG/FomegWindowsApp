@@ -209,6 +209,7 @@ function mk(o) {
     critical: !!o.critical,
     per_user: !!o.per_user,
     shared: o.shared ?? 0,
+    network: /^\\\\/.test(o.file_path ?? ''),
     untracked: o.kind !== 'Svc' && o.kind !== 'Service' && o.kind !== 'Packaged' && !/\\(?!(cmd|powershell|pwsh|rundll32|wscript|cscript|explorer|msiexec)\.exe$)[^\\]+$/i.test(o.file_path ?? ''),
     _mb: o._mb,
     _group: o._group,
@@ -365,6 +366,7 @@ function buildStartup(services) {
     ['CCleaner Smart Cleaning', 'Piriform Software Ltd', 'C:\\Program Files\\CCleaner\\CCleaner64.exe', '/MONITOR', 'lm', 0, 0, 0],
     ['WavesSvc', 'Waves Audio Ltd.', 'C:\\Program Files\\Waves\\MaxxAudio\\WavesSvc64.exe', '-Jack', 'lm', 1, 1, 12],
     ['Docker Desktop', 'Docker Inc.', 'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe', '-Autostart', 'cu', 1, 1, 2150],
+    ['NAS Backup', '', '\\\\nas\\tools\\NasBackup.exe', '/tray', 'cu', 1, 0, 0],
   ];
   for (const [name, pub, exe, args, hive, on, run, mb] of runs) {
     const key = hive === 'cu' ? HKCU_RUN : hive === 'lm' ? HKLM_RUN : HKLM_RUN32;

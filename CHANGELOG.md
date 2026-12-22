@@ -115,6 +115,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **A drive plugged in while the app is open shows its name and size.** USB drives and memory cards that do not tell their type show "–", no longer SSD or HDD.
 - **Performance → Network shows the adapter name instead of a 17-digit number.** The AI assistant and MCP also get the name when they look at the history, and the Network card on the Overview no longer cuts off the connection name.
 - **The app says so when Windows performance counters are damaged.** GPU and disk show "–" with a way to repair them instead of 0, and the app tries again every minute.
+- **A startup item on another PC no longer keeps the Startup page waiting.** With that PC switched off, the Startup and Services pages used to wait about 8–21 seconds every time they were read. The app no longer reads files on the network and shows "File on the network" in the Publisher column.
+- **Numbers keep moving while the folder picker is open.** Charts, scan progress and the AI assistant's answer used to stand still until you had chosen a folder.
 
 ### Security
 

@@ -446,7 +446,7 @@ impl<'a> Toolbox<'a> {
         let mut s = format!("{} mục khởi động ({on} đang bật){}. Cột: tên · bật/tắt · nguồn · nhà phát hành · lệnh · chạy lần cuối (Windows ghi nhận)\n", list.len(), if ms { "" } else { ", không tính mục của Microsoft" });
         for x in list.iter().take(120) {
             let own = if crate::core::autostart::is_own(x) { " · mục chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
-            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
+            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, maker(x), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
         }
         Ok(s)
     }
@@ -467,7 +467,7 @@ impl<'a> Toolbox<'a> {
         let u = crate::core::usage::get();
         let mut s = format!("{} dịch vụ. Cột: tên hiển thị (tên dịch vụ) · trạng thái · kiểu khởi động · PID · tài khoản · nhà phát hành · chạy lần cuối (chỉ dịch vụ có exe riêng)\n", list.len());
         for x in list.iter().take(limit) {
-            let _ = writeln!(s, "{} ({}) · {} · {} · {} · {} · {}{} · {}", x.name, x.key1, x.state, x.start_type, x.pid, or_dash(&x.account), or_dash(&x.publisher), if x.critical { " · QUAN TRỌNG" } else { "" }, last_run(&u, &x.file_path));
+            let _ = writeln!(s, "{} ({}) · {} · {} · {} · {} · {}{} · {}", x.name, x.key1, x.state, x.start_type, x.pid, or_dash(&x.account), maker(x), if x.critical { " · QUAN TRỌNG" } else { "" }, last_run(&u, &x.file_path));
         }
         if list.len() > limit {
             let _ = writeln!(s, "… và {} dịch vụ nữa (lọc theo tên để xem)", list.len() - limit);
@@ -492,7 +492,7 @@ impl<'a> Toolbox<'a> {
             let _ = writeln!(s, "Mô tả: {}", x.description);
         }
         let _ = writeln!(s, "Trạng thái: {} · kiểu khởi động: {} · tài khoản: {}", x.state, x.start_type, or_dash(&x.account));
-        let _ = writeln!(s, "Nhà phát hành: {}{}", or_dash(&x.publisher), if x.is_ms { " (Microsoft)" } else { "" });
+        let _ = writeln!(s, "Nhà phát hành: {}{}", maker(&x), if x.is_ms { " (Microsoft)" } else { "" });
         let _ = writeln!(s, "Chạy lần cuối: {}", last_run(&crate::core::usage::get(), &x.file_path));
         let _ = writeln!(s, "Lệnh: {}", if self.command_lines { secrets::redact(&x.command) } else { x.file_path.clone() });
         if x.per_user {
@@ -664,6 +664,11 @@ fn pct(a: u64, b: u64) -> f64 {
 
 fn yes(b: bool) -> &'static str {
     if b { "có" } else { "không" }
+}
+
+/// Nhà phát hành của mục khởi động / dịch vụ.
+fn maker(x: &Item) -> &str {
+    if x.network && x.publisher.is_empty() { "chưa đọc (tệp nằm trên mạng)" } else { or_dash(&x.publisher) }
 }
 
 fn or_dash(s: &str) -> &str {

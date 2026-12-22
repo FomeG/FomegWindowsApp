@@ -122,6 +122,8 @@ export default {
   'startup.insp.not_running': 'Not running',
   'startup.insp.unknown': 'Unknown',
   'startup.insp.unknown_tip': "This item runs through a Windows program (cmd, PowerShell, rundll32…) or names no file, so the app can't tell whether it is running.",
+  'startup.network': 'File on the network',
+  'startup.network_tip': "The file is on another PC or a network drive. The app doesn't read its publisher and icon, because that takes very long while the other PC is off.",
   'startup.insp.chart_label': 'RAM, 2 minutes',
   'startup.insp.ram_only': "Only RAM is tracked: startup items and services aren't always running.",
   'startup.insp.show_process': 'Show in Processes (PID {pid})',

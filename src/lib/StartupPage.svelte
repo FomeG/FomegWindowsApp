@@ -209,7 +209,7 @@
       {:else if key === 'source'}
         <span class="ellipsis" title={it.source}>{KIND_LABELS[it.kind] || it.source}</span>
       {:else if key === 'publisher'}
-        <span class="ellipsis" class:muted={!it.publisher} title={it.publisher}>{it.publisher || '—'}</span>
+        <span class="ellipsis" class:muted={!it.publisher} title={it.network ? t('startup.network_tip') : it.publisher}>{it.publisher || (it.network ? t('startup.network') : '—')}</span>
       {:else if key === 'ram'}
         <RamCell id={it.id} shared={it.shared} />
       {:else if key === 'command'}

@@ -400,10 +400,13 @@ pub async fn set_log_dir(dir: Option<String>) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub fn set_restart_apps(on: bool) -> Result<(), String> {
-    registry::set_restart_apps(on)?;
-    util::log_line(&format!("Restart apps = {on}"));
-    Ok(())
+pub async fn set_restart_apps(on: bool) -> Result<(), String> {
+    blocking(move || {
+        registry::set_restart_apps(on)?;
+        util::log_line(&format!("Restart apps = {on}"));
+        Ok(())
+    })
+    .await?
 }
 
 /// MCP server chỉ đọc cho coding agent: đường dẫn `fomeg-windows-app-mcp.exe` và có sẵn chưa.
@@ -868,8 +871,25 @@ pub struct DiskAsk {
     focus: Option<String>,
 }
 
+/// Giữ lượt trả lời của một cuộc trò chuyện (mỗi cuộc một lượt); cờ trả về được bật khi người dùng bấm Dừng.
+fn begin_turn(st: &AppState, chat_id: &str) -> Result<Arc<AtomicBool>, String> {
+    let mut m = st.ai_cancel.lock().map_err(|e| e.to_string())?;
+    if m.contains_key(chat_id) {
+        return Err(tr!("ai.err.busy"));
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    m.insert(chat_id.to_owned(), cancel.clone());
+    Ok(cancel)
+}
+
+fn end_turn(st: &AppState, chat_id: &str) {
+    if let Ok(mut m) = st.ai_cancel.lock() {
+        m.remove(chat_id);
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
-pub fn ai_send(
+pub async fn ai_send(
     app: AppHandle,
     state: St<'_>,
     chat_id: String,
@@ -879,16 +899,17 @@ pub fn ai_send(
     cleanup: Option<bool>,
 ) -> Result<(), String> {
     let st = state.inner().clone();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let config;
-    {
-        let mut m = st.ai_cancel.lock().map_err(|e| e.to_string())?;
-        if m.contains_key(&chat_id) {
-            return Err(tr!("ai.err.busy"));
+    // giữ lượt TRƯỚC khi đọc cấu hình: bấm Dừng ngay sau khi gửi vẫn tìm thấy lượt này
+    let cancel = begin_turn(&st, &chat_id)?;
+    // trợ lý hay hỏi số liệu đang chạy: từ mẫu kế tiếp monitor giữ sẵn, công cụ khỏi phải tự đo
+    st.want_live();
+    let config = match blocking(|| ai::load_config()?.prepare_send()).await.and_then(|c| c) {
+        Ok(c) => c,
+        Err(e) => {
+            end_turn(&st, &chat_id);
+            return Err(e);
         }
-        config = ai::load_config()?.prepare_send()?;
-        m.insert(chat_id.clone(), cancel.clone());
-    }
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let context = if config.include_context() {
             st.context_text()
@@ -936,9 +957,7 @@ pub fn ai_send(
         let mut run = |name: &str, args: &serde_json::Value| toolbox.run(name, args);
         let kit = ai::ToolKit { defs, run: &mut run, label: crate::core::agent_tools::label };
         st.chats.send(config, &chat_id, &text, context, &blocks, Some(kit), &cancel, &emit);
-        if let Ok(mut m) = st.ai_cancel.lock() {
-            m.remove(&chat_id);
-        }
+        end_turn(&st, &chat_id);
         if let Some(e) = terminal.into_inner().ok().flatten() {
             let _ = app.emit("ai", e);
         }
@@ -1446,7 +1465,7 @@ fn main_hwnd(window: &tauri::WebviewWindow) -> Result<isize, String> {
     window.hwnd().map(|h| h.0 as isize).map_err(|e| tr!("app.err.no_window", e = e))
 }
 
-/// Chạy `f(hwnd)` trên luồng giao diện (menu / hộp thoại của Windows cần luồng sở hữu cửa sổ).
+/// Chạy `f(hwnd)` trên luồng giao diện (menu của Windows cần luồng sở hữu cửa sổ).
 async fn on_ui<T: Send + 'static>(window: tauri::WebviewWindow, f: impl FnOnce(windows::Win32::Foundation::HWND) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let hwnd = main_hwnd(&window)?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1490,7 +1509,8 @@ pub async fn du_menu(window: tauri::WebviewWindow, state: St<'_>, path: String, 
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
-    on_ui(window, shell::pick_folder).await
+    let owner = main_hwnd(&window)?;
+    blocking(move || shell::pick_folder(owner)).await?
 }
 
 // ---------------- Biến môi trường ----------------
@@ -1668,6 +1688,19 @@ mod tests {
         while !s.is_done() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+
+    /// Lượt của một cuộc được giữ ngay khi gửi: gửi chồng thì báo bận, bấm Dừng trước khi đọc xong cấu hình vẫn có tác dụng.
+    #[test]
+    fn a_chat_has_one_turn_and_stop_works_at_once() {
+        let st = AppState::new();
+        let turn = begin_turn(&st, "a").unwrap();
+        assert!(begin_turn(&st, "a").is_err());
+        let other = begin_turn(&st, "b").unwrap();
+        st.ai_cancel.lock().unwrap()["a"].store(true, Ordering::SeqCst);
+        assert!(turn.load(Ordering::SeqCst) && !other.load(Ordering::SeqCst));
+        end_turn(&st, "a");
+        assert!(!begin_turn(&st, "a").unwrap().load(Ordering::SeqCst), "lượt mới không mang cờ cũ");
     }
 
     /// Thư mục gõ sai không làm mất kết quả đang hiện; lần bắt đầu cũ xong sau thì bị bỏ, không đè lên lần mới hơn.

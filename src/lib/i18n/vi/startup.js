@@ -114,6 +114,8 @@ export default {
   'startup.insp.not_running': 'Không chạy',
   'startup.insp.unknown': 'Không rõ',
   'startup.insp.unknown_tip': 'Mục này chạy qua một chương trình của Windows (cmd, PowerShell, rundll32…) hoặc không ghi tệp chạy, nên app không biết nó có đang chạy không.',
+  'startup.network': 'Tệp trên mạng',
+  'startup.network_tip': 'Tệp nằm trên máy khác hoặc ổ mạng. App không đọc nhà phát hành và biểu tượng của nó, vì khi máy đó tắt thì phải chờ rất lâu.',
   'startup.insp.chart_label': 'RAM 2 phút',
   'startup.insp.ram_only': 'Chỉ theo dõi RAM: mục khởi động / dịch vụ không phải lúc nào cũng chạy.',
   'startup.insp.show_process': 'Xem trong Tiến trình (PID {pid})',

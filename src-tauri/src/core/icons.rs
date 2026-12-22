@@ -28,6 +28,10 @@ static CACHE: LazyLock<Mutex<HashMap<String, Option<String>>>> =
 
 /// Lấy PNG 32 × 32. Ghi nhớ kết quả theo đường dẫn viết thường, kể cả khi thiếu icon.
 pub fn icon_data_url(path: &str) -> Option<String> {
+    // tệp trên mạng: giao diện dùng biểu tượng chung, không chờ một máy chủ có thể đang tắt
+    if super::util::on_network(path, &[]) {
+        return None;
+    }
     let key = path.to_lowercase();
     if let Some(cached) = CACHE.lock().ok()?.get(&key).cloned() {
         return cached;

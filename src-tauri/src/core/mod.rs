@@ -84,6 +84,8 @@ pub struct Item {
     pub shared: u32,
     /// Mục khởi động không gắn được với tiến trình nào (chạy qua cmd, rundll32… hoặc không có tệp): không biết nó có đang chạy không
     pub untracked: bool,
+    /// Tệp chạy nằm trên máy khác hay ổ mạng: app không đọc nó (máy đó đang tắt thì mỗi lần đọc chờ khoảng 20 giây), nên không có nhà phát hành
+    pub network: bool,
 }
 
 impl Item {

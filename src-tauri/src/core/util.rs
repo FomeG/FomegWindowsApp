@@ -179,7 +179,7 @@ pub fn exe_path(cmd: &str) -> String {
         [end] => c[..*end].to_string(),
         // nhiều chỗ cắt được (vd. thư mục tên "old.bat files"): lấy chỗ đầu tiên có tệp thật; không hỏi ổ mạng
         ends => {
-            let end = if c.starts_with(r"\\") { None } else { ends.iter().find(|e| Path::new(&c[..**e]).is_file()) };
+            let end = if on_local_drive(&c) { ends.iter().find(|e| Path::new(&c[..**e]).is_file()) } else { None };
             c[..*end.unwrap_or(&ends[0])].to_string()
         }
     };
@@ -217,7 +217,11 @@ static PUB_CACHE: LazyLock<Mutex<PubCache>> = LazyLock::new(|| {
     Mutex::new(PubCache { map, dirty: false })
 });
 
+/// Lúc sửa + kích thước của tệp. None cả khi tệp nằm trên mạng: không hỏi, máy chủ đang tắt thì mỗi lần hỏi chờ khoảng 20 giây.
 pub(super) fn stamp(path: &str) -> Option<(u64, u64)> {
+    if !on_local_drive(path) {
+        return None;
+    }
     let md = std::fs::metadata(path).ok()?;
     let m = md.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     Some((m, md.len()))
@@ -235,9 +239,9 @@ pub fn cached_ms_paths() -> Vec<String> {
     PUB_CACHE.lock().map(|c| c.map.iter().filter(|(_, e)| is_ms_publisher(&e.c)).map(|(p, _)| p.clone()).collect()).unwrap_or_default()
 }
 
-/// Đọc CompanyName từ version resource của file (có cache).
+/// Đọc CompanyName từ version resource của file (có cache). Trống khi tệp nằm trên mạng (`Item.network` cho biết vì sao).
 pub fn publisher(path: &str) -> String {
-    if path.is_empty() {
+    if !on_local_drive(path) {
         return String::new();
     }
     if let Some(v) = cached_publisher(path) {
@@ -718,10 +722,27 @@ pub fn drive_is_network(letter: char) -> Option<bool> {
     Some(["lanmanredirector", r"\device\mup", "webdavredirector", "rdpdr", r"\??\unc\"].iter().any(|k| t.contains(k)))
 }
 
+/// Chữ ổ của một đường dẫn đầy đủ (`C:\…`, `\\?\C:\…`).
+fn drive_of(p: &str) -> Option<char> {
+    let p = p.strip_prefix(r"\\?\").unwrap_or(p);
+    p.chars().next().filter(|c| c.is_ascii_alphabetic() && p.get(1..3) == Some(r":\"))
+}
+
 /// Đường dẫn nằm trên ổ của chính máy này (không phải `\\máy\…`, ổ mạng, chữ cái không có ổ). Hỏi TRƯỚC mọi lệnh đọc đĩa với đường dẫn
 /// do nơi khác khai: một ổ mạng mất kết nối treo hàng chục giây.
 pub fn on_local_drive(p: &str) -> bool {
-    p.get(1..3) == Some(r":\") && p.chars().next().is_some_and(|c| drive_is_network(c) == Some(false))
+    drive_of(p).is_some_and(|c| drive_is_network(c) == Some(false))
+}
+
+/// Đường dẫn nằm trên mạng: `\\máy\…`, chữ của một ổ mạng, hoặc ổ mạng đã nhớ mà phiên này không thấy (`saved_network_drives`).
+pub fn on_network(p: &str, saved: &[(char, String)]) -> bool {
+    match drive_of(p) {
+        Some(c) => drive_is_network(c).unwrap_or_else(|| saved.iter().any(|(s, _)| s.eq_ignore_ascii_case(&c))),
+        None => match p.strip_prefix(r"\\?\") {
+            Some(rest) => rest.get(..4).is_some_and(|u| u.eq_ignore_ascii_case(r"UNC\")),
+            None => p.starts_with(r"\\") && !p.starts_with(r"\\."),
+        },
+    }
 }
 
 /// Tên tài khoản của một SID dạng chuỗi; không tra được thì trả chính SID.
@@ -854,6 +875,29 @@ mod tests {
         assert_eq!(exe_path(r"C:\Program Files\Booking.com\agent.exe /q"), r"C:\Program Files\Booking.com\agent.exe");
         assert_eq!(exe_path(r"C:\Users\an.company\my.exe-tools\x.bat"), r"C:\Users\an.company\my.exe-tools\x.bat");
         assert_eq!(exe_path(r"C:\Tools\app.exe C:\Tools\other.exe"), r"C:\Tools\app.exe", "không tệp nào có thật -> chỗ đầu");
+    }
+
+    /// Tệp trên mạng không bao giờ được hỏi (tên máy không có thật ở đây mà bị hỏi là mất hàng chục giây).
+    #[test]
+    fn files_on_the_network_are_never_touched() {
+        let t = std::time::Instant::now();
+        let sys = std::env::var("SystemDrive").unwrap();
+        let free = ('D'..='Z').rev().find(|&l| drive_is_network(l).is_none()).unwrap();
+        let saved = [(free, r"\\may-khong-co-that\chung".to_owned())];
+        let (cmd, far) = (format!(r"{sys}\Windows\System32\cmd.exe"), r"\\may-khong-co-that\chung\app.exe");
+        for p in [far.to_owned(), r"\\?\UNC\may-khong-co-that\chung\app.exe".into(), format!(r"{free}:\app.exe")] {
+            assert!(on_network(&p, &saved) && !on_local_drive(&p), "{p}");
+            assert_eq!((stamp(&p), publisher(&p), super::super::icons::icon_data_url(&p)), (None, String::new(), None), "{p}");
+            assert!(!super::super::trust::ms_file(&p));
+        }
+        for p in [cmd.clone(), format!(r"\\?\{cmd}")] {
+            assert!(on_local_drive(&p) && !on_network(&p, &saved) && stamp(&p).is_some() && !publisher(&p).is_empty(), "{p}");
+        }
+        for p in ["", "app.exe", r"\\.\pipe\x", r"\\?\Volume{0}\x", &format!(r"{free}:\app.exe")] {
+            assert!(!on_network(p, &[]) && !on_local_drive(p), "{p}");
+        }
+        assert_eq!(exe_path(&format!(r"{far} \\may-khong-co-that\chung\b.exe")), far);
+        assert!(t.elapsed().as_secs() < 3, "{:?}", t.elapsed());
     }
 
     /// Tên giá trị registry dài tới giới hạn của Windows (16.383 ký tự) đọc được đủ, đúng thứ tự, đúng dữ liệu.

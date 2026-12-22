@@ -182,7 +182,7 @@
       {:else if key === 'account'}
         <span class="ellipsis muted" title={s.account}>{acct(s.account)}</span>
       {:else if key === 'publisher'}
-        <span class="ellipsis" class:muted={!s.publisher} title={s.publisher}>{s.publisher || '—'}</span>
+        <span class="ellipsis" class:muted={!s.publisher} title={s.network ? t('startup.network_tip') : s.publisher}>{s.publisher || (s.network ? t('startup.network') : '—')}</span>
       {:else if key === 'ram'}
         <RamCell id={s.id} shared={s.shared} />
       {:else if key === 'command'}
