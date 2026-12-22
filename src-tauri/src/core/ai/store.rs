@@ -6,7 +6,8 @@
 // Không có tệp chỉ mục: danh sách giải mã ≤ 20 tệp một lần mỗi lần chạy rồi giữ trong bộ nhớ, chính các lần lưu / xoá
 // của app cập nhật nó (app là nơi ghi duy nhất).
 //
-// Bản lưu KHÔNG BAO GIỜ có khối thinking / redacted_thinking: Anthropic gắn mỗi khối với đúng model và phần đầu cuộc
+// Bản lưu KHÔNG BAO GIỜ có phần suy luận: khối thinking / redacted_thinking của Claude, và phần suy luận hay chữ ký của máy
+// chủ OpenAI-compatible (`reasoning_content`, `extra_content`…). Anthropic gắn mỗi khối với đúng model và phần đầu cuộc
 // trò chuyện, nên cập nhật app (đổi SYSTEM / mô tả tool), đổi ngôn ngữ hay chính việc cắt bớt ở đây sẽ làm chúng hỏng;
 // bỏ HẾT thì các khối sau vẫn hợp lệ. Chỉ KEEP_FULL lượt cuối giữ kết quả tool, khối dữ liệu trang và anthropic_raw
 // (sau khi khởi động lại cache prompt nguội, cả lịch sử bị tính tiền đủ ở câu hỏi kế tiếp); JSON quá MAX_CHAT_BYTES thì
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use windows::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_INVALID_PARAMETER};
 
+use super::wire::{answer_blocks, strip_exchange};
 use super::{HistoryTurn, ToolStep, UserMessage};
 use crate::core::user_rights;
 use crate::tr;
@@ -116,6 +118,8 @@ pub(super) enum MsgView {
         tools: Vec<ToolStep>,
         /// lúc trả lời xong (ms), 0 = không rõ
         at: u64,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        no_lookups: bool,
     },
     Error {
         text: String,
@@ -760,30 +764,6 @@ fn json_len<T: Serialize>(value: &T) -> usize {
     count.0
 }
 
-fn is_thinking(block: &Value) -> bool {
-    matches!(block["type"].as_str(), Some("thinking" | "redacted_thinking"))
-}
-
-/// Tin nhắn tool của một lượt, bỏ mọi khối thinking trong tin nhắn của model.
-fn strip_exchange(messages: &[Value]) -> Vec<Value> {
-    let mut out = messages.to_vec();
-    for message in &mut out {
-        if message["role"] == "assistant" {
-            if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
-                blocks.retain(|b| !is_thinking(b));
-            }
-        }
-    }
-    out
-}
-
-/// anthropic_raw bỏ thinking; None nếu không còn khối text / tool_use (khi đó gửi lại chuỗi `assistant`).
-fn strip_raw(raw: &[Value]) -> Option<Vec<Value>> {
-    let kept: Vec<Value> = raw.iter().filter(|b| !is_thinking(b)).cloned().collect();
-    kept.iter()
-        .any(|b| matches!(b["type"].as_str(), Some("text" | "tool_use")))
-        .then_some(kept)
-}
 
 /// Bỏ phần nặng của một lượt: chỉ còn câu hỏi + câu trả lời đầy đủ (mọi vòng).
 fn lighten(turn: &mut HistoryTurn) {
@@ -811,11 +791,11 @@ fn disk_copy(history: &[HistoryTurn]) -> (Vec<HistoryTurn>, u32) {
             .filter(|_| full)
             .map(|(provider, messages)| (*provider, strip_exchange(messages)));
         let anthropic_raw = if exchange.is_some() {
-            turn.anthropic_raw.as_deref().and_then(strip_raw)
+            turn.anthropic_raw.as_deref().and_then(|raw| answer_blocks(raw, false))
         } else {
             None
         };
-        if turn.assistant.is_empty() && anthropic_raw.is_none() {
+        if turn.assistant.trim().is_empty() && anthropic_raw.is_none() {
             continue;
         }
         turns.push(HistoryTurn {
@@ -827,7 +807,12 @@ fn disk_copy(history: &[HistoryTurn]) -> (Vec<HistoryTurn>, u32) {
             assistant: turn.assistant.clone(),
             anthropic_raw,
             exchange,
+            server: turn.server.clone(),
+            reasoning: serde_json::Map::new(),
+            frame: None,
             stop_reason: turn.stop_reason.clone(),
+            refusal: turn.refusal.clone(),
+            no_lookups: turn.no_lookups,
             usage: turn.usage.clone(),
             steps: turn.steps.clone(),
             at_ms: turn.at_ms,
@@ -876,18 +861,20 @@ pub(super) fn messages(turns: &[HistoryTurn]) -> Vec<MsgView> {
             ports: has("ports"),
             cleanup: has("cleanup"),
         });
-        if !turn.assistant.is_empty() || !turn.steps.is_empty() {
+        // câu trả lời trống vẫn có tin nhắn (giao diện nói rõ), trừ lượt bị từ chối: chỉ có dòng lỗi
+        if !turn.assistant.is_empty() || !turn.steps.is_empty() || !turn.refused() {
             out.push(MsgView::Assistant {
                 text: turn.assistant.clone(),
                 stop: turn.stop_reason.clone(),
                 usage: turn.usage.clone(),
                 tools: turn.steps.clone(),
                 at: turn.at_ms,
+                no_lookups: turn.no_lookups,
             });
         }
-        if turn.stop_reason == "refusal" {
+        if turn.refused() {
             out.push(MsgView::Error {
-                text: tr!("ai.err.refused"),
+                text: turn.refusal_text(),
             });
         }
     }
@@ -958,7 +945,12 @@ mod tests {
                     json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": "x".repeat(tool_chars), "is_error": false}]}),
                 ],
             )),
+            server: "https://api.anthropic.com/v1".into(),
+            reasoning: serde_json::Map::new(),
+            frame: None,
             stop_reason: "end_turn".into(),
+            refusal: String::new(),
+            no_lookups: false,
             usage: json!({"input_tokens": 10, "output_tokens": 5}),
             steps: vec![ToolStep {
                 id: "tu_1".into(),
@@ -1038,6 +1030,35 @@ mod tests {
         }
         // bản trong RAM không bị đụng tới
         assert_eq!(serde_json::to_string(&history).unwrap(), before);
+    }
+
+    /// Phần suy luận và chữ ký của máy chủ OpenAI-compatible không bao giờ xuống đĩa; phần chuẩn của lời gọi tool thì còn.
+    #[test]
+    fn disk_copy_removes_reasoning_of_compatible_servers() {
+        let mut t = turn("câu", 10);
+        t.anthropic_raw = None;
+        t.server = "https://may-chu.example/v1".into();
+        t.reasoning.insert("reasoning_content".into(), json!("BÍ-MẬT-1"));
+        t.exchange = Some((
+            Provider::Custom,
+            vec![
+                json!({"role": "assistant", "content": null, "reasoning_content": "BÍ-MẬT-2", "reasoning": "BÍ-MẬT-3", "reasoning_details": [{"text": "BÍ-MẬT-4"}],
+                    "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "services", "arguments": "{}"}, "extra_content": {"google": {"thought_signature": "BÍ-MẬT-5"}}}]}),
+                json!({"role": "tool", "tool_call_id": "c1", "content": "kết quả"}),
+            ],
+        ));
+        let (copy, _) = disk_copy(std::slice::from_ref(&t));
+        let saved = serde_json::to_string(&copy).unwrap();
+        assert!(!saved.contains("BÍ-MẬT"), "{saved}");
+        let (_, messages) = copy[0].exchange.as_ref().unwrap();
+        assert_eq!(
+            messages[0],
+            json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "services", "arguments": "{}"}}]})
+        );
+        assert_eq!(messages[1]["content"], "kết quả");
+        assert_eq!(copy[0].server, t.server);
+        // kể cả khi ghi thẳng một lượt trong RAM
+        assert!(!serde_json::to_string(&t).unwrap().contains("BÍ-MẬT-1"));
     }
 
     #[test]
@@ -1390,6 +1411,7 @@ mod tests {
         first.user.blocks = vec!["disk_scan".into(), "cleanup".into(), "resumed_chat".into()];
         let mut refused = turn("bị từ chối", 0);
         refused.stop_reason = "refusal".into();
+        refused.refusal = "Vì lý do an toàn.".into();
         let mut empty = turn("trống", 0);
         empty.assistant.clear();
         empty.steps.clear();
@@ -1404,8 +1426,9 @@ mod tests {
             json!([{"id": "tu_1", "name": "process_tree", "label": "cây tiến trình", "args": {"pid": 42}, "done": true, "ok": true, "chars": 5}])
         );
         assert_eq!(msgs[3]["role"], "assistant");
-        assert_eq!(msgs[4], json!({"role": "error", "text": "Claude từ chối trả lời yêu cầu này."}));
+        assert_eq!(msgs[4], json!({"role": "error", "text": "Claude từ chối trả lời yêu cầu này. Vì lý do an toàn."}));
         assert_eq!(msgs[5]["role"], "user");
-        assert_eq!(msgs.as_array().unwrap().len(), 6);
+        assert_eq!((&msgs[6]["role"], &msgs[6]["text"]), (&json!("assistant"), &json!(""))); // giao diện: "không có câu trả lời"
+        assert_eq!(msgs.as_array().unwrap().len(), 7);
     }
 }

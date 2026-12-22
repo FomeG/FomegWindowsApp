@@ -117,6 +117,12 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The app says so when Windows performance counters are damaged.** GPU and disk show "–" with a way to repair them instead of 0, and the app tries again every minute.
 - **A startup item on another PC no longer keeps the Startup page waiting.** With that PC switched off, the Startup and Services pages used to wait about 8–21 seconds every time they were read. The app no longer reads files on the network and shows "File on the network" in the Publisher column.
 - **Numbers keep moving while the folder picker is open.** Charts, scan progress and the AI assistant's answer used to stand still until you had chosen a folder.
+- **The AI assistant can look things up on the PC with DeepSeek, Gemini and OpenRouter.** Every question that needed a look-up used to end in an HTTP 400 error. If the server still refuses look-ups, the assistant answers with what it has and says so.
+- **A refused question or an empty answer no longer spoils the whole chat.** Later questions used to be refused too, or failed with HTTP 400, until you started a new chat. When Claude refuses, the app also shows the reason.
+- **Changing the language, or turning "Let the assistant look things up" on or off, in the middle of a chat with Claude no longer makes every later question fail with HTTP 400.**
+- **When the AI server is overloaded or the connection drops for a moment, the assistant tries again by itself, at most twice.** The chat shows "trying again", and what was already looked up is kept. An account without credit now gets its own message instead of "try again in a few minutes".
+- **Claude Opus 5.6, Sonnet 5.6 and Fable 5 also switch to a fallback model when they refuse by mistake.** The list of Claude models no longer stops after the first 20.
+- **A complete answer from a custom server is no longer dropped because its end marker is missing.** When a server reports an error, its reason is shown for more kinds of servers.
 
 ### Security
 

@@ -87,6 +87,9 @@ ai.err.not_found:
 ai.err.rate_limited:
   vi: 'Bị giới hạn tốc độ, thử lại sau ít phút.'
   en: 'Rate limited. Try again in a few minutes.'
+ai.err.spend_limit:
+  vi: 'Tài khoản %{provider} đã hết tiền hoặc chạm hạn mức chi tiêu. Hãy kiểm tra phần thanh toán trên trang của nhà cung cấp.'
+  en: 'The %{provider} account is out of credit or has reached its spending limit. Check billing on the provider’s website.'
 ai.err.overloaded:
   vi: 'Máy chủ %{provider} đang quá tải/lỗi, thử lại sau.'
   en: 'The %{provider} server is overloaded or failing. Try again later.'

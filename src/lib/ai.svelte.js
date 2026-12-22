@@ -40,7 +40,8 @@ class Ai {
   saveStatus = $state(null);
   modelLists = $state({});
   chatId = $state(newChatId());
-  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, stop?, at? } – at = lúc trả lời xong (ms, 0 = không rõ) */
+  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, retrying?, stop?, no_lookups?, at? } – at = lúc trả lời xong
+   *  (ms, 0 = không rõ); retrying = máy chủ báo lỗi tạm thời, đang chờ gửi lại; no_lookups = máy chủ không nhận tra cứu */
   msgs = $state([]);
   busy = $state(false); // đang chờ / đang stream
   draft = $state('');
@@ -361,6 +362,7 @@ class Ai {
     const m = this.#cur;
     // mọi sự kiện khác chữ: đưa chữ đang chờ vào tin nhắn trước, để thứ tự hiển thị đúng
     if (e.kind !== 'delta') this.#flush();
+    if (m && !!m.retrying !== (e.kind === 'retry')) m.retrying = e.kind === 'retry';
     switch (e.kind) {
       case 'thinking':
         if (m) m.thinking = true;
@@ -390,6 +392,7 @@ class Ai {
           this.#end(m);
           m.stop = e.stop_reason;
           m.usage = e.usage || null;
+          m.no_lookups = !!e.no_lookups;
           if (!m.text && e.stop_reason === 'cancelled') m.text = t('ai.stopped');
         }
         if (e.stop_reason !== 'cancelled' && this.#diskPending) {
@@ -432,6 +435,7 @@ class Ai {
   #end(m) {
     m.streaming = false;
     m.thinking = false;
+    m.retrying = false;
     m.at = Date.now();
   }
 

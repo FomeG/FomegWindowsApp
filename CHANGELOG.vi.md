@@ -117,6 +117,12 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Bộ đếm hiệu năng của Windows bị hỏng thì app nói rõ.** GPU và đĩa hiện "–" kèm cách sửa thay vì 0, và app tự thử đọc lại mỗi phút.
 - **Mục khởi động nằm trên máy khác không còn làm trang Khởi động đứng chờ.** Khi máy đó đang tắt, hai trang Khởi động và Dịch vụ từng phải chờ khoảng 8–21 giây mỗi lần đọc. App không đọc tệp trên mạng nữa và ghi "Tệp trên mạng" ở cột Nhà phát hành.
 - **Số liệu vẫn chạy khi hộp chọn thư mục đang mở.** Trước đây biểu đồ, tiến độ quét và câu trả lời của trợ lý AI đứng lại tới khi bạn chọn xong thư mục.
+- **Trợ lý AI tra cứu máy được khi dùng DeepSeek, Gemini hay OpenRouter.** Trước đây câu hỏi nào cần tra cứu cũng kết thúc bằng lỗi HTTP 400. Máy chủ vẫn không nhận tra cứu thì trợ lý trả lời với những gì đã có và nói rõ điều đó.
+- **Một câu bị từ chối hoặc không có câu trả lời không còn làm hỏng cả cuộc trò chuyện.** Trước đây các câu hỏi sau cũng bị từ chối hoặc báo lỗi HTTP 400 tới khi bạn mở cuộc mới. Khi Claude từ chối, app hiện cả lý do.
+- **Đổi ngôn ngữ, hoặc bật / tắt "Cho trợ lý tự tra cứu máy", giữa cuộc trò chuyện với Claude không còn gây lỗi HTTP 400 ở mọi câu sau.**
+- **Máy chủ AI quá tải hay rớt mạng trong chốc lát thì trợ lý tự thử lại tối đa hai lần.** Khung trò chuyện hiện "đang thử lại", và những gì đã tra cứu không bị mất. Hết tiền trong tài khoản thì báo riêng, không còn bảo thử lại sau ít phút.
+- **Claude Opus 5.6, Sonnet 5.6 và Fable 5 cũng được chuyển sang model dự phòng khi từ chối nhầm.** Danh sách model của Claude không còn dừng ở 20 model đầu.
+- **Câu trả lời đã đủ từ máy chủ tuỳ chỉnh không còn bị bỏ vì thiếu dấu kết thúc.** Khi máy chủ báo lỗi, lý do của nó cũng hiện ra ở nhiều kiểu máy chủ hơn.
 
 ### Bảo mật
 

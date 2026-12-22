@@ -282,15 +282,17 @@ Each provider keeps its own settings; only one is active.
   `ports: true` attaches a `<ports>` block (see "Ports → AI"): the backend re-reads the port tables itself, so the UI never
   sends free text. The UI sends it from the Ports page: always for "Hỏi AI về các cổng", otherwise at most once per 60 s.
   Rejects if no model is chosen ("Chưa chọn model cho <provider>.") or the provider needs a key and has none.
-  A chat may switch provider between turns: history is kept provider-neutral (text), and Anthropic-produced turns additionally
-  keep their raw content blocks (thinking) which are replayed only to Anthropic.
+  A chat may switch provider between turns: history is kept provider-neutral (text). A turn's look-up messages, Claude's raw content
+  blocks (thinking) and the reasoning fields of an OpenAI-compatible server go back only to the server that produced them (same provider
+  and same base URL).
 - `ai_cancel({ chat_id })`, `ai_reset({ chat_id })` → null. `ai_reset` only forgets the chat in memory; a saved copy stays in the saved list.
 All AI command args are snake_case exactly as written.
 
-### Event `ai` (unchanged)
+### Event `ai`
 ```json
 { "chat_id": "c1", "kind": "delta", "text": "..." }
 { "chat_id": "c1", "kind": "thinking" }                 // Anthropic thinking block, or OpenAI-compatible reasoning_content
+{ "chat_id": "c1", "kind": "retry" }                    // temporary server error before any text of this round: waiting, then sent again
 { "chat_id": "c1", "kind": "done", "stop_reason": "end_turn", "usage": { "input_tokens": 1200, "output_tokens": 300 } }
 { "chat_id": "c1", "kind": "error", "message": "..." }
 { "chat_id": "c1", "kind": "tool", "id": "toolu_1", "name": "process_tree", "label": "cây tiến trình",
@@ -298,7 +300,10 @@ All AI command args are snake_case exactly as written.
 ```
 A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"` delta separates rounds). `usage` sums all rounds;
 it is `null` when the server sent no token counts. `done` and `error` carry `save_error: "<reason>"` only when the finished turn could not be
-written to the saved conversation (full drive, blocked folder); the turn itself is fine.
+written to the saved conversation (full drive, blocked folder); the turn itself is fine. `done` carries `no_lookups: true` only when the server
+rejected requests with tools, so this answer was finished without (further) look-ups. The state shown for `retry` ends with the next event of the
+chat, whatever it is. A turn may finish without any text: the UI says that there is no answer. A refusal is an `error` whose text ends with the
+server's explanation, when it gave one.
 
 ### Saved conversations (`core/ai/store.rs`)
 Files: `%LOCALAPPDATA%\fomeg-windows-app\chats\<chat_id>.chat`, one per conversation = `FWCHAT1\n` + a DPAPI (current user) blob of
@@ -310,7 +315,8 @@ held open without delete sharing during each operation; `.chat` files are opened
 and only our own file names (`<valid id>.chat`, `.chat.bad`, `.chat.<pid>.<n>.tmp`) are ever deleted.
 The backend writes the file after every completed turn (a `done` turn, or a refusal), on the `ai_send` background thread, BEFORE
 the terminal `ai` event, atomically (temp file + rename). Cancelled or failed turns are never saved. The saved copy contains NO
-`thinking` / `redacted_thinking` blocks (Anthropic binds them to the exact model and conversation). Tool exchanges, `<system_snapshot>` /
+`thinking` / `redacted_thinking` blocks (Anthropic binds them to the exact model and conversation) and no reasoning or signature fields of
+OpenAI-compatible servers. Tool exchanges, `<system_snapshot>` /
 page blocks and Anthropic raw blocks are kept only for the last 4 turns; older turns replay as plain question + full answer text.
 While the JSON is over the cap the oldest turns are dropped (`dropped` counts them). The running session's in-memory history is never trimmed.
 After a chat saved before this run of the app is loaded from disk, the next completed turn's user message carries one `<resumed_chat>`
@@ -325,8 +331,8 @@ in earlier turns may be stale. Reopening a chat this run already saved (switchin
 - `ai_chat_open({ chat_id })` → `null` (not in memory and not saved / gone / option off) or `{ id, title, dropped, msgs: [Msg] }`.
   If the chat is still in memory (e.g. after a webview reload), memory wins. Otherwise the saved turns are loaded into the backend under
   `chat_id`, so the next `ai_send` with that id continues the conversation. `Msg` = `{ role: "user", text, disk, ports, cleanup }` |
-  `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }], at }` (tool ids unique per message;
-  `at` = when the reply was finished, ms, 0 = unknown) |
+  `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }], at, no_lookups? }` (tool ids unique per
+  message; `at` = when the reply was finished, ms, 0 = unknown; `text` may be empty) |
   `{ role: "error", text }` (a refused turn). Rejects: bad id (`ai.err.chat_id`), a turn of that chat is running (`ai.err.busy`),
   unreadable file (`ai.err.chat_unreadable`; the file is set aside), no key to decrypt it (`ai.err.chat_locked`; the file stays), I/O error
   (`ai.err.chat_read`).

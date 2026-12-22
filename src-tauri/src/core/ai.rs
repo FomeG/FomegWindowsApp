@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::env;
 use crate::tr;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use ureq::http::{HeaderValue, Response, Uri};
+use ureq::http::{HeaderValue, Uri};
 use ureq::typestate::WithBody;
 
 const DEFAULT_MODEL: &str = "claude-opus-5-5";
@@ -599,6 +599,13 @@ pub enum AiEvent {
         /// Lượt đã xong nhưng không ghi được bản lưu của cuộc trò chuyện (đầy ổ, bị chặn…): lý do cho giao diện.
         #[serde(skip_serializing_if = "Option::is_none")]
         save_error: Option<String>,
+        /// Máy chủ không nhận yêu cầu có công cụ tra cứu: câu này trả lời mà không tra cứu (thêm) được.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        no_lookups: bool,
+    },
+    /// Máy chủ báo lỗi tạm thời: đang chờ để gửi lại (sự kiện kế tiếp bất kỳ = đã chạy tiếp).
+    Retry {
+        chat_id: String,
     },
     Error {
         chat_id: String,
@@ -640,6 +647,10 @@ struct ToolCall {
 // Cuộc trò chuyện đã lưu (Giữ cuộc trò chuyện khi đóng app): tệp mã hoá trong `chats\`, xem ai/store.rs.
 mod store;
 pub use store::{ChatList, ChatStore, ChatView};
+mod failure;
+mod wire;
+use failure::{error_detail, pause, shorten, with_detail, Failure};
+use wire::{Echo, Frame, Wire};
 
 #[derive(Default)]
 pub struct Chats {
@@ -899,6 +910,7 @@ impl Chats {
             stop_reason: "cancelled".into(),
             usage: Value::Null,
             save_error: None,
+            no_lookups: false,
         };
         let Some(mut turn) = self.begin(chat_id) else {
             emit(AiEvent::Error {
@@ -925,6 +937,9 @@ impl Chats {
                     text: text.into(),
                 }),
                 StreamEvent::Thinking => emit(AiEvent::Thinking {
+                    chat_id: chat_id.into(),
+                }),
+                StreamEvent::Retry => emit(AiEvent::Retry {
                     chat_id: chat_id.into(),
                 }),
                 StreamEvent::Tool { id, name, label, args, done, ok, chars } => {
@@ -955,33 +970,42 @@ impl Chats {
         let terminal = match response {
             _ if cancelled() => cancelled_event(),
             Ok(Some(reply)) => {
-                let refused = reply.anthropic_raw.is_some() && reply.stop_reason == "refusal";
-                turn.history.push(HistoryTurn {
-                    user,
+                if reply.forget {
+                    turn.history.iter_mut().for_each(HistoryTurn::forget_reasoning);
+                }
+                let finished = HistoryTurn {
+                    user: user.with_block("tool_results", &reply.lookups),
                     assistant: reply.text,
                     anthropic_raw: reply.anthropic_raw,
                     exchange: reply.exchange,
+                    server: reply.server,
+                    reasoning: reply.reasoning,
+                    frame: reply.frame,
                     stop_reason: reply.stop_reason.clone(),
+                    refusal: reply.refusal,
+                    no_lookups: reply.no_lookups,
                     usage: reply.usage.clone(),
                     steps: steps.take(),
                     at_ms: now_ms(),
-                });
+                };
+                let refused = finished.refused().then(|| finished.refusal_text());
+                turn.history.push(finished);
                 turn.clear_resumed = true;
                 // Giữ cuộc trò chuyện khi đóng app: ghi bản lưu (mã hoá, nguyên tử) trước khi báo kết thúc lượt.
                 let save_error = self.store.as_ref().and_then(|store| store.save(chat_id, &turn.history, &turn.reset).err());
-                if refused {
-                    AiEvent::Error {
+                match refused {
+                    Some(message) => AiEvent::Error {
                         chat_id: chat_id.into(),
-                        message: tr!("ai.err.refused"),
+                        message,
                         save_error,
-                    }
-                } else {
-                    AiEvent::Done {
+                    },
+                    None => AiEvent::Done {
                         chat_id: chat_id.into(),
                         stop_reason: reply.stop_reason,
                         usage: reply.usage,
                         save_error,
-                    }
+                        no_lookups: reply.no_lookups,
+                    },
                 }
             }
             Ok(None) => cancelled_event(),
@@ -1011,12 +1035,26 @@ struct HistoryTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     anthropic_raw: Option<Vec<Value>>,
     /// Các tin nhắn gọi tool / kết quả tool giữa câu hỏi và câu trả lời cuối, theo định dạng của nhà cung cấp đã tạo
-    /// ra chúng; chỉ gửi lại cho đúng nhà cung cấp đó (nhà khác chỉ thấy câu hỏi + câu trả lời).
+    /// ra chúng; chỉ gửi lại cho đúng máy chủ đó (nơi khác chỉ thấy câu hỏi + câu trả lời).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exchange: Option<(Provider, Vec<Value>)>,
-    /// Để dựng lại giao diện khi mở lại cuộc trò chuyện (không gửi cho model).
+    /// Địa chỉ API đã trả lời lượt này; trống = bản lưu cũ không ghi.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    server: String,
+    /// Phần suy luận của câu trả lời cuối từ máy chủ OpenAI-compatible (`wire::REASONING`), chỉ trong RAM.
+    #[serde(skip)]
+    reasoning: Map<String, Value>,
+    /// Khung yêu cầu lúc tạo ra lượt này, chỉ trong RAM (bản lưu không có khối thinking nên không cần).
+    #[serde(skip)]
+    frame: Option<Frame>,
+    /// "refusal" = bị từ chối: không bao giờ gửi lại cho model. Còn lại chỉ để dựng lại giao diện.
     #[serde(default)]
     stop_reason: String,
+    /// Lời giải thích của máy chủ khi từ chối (có thể trống).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    refusal: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_lookups: bool,
     #[serde(default)]
     usage: Value,
     /// Các bước "Đã xem …" của lượt (theo id, như giao diện).
@@ -1025,6 +1063,28 @@ struct HistoryTurn {
     /// Lúc trả lời xong (ms; 0 = bản lưu cũ không ghi): giao diện kiểm tra đề xuất viết đã lâu (PID, cổng) theo mốc này.
     #[serde(default)]
     at_ms: u64,
+}
+
+impl HistoryTurn {
+    /// Lượt bị từ chối: giữ để hiển thị, nhưng gửi lại thì các câu hỏi sau thường cũng bị từ chối theo.
+    fn refused(&self) -> bool {
+        self.stop_reason == "refusal"
+    }
+
+    fn refusal_text(&self) -> String {
+        with_detail(tr!("ai.err.refused"), Some(self.refusal.trim()).filter(|s| !s.is_empty()))
+    }
+
+    /// Máy chủ không nhận lại phần suy luận cũ: bỏ hẳn, để câu hỏi sau không bị từ chối lần nữa.
+    fn forget_reasoning(&mut self) {
+        self.reasoning.clear();
+        if let Some((_, messages)) = &mut self.exchange {
+            *messages = wire::strip_exchange(messages);
+        }
+        if let Some(raw) = &mut self.anthropic_raw {
+            raw.retain(|block| !wire::is_thinking(block));
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1101,37 +1161,29 @@ impl UserMessage {
     }
 }
 
-fn wire_messages(provider: Provider, history: &[HistoryTurn], user: &UserMessage, tools: bool) -> Vec<Value> {
-    let mut messages = Vec::with_capacity(history.len() * 2 + 2);
-    if provider != Provider::Anthropic {
-        messages.push(json!({"role": "system", "content": system_text(tools)}));
-    }
-    for turn in history {
-        messages.push(turn.user.to_wire(provider));
-        if let Some((from, exchange)) = &turn.exchange {
-            if *from == provider {
-                messages.extend(exchange.iter().cloned());
-            }
-        }
-        let content = match (&turn.anthropic_raw, provider) {
-            (Some(raw), Provider::Anthropic) => json!(raw),
-            _ => json!(turn.assistant),
-        };
-        messages.push(json!({"role": "assistant", "content": content}));
-    }
-    messages.push(user.to_wire(provider));
-    messages
-}
-
+/// Danh sách ở trang "Server-side fallback" của tài liệu Claude
+/// (platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback): xem lại khi có model mới.
+/// Haiku không có.
 fn supports_server_fallback(model: &str) -> bool {
     matches!(
         model,
-        "claude-opus-5-5"
+        "claude-opus-5-6"
+            | "claude-sonnet-5-6"
+            | "claude-opus-5-5"
             | "claude-sonnet-5-5"
             | "claude-fable-5-2"
+            | "claude-mythos-5-2"
             | "claude-fable-5-1"
+            | "claude-mythos-5-1"
+            | "claude-fable-5"
             | "claude-opus-5"
     )
+}
+
+/// Yêu cầu có khối `fallback` trong lịch sử cũng phải kèm header beta, kể cả khi model này không có dự phòng.
+fn needs_fallback_beta(model: &str, messages: &[Value]) -> bool {
+    supports_server_fallback(model)
+        || messages.iter().filter_map(|m| m["content"].as_array()).flatten().any(wire::is_fallback)
 }
 
 fn supports_effort(model: &str, effort: &str) -> bool {
@@ -1145,33 +1197,6 @@ fn supports_effort(model: &str, effort: &str) -> bool {
     }
 }
 
-fn outgoing_messages(messages: &[Value]) -> Vec<Value> {
-    // Giữ nguyên lịch sử lưu trữ và chỉ lọc các khối gửi lại cho Claude.
-    let mut outgoing = messages.to_vec();
-    for message in &mut outgoing {
-        if message["role"] != "assistant" {
-            continue;
-        }
-        let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        let Some(last_fallback) = blocks.iter().rposition(|block| block["type"] == "fallback")
-        else {
-            continue;
-        };
-        let mut index = 0;
-        blocks.retain(|block| {
-            let discard = index < last_fallback
-                && matches!(
-                    block["type"].as_str(),
-                    Some("thinking" | "redacted_thinking")
-                );
-            index += 1;
-            !discard
-        });
-    }
-    outgoing
-}
 
 /// Tool cho một yêu cầu: mô tả dạng MCP + "vòng cuối" (không cho gọi tool nữa, bắt trả lời).
 #[derive(Clone, Copy)]
@@ -1186,9 +1211,9 @@ const REPLY_EN: &str = "LANGUAGE: the user's interface is set to English. Reply 
 the tool results are in Vietnamese (translate anything you quote). Keep the fenced action-block names (xoa, dong_cong, don_dep, \
 tat_khoi_dong, dich_vu, ket_thuc, bien_moi_truong) and their line formats exactly as specified; only the human-readable reasons may be English.";
 
-fn system_text(tools: bool) -> String {
+fn system_text(Frame { tools, en }: Frame) -> String {
     let mut s = if tools { format!("{SYSTEM}\n\n{SYSTEM_TOOLS}") } else { SYSTEM.to_owned() };
-    if super::i18n::is_en() {
+    if en {
         s.push_str("\n\n");
         s.push_str(REPLY_EN);
     }
@@ -1197,6 +1222,7 @@ fn system_text(tools: bool) -> String {
 
 fn anthropic_body(
     config: &ProviderSettings,
+    system: &str,
     messages: &[Value],
     tools: Option<ToolsOnWire<'_>>,
 ) -> Result<Vec<u8>, serde_json::Error> {
@@ -1228,15 +1254,15 @@ fn anthropic_body(
                 .collect()
         }),
         tool_choice: tools.filter(|t| t.last).map(|_| json!({"type": "none"})),
-        system: [json!({"type": "text", "text": system_text(tools.is_some()), "cache_control": {"type": "ephemeral"}})],
+        system: [json!({"type": "text", "text": system, "cache_control": {"type": "ephemeral"}})],
         output_config: supports_effort(&config.model, &config.effort)
             .then(|| json!({"effort": config.effort})),
         fallbacks: supports_server_fallback(&config.model).then_some("default"),
-        messages: outgoing_messages(messages),
+        messages: wire::outgoing_messages(messages),
     })
 }
 
-fn openai_body(provider: Provider, model: &str, messages: Vec<Value>, tools: Option<ToolsOnWire<'_>>) -> Value {
+fn openai_body(provider: Provider, model: &str, messages: &[Value], tools: Option<ToolsOnWire<'_>>) -> Value {
     let mut body = json!({"model": model, "stream": true, "messages": messages});
     if provider == Provider::Openai {
         body["stream_options"] = json!({"include_usage": true});
@@ -1414,7 +1440,7 @@ impl<'a> Client<'a> {
     fn chat_request(
         &self,
         agent: &ureq::Agent,
-        model: &str,
+        fallback_beta: bool,
     ) -> Result<ureq::RequestBuilder<WithBody>, String> {
         let path = if self.provider == Provider::Anthropic {
             "messages"
@@ -1425,7 +1451,7 @@ impl<'a> Client<'a> {
             .auth_headers(agent.post(self.base.endpoint(path)))?
             .header("content-type", "application/json");
         Ok(
-            if self.provider == Provider::Anthropic && supports_server_fallback(model) {
+            if self.provider == Provider::Anthropic && fallback_beta {
                 request.header("anthropic-beta", "server-side-fallback-2026-07-01")
             } else {
                 request
@@ -1433,49 +1459,43 @@ impl<'a> Client<'a> {
         )
     }
 
-    fn response(
-        &self,
-        response: Result<Response<ureq::Body>, ureq::Error>,
-    ) -> Result<Response<ureq::Body>, String> {
-        let mut response = response.map_err(|_| network_error(&self.base.host))?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(http_error(
-                self.provider,
-                status.as_u16(),
-                response.body_mut().as_reader(),
-            ));
-        }
-        Ok(response)
-    }
-
+    /// Câu báo lỗi đưa cho người dùng: chi tiết từ máy chủ không được làm lộ khoá dùng để gửi yêu cầu, và không quá dài.
     fn redact(&self, message: String) -> String {
-        // Chi tiết lỗi từ máy chủ không được làm lộ khóa dùng để gửi yêu cầu.
-        match self.key.as_deref().map(str::trim) {
+        shorten(match self.key.as_deref().map(str::trim) {
             Some(key) if !key.is_empty() && message.contains(key) => {
                 message.replace(key, &tr!("ai.redacted"))
             }
             _ => message,
-        }
+        })
     }
 
     fn list_models(&self) -> Result<Vec<String>, String> {
-        let request = self.auth_headers(HTTP.get(self.base.endpoint("models")))?;
-        let result = (|| {
-            let mut response = self.response(request.call())?;
-            let body = response
-                .body_mut()
-                .read_to_vec()
-                .map_err(|_| network_error(&self.base.host))?;
+        // Claude trả 20 model mỗi trang nếu không nói rõ
+        let path = if self.provider == Provider::Anthropic { "models?limit=1000" } else { "models" };
+        let request = self.auth_headers(HTTP.get(self.base.endpoint(path)))?;
+        let host = &self.base.host;
+        let result = (|| -> Result<Vec<String>, Failure> {
+            let mut response = request.call().map_err(|e| Failure::transport(host, &e, false))?;
+            let status = response.status();
+            if !status.is_success() {
+                let headers = response.headers().clone();
+                return Err(Failure::http(self.provider, status.as_u16(), &headers, response.body_mut().as_reader()));
+            }
+            let body = response.body_mut().read_to_vec().map_err(|e| Failure::transport(host, &e, false))?;
             let data: Value =
                 serde_json::from_slice(&body).map_err(|_| tr!("ai.err.bad_models"))?;
-            models_from_response(self.provider, &data)
+            Ok(models_from_response(self.provider, &data)?)
         })();
-        result.map_err(|message| self.redact(message))
+        result.map_err(|failure| self.redact(failure.message))
     }
 
     /// Một lượt trả lời. Có tool: lặp "gọi model → chạy các tool model xin → gửi kết quả" tới khi model trả lời không
     /// gọi tool nữa (tối đa TOOL_ROUNDS vòng / TOOL_DEADLINE / TOOL_TRANSCRIPT ký tự kết quả; vòng cuối cấm gọi tool).
+    ///
+    /// Máy chủ từ chối yêu cầu (400…) thì gửi lại vòng đó theo cách khác, mỗi cách nhiều nhất một lần:
+    /// - Claude từ chối khối thinking cũ: bỏ hết các khối đó;
+    /// - máy chủ OpenAI-compatible: thêm / bỏ phần suy luận theo lời báo lỗi, rồi gộp các lượt cũ thành chữ (vòng đầu),
+    ///   cuối cùng là không có tool, kết quả đã tra cứu thành chữ (`no_lookups`).
     fn stream_response(
         &self,
         settings: &ProviderSettings,
@@ -1486,6 +1506,12 @@ impl<'a> Client<'a> {
         emit: &dyn Fn(StreamEvent<'_>),
     ) -> Result<Option<Reply>, String> {
         let started = std::time::Instant::now();
+        let claude = self.provider == Provider::Anthropic;
+        // Lời dặn dựng một lần cho cả câu hỏi: đổi ngôn ngữ giữa chừng không làm hỏng vòng tra cứu đang chạy.
+        let en = super::i18n::is_en();
+        let mut system = system_text(Frame { tools: tools.is_some(), en });
+        let (mut thinking, mut echo, mut folded, mut no_lookups) = (true, Echo::Own, false, false);
+        let mut lookups = String::new();
         let mut exchange: Vec<Value> = Vec::new();
         let mut text = String::new();
         let mut usage = Map::new();
@@ -1494,21 +1520,49 @@ impl<'a> Client<'a> {
         loop {
             let last = round + 1 >= TOOL_ROUNDS || started.elapsed() > TOOL_DEADLINE || transcript > TOOL_TRANSCRIPT;
             let on_wire = tools.as_ref().map(|t| ToolsOnWire { defs: t.defs.as_slice(), last });
-            let mut messages = wire_messages(self.provider, history, user, on_wire.is_some());
-            messages.extend(exchange.iter().cloned());
-            let reply = match self.request_once(settings, messages, on_wire, cancelled, emit) {
+            let frame = Frame { tools: on_wire.is_some(), en };
+            let wire = Wire { provider: self.provider, server: &self.base.url, system: &system, frame, thinking, echo, folded };
+            let messages = if lookups.is_empty() {
+                wire.messages(history, user, &exchange)
+            } else {
+                wire.messages(history, &user.clone().with_block("tool_results", &lookups), &[])
+            };
+            let reply = match self.request_round(settings, &system, &messages, on_wire, round == 0, cancelled, emit) {
                 Ok(Some(reply)) => reply,
                 Ok(None) => return Ok(None),
-                // máy chủ OpenAI-compatible không nhận `tools`: trả lời không tra cứu
-                Err((Some(400 | 422), _)) if round == 0 && tools.is_some() && self.provider != Provider::Anthropic => {
-                    tools = None;
-                    continue;
+                Err(failure) => {
+                    let bad_request = matches!(failure.status, Some(400 | 422));
+                    if claude {
+                        let old_thinking = failure.says("thinking") || failure.says("signature");
+                        if bad_request && old_thinking && thinking && wire::carries_thinking(&messages) {
+                            thinking = false;
+                            exchange = wire::strip_exchange(&exchange);
+                            continue;
+                        }
+                    } else if on_wire.is_some() && (bad_request || (failure.status == Some(404) && failure.says("tool"))) {
+                        let reasoning = failure.says("reasoning");
+                        if echo == Echo::Own && failure.says("reasoning_content") && wire::lacks_reasoning(&messages) {
+                            echo = Echo::Fill;
+                        } else if echo != Echo::Drop && reasoning && wire::carries_reasoning(&messages) {
+                            echo = Echo::Drop;
+                        } else if round == 0 && !folded && !history.is_empty() && (reasoning || wire.has_old_lookups(history)) {
+                            folded = true;
+                        } else {
+                            tools = None;
+                            no_lookups = true;
+                            folded = false;
+                            system = system_text(Frame { tools: false, en });
+                            lookups = wire::lookups_text(&exchange);
+                            exchange.clear();
+                        }
+                        continue;
+                    }
+                    return Err(self.redact(failure.message));
                 }
-                Err((_, message)) => return Err(self.redact(message)),
             };
             add_usage(&mut usage, &reply.usage);
             text.push_str(&reply.text);
-            let calls = reply.tool_calls();
+            let calls = if reply.may_call_tools() { reply.tool_calls() } else { Vec::new() };
             let kit = match tools.as_deref_mut() {
                 Some(kit) if !calls.is_empty() && !last => kit,
                 _ => {
@@ -1520,6 +1574,13 @@ impl<'a> Client<'a> {
                         usage: if usage.is_empty() { Value::Null } else { Value::Object(usage) },
                         exchange: (!exchange.is_empty()).then_some((self.provider, exchange)),
                         openai_calls: None,
+                        reasoning: if echo == Echo::Drop { Map::new() } else { reply.reasoning },
+                        server: self.base.url.clone(),
+                        frame: Some(frame),
+                        refusal: reply.refusal,
+                        no_lookups,
+                        lookups,
+                        forget: !thinking || echo == Echo::Drop,
                     }));
                 }
             };
@@ -1558,41 +1619,79 @@ impl<'a> Client<'a> {
         }
     }
 
-    /// Một yêu cầu tới model. Lỗi kèm mã HTTP (nếu có) để biết máy chủ có từ chối `tools` không.
-    fn request_once(
+    /// Một vòng: gửi yêu cầu, gặp lỗi tạm thời (quá tải, giới hạn tốc độ, rớt mạng) thì tự gửi lại tối đa
+    /// `failure::RETRIES` lần, chỉ khi vòng này chưa hiện chữ nào.
+    #[allow(clippy::too_many_arguments)]
+    fn request_round(
         &self,
         settings: &ProviderSettings,
-        messages: Vec<Value>,
+        system: &str,
+        messages: &[Value],
         tools: Option<ToolsOnWire<'_>>,
+        first: bool,
         cancelled: &dyn Fn() -> bool,
         emit: &dyn Fn(StreamEvent<'_>),
-    ) -> Result<Option<Reply>, (Option<u16>, String)> {
-        let request = self.chat_request(&HTTP, &settings.model).map_err(|e| (None, e))?;
+    ) -> Result<Option<Reply>, Failure> {
         let body = if self.provider == Provider::Anthropic {
-            anthropic_body(settings, &messages, tools).map_err(|_| (None, tr!("ai.err.make_request_claude")))?
+            anthropic_body(settings, system, messages, tools).map_err(|_| tr!("ai.err.make_request_claude"))?
         } else {
-            serde_json::to_vec(&openai_body(self.provider, &settings.model, messages, tools))
-                .map_err(|_| (None, tr!("ai.err.make_request")))?
+            serde_json::to_vec(&openai_body(self.provider, &settings.model, messages, tools)).map_err(|_| tr!("ai.err.make_request"))?
         };
+        let beta = needs_fallback_beta(&settings.model, messages);
+        let shown = std::cell::Cell::new(false);
+        let watched = |event: StreamEvent<'_>| {
+            if matches!(event, StreamEvent::Text(_)) {
+                shown.set(true);
+            }
+            emit(event);
+        };
+        let mut tries = 0;
+        loop {
+            let failure = match self.request_once(&body, beta, first, cancelled, &watched) {
+                Err(failure) => failure,
+                done => return done,
+            };
+            let Some(wait) = failure.wait(tries).filter(|_| !shown.get()) else {
+                return Err(failure);
+            };
+            tries += 1;
+            emit(StreamEvent::Retry);
+            if !pause(wait, cancelled) {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Một yêu cầu tới model. `first`: vòng đầu của câu hỏi (máy chủ tuỳ chỉnh có thể chưa chạy).
+    fn request_once(
+        &self,
+        body: &[u8],
+        beta: bool,
+        first: bool,
+        cancelled: &dyn Fn() -> bool,
+        emit: &dyn Fn(StreamEvent<'_>),
+    ) -> Result<Option<Reply>, Failure> {
+        let request = self.chat_request(&HTTP, beta)?;
         if cancelled() {
             return Ok(None);
         }
-        let response = request.send(body.as_slice());
+        let response = request.send(body);
         if cancelled() {
             return Ok(None);
         }
-        let mut response = response.map_err(|_| (None, network_error(&self.base.host)))?;
+        let host = &self.base.host;
+        let mut response = response.map_err(|e| Failure::transport(host, &e, first && self.provider == Provider::Custom))?;
         let status = response.status();
         if !status.is_success() {
-            return Err((Some(status.as_u16()), http_error(self.provider, status.as_u16(), response.body_mut().as_reader())));
+            let headers = response.headers().clone();
+            return Err(Failure::http(self.provider, status.as_u16(), &headers, response.body_mut().as_reader()));
         }
         let mut reader = BufReader::new(response.body_mut().as_reader());
-        let result = if self.provider == Provider::Anthropic {
-            read_anthropic_stream(&mut reader, &self.base.host, cancelled, emit)
+        if self.provider == Provider::Anthropic {
+            read_anthropic_stream(&mut reader, host, cancelled, emit)
         } else {
-            read_openai_stream(&mut reader, &self.base.host, cancelled, emit)
-        };
-        result.map_err(|e| (None, e))
+            read_openai_stream(&mut reader, host, cancelled, emit)
+        }
     }
 }
 
@@ -1612,10 +1711,20 @@ fn add_usage(acc: &mut Map<String, Value>, usage: &Value) {
 }
 
 impl Reply {
-    /// Các lời gọi tool trong câu trả lời này.
+    /// Có được chạy các lời gọi tool của câu trả lời này không. Claude: chỉ khi nó dừng để gọi tool (câu bị từ chối hay bị
+    /// cắt có thể đã có một lời gọi trọn vẹn). Máy chủ khác hay kết thúc lời gọi tool bằng "stop": chỉ loại câu bị cắt.
+    fn may_call_tools(&self) -> bool {
+        if self.anthropic_raw.is_some() {
+            self.stop_reason == "tool_use"
+        } else {
+            !matches!(self.stop_reason.as_str(), "length" | "content_filter")
+        }
+    }
+
+    /// Các lời gọi tool trong câu trả lời này (không tính phần của model đã từ chối, trước khối `fallback`).
     fn tool_calls(&self) -> Vec<ToolCall> {
         if let Some(raw) = &self.anthropic_raw {
-            return raw
+            return raw[wire::after_fallback(raw)..]
                 .iter()
                 .filter(|b| b["type"] == "tool_use")
                 .map(|b| ToolCall {
@@ -1645,13 +1754,17 @@ impl Reply {
             .unwrap_or_default()
     }
 
-    /// Tin nhắn của model (có lời gọi tool) để gửi lại ở vòng sau.
+    /// Tin nhắn của model (có lời gọi tool) để gửi lại ở vòng sau, kèm phần suy luận nếu máy chủ có gửi.
     fn assistant_message(&self, provider: Provider) -> Value {
         match (&self.anthropic_raw, provider) {
             (Some(raw), Provider::Anthropic) => json!({"role": "assistant", "content": raw}),
             _ => {
                 let content = if self.text.is_empty() { Value::Null } else { json!(self.text) };
-                json!({"role": "assistant", "content": content, "tool_calls": self.openai_calls.clone().unwrap_or_else(|| json!([]))})
+                let mut message = json!({"role": "assistant", "content": content, "tool_calls": self.openai_calls.clone().unwrap_or_else(|| json!([]))});
+                for (name, value) in &self.reasoning {
+                    message[name] = value.clone();
+                }
+                message
             }
         }
     }
@@ -1686,46 +1799,6 @@ fn models_from_response(provider: Provider, data: &Value) -> Result<Vec<String>,
     Ok(models.into_iter().map(str::to_owned).collect())
 }
 
-fn network_error(host: &str) -> String {
-    tr!("ai.err.network", host = host)
-}
-
-fn error_detail(payload: &Value) -> Option<&str> {
-    payload["error"]["message"]
-        .as_str()
-        .filter(|message| !message.is_empty())
-}
-
-fn with_detail(mut message: String, detail: Option<&str>) -> String {
-    if let Some(detail) = detail {
-        message.push(' ');
-        message.push_str(detail);
-    }
-    message
-}
-
-fn http_error(provider: Provider, status: u16, body: impl Read) -> String {
-    let provider = if provider == Provider::Anthropic {
-        "Claude"
-    } else {
-        provider.name()
-    };
-    let message = match status {
-        401 => tr!("ai.err.bad_key"),
-        403 => tr!("ai.err.forbidden"),
-        404 => tr!("ai.err.not_found"),
-        429 => tr!("ai.err.rate_limited"),
-        500..=599 => tr!("ai.err.overloaded", provider = provider),
-        _ => tr!("ai.err.http", provider = provider, status = status),
-    };
-    let mut raw = Vec::new();
-    let payload: Option<Value> = body
-        .take(64 * 1024)
-        .read_to_end(&mut raw)
-        .ok()
-        .and_then(|_| serde_json::from_slice(&raw).ok());
-    with_detail(message, payload.as_ref().and_then(error_detail))
-}
 
 #[derive(Default)]
 struct SseFrame {
@@ -1761,6 +1834,7 @@ struct StreamState {
     blocks: BTreeMap<u64, ContentBlock>,
     usage: Map<String, Value>,
     stop_reason: Option<String>,
+    refusal: String,
     thinking_emitted: bool,
 }
 
@@ -1770,6 +1844,7 @@ struct ContentBlock {
     stopped: bool,
 }
 
+#[derive(Default)]
 struct Reply {
     text: String,
     anthropic_raw: Option<Vec<Value>>,
@@ -1779,6 +1854,16 @@ struct Reply {
     exchange: Option<(Provider, Vec<Value>)>,
     /// OpenAI: mảng `tool_calls` của câu trả lời này
     openai_calls: Option<Value>,
+    // các trường dưới: xem HistoryTurn
+    reasoning: Map<String, Value>,
+    server: String,
+    frame: Option<Frame>,
+    refusal: String,
+    no_lookups: bool,
+    /// kết quả tra cứu dưới dạng chữ, khi máy chủ không nhận lại tin nhắn tool (đi kèm câu hỏi thay cho `exchange`)
+    lookups: String,
+    /// máy chủ không nhận lại phần suy luận cũ: bỏ nó khỏi các lượt trước
+    forget: bool,
 }
 
 enum StreamEvent<'a> {
@@ -1786,6 +1871,7 @@ enum StreamEvent<'a> {
     Thinking,
     Text(&'a str),
     Stop,
+    Retry,
     Tool { id: &'a str, name: &'a str, label: &'static str, args: &'a Value, done: bool, ok: bool, chars: usize },
 }
 
@@ -1794,7 +1880,7 @@ fn invalid_stream() -> String {
 }
 
 impl StreamState {
-    fn on_event<'a>(&mut self, name: &str, data: &'a Value) -> Result<StreamEvent<'a>, String> {
+    fn on_event<'a>(&mut self, name: &str, data: &'a Value) -> Result<StreamEvent<'a>, Failure> {
         match name {
             "message_start" => self.merge_usage(&data["message"]["usage"]),
             "content_block_start" => {
@@ -1811,7 +1897,7 @@ impl StreamState {
                     stopped: false,
                 };
                 if self.blocks.insert(index, block).is_some() {
-                    return Err(invalid_stream());
+                    return Err(invalid_stream().into());
                 }
                 if should_announce {
                     self.thinking_emitted = true;
@@ -1821,7 +1907,7 @@ impl StreamState {
             "content_block_delta" => {
                 let block = self.open_block(data)?;
                 let delta = data["delta"].as_object().ok_or_else(invalid_stream)?;
-                return block.apply_delta(delta);
+                return Ok(block.apply_delta(delta)?);
             }
             "content_block_stop" => {
                 let block = self.open_block(data)?;
@@ -1837,11 +1923,15 @@ impl StreamState {
                 if let Some(reason) = data["delta"]["stop_reason"].as_str() {
                     self.stop_reason = Some(reason.into());
                 }
+                if let Some(why) = data["delta"]["stop_details"]["explanation"].as_str() {
+                    self.refusal = why.into();
+                }
                 self.merge_usage(&data["usage"]);
             }
             "message_stop" => return Ok(StreamEvent::Stop),
             "error" => {
-                let message = match data["error"]["type"].as_str() {
+                let kind = data["error"]["type"].as_str();
+                let message = match kind {
                     Some("authentication_error") => tr!("ai.err.bad_key"),
                     Some("rate_limit_error") => tr!("ai.err.rate_limited"),
                     Some("overloaded_error" | "api_error") => {
@@ -1849,7 +1939,11 @@ impl StreamState {
                     }
                     _ => tr!("ai.err.claude_failed"),
                 };
-                return Err(with_detail(message, error_detail(data)));
+                let message = with_detail(message, error_detail(data));
+                return Err(match kind {
+                    Some("overloaded_error" | "api_error") => Failure::temporary(message),
+                    _ => message.into(),
+                });
             }
             _ => {}
         }
@@ -1888,8 +1982,8 @@ impl StreamState {
             anthropic_raw: Some(content),
             stop_reason,
             usage: Value::Object(self.usage),
-            exchange: None,
-            openai_calls: None,
+            refusal: self.refusal,
+            ..Reply::default()
         })
     }
 }
@@ -1983,7 +2077,7 @@ fn read_anthropic_stream(
     host: &str,
     cancelled: &dyn Fn() -> bool,
     emit: &dyn Fn(StreamEvent<'_>),
-) -> Result<Option<Reply>, String> {
+) -> Result<Option<Reply>, Failure> {
     let mut state = StreamState::default();
     let mut frame = SseFrame::default();
     let mut line = String::new();
@@ -1996,8 +2090,8 @@ fn read_anthropic_stream(
         if cancelled() {
             return Ok(None);
         }
-        if read.map_err(|_| network_error(host))? == 0 {
-            return Err(tr!("ai.err.claude_ended"));
+        if read.map_err(|e| Failure::transport(host, &e.into(), false))? == 0 {
+            return Err(Failure::temporary(tr!("ai.err.claude_ended")));
         }
         if !frame.push_line(&line) {
             continue;
@@ -2010,7 +2104,7 @@ fn read_anthropic_stream(
                 &frame.event
             };
             match state.on_event(name, &data)? {
-                StreamEvent::Stop => return state.finish().map(Some),
+                StreamEvent::Stop => return Ok(Some(state.finish()?)),
                 StreamEvent::None => {}
                 event => emit(event),
             }
@@ -2020,19 +2114,153 @@ fn read_anthropic_stream(
     }
 }
 
+/// Câu trả lời đang ghép từ luồng OpenAI Chat Completions.
+#[derive(Default)]
+struct OpenaiState {
+    text: String,
+    stop_reason: Option<String>,
+    usage: Value,
+    reasoning: Map<String, Value>,
+    calls: Vec<CallParts>,
+    thinking_emitted: bool,
+}
+
+/// Một lời gọi tool đến từng mảnh.
+#[derive(Default)]
+struct CallParts {
+    index: Option<u64>,
+    id: String,
+    name: String,
+    /// đối số: JSON dạng chuỗi
+    args: String,
+    /// trường riêng của máy chủ (vd. `extra_content` của Gemini mang chữ ký): phải gửi lại nguyên vẹn
+    extra: Map<String, Value>,
+}
+
+impl CallParts {
+    fn args_ok(&self) -> bool {
+        serde_json::from_str::<Value>(&self.args).is_ok_and(|args| args.is_object())
+    }
+
+    fn complete(&self) -> bool {
+        !self.name.is_empty() && (self.args.trim().is_empty() || self.args_ok())
+    }
+}
+
+impl OpenaiState {
+    /// Ghép một mảnh lời gọi tool. Bình thường các mảnh theo `index`; có máy chủ (Gemini) không gửi `index` hoặc dùng lại
+    /// số 0, nên một `id` mới luôn là một lời gọi mới.
+    fn add_call(&mut self, part: &Value) {
+        let index = part["index"].as_u64();
+        let id = part["id"].as_str().unwrap_or_default();
+        let name = part["function"]["name"].as_str().unwrap_or_default();
+        let same_index = |c: &CallParts| index.is_none() || c.index.is_none() || c.index == index;
+        let found = if !id.is_empty() {
+            self.calls
+                .iter()
+                .rposition(|c| c.id == id && same_index(c))
+                .or_else(|| self.calls.iter().rposition(|c| c.id.is_empty() && index.is_some() && c.index == index))
+        } else if index.is_some() {
+            self.calls.iter().rposition(|c| c.index == index)
+        } else if name.is_empty() {
+            self.calls.len().checked_sub(1)
+        } else {
+            None
+        };
+        let at = found.unwrap_or_else(|| {
+            self.calls.push(CallParts { index, ..CallParts::default() });
+            self.calls.len() - 1
+        });
+        let call = &mut self.calls[at];
+        if call.id.is_empty() {
+            call.id.push_str(id);
+        }
+        // có máy chủ lặp lại cả tên ở mỗi mảnh
+        if call.name != name {
+            call.name.push_str(name);
+        }
+        match &part["function"]["arguments"] {
+            Value::String(args) => call.args.push_str(args),
+            args @ Value::Object(_) => call.args = args.to_string(),
+            _ => {}
+        }
+        for (field, value) in part.as_object().into_iter().flatten() {
+            // lấy nguyên giá trị, không nối: máy chủ lặp lại trường này thì chữ ký không bị nhân đôi
+            if !matches!(field.as_str(), "index" | "id" | "type" | "function") && !value.is_null() {
+                call.extra.insert(field.clone(), value.clone());
+            }
+        }
+    }
+
+    /// Gom phần suy luận dưới đúng tên trường máy chủ dùng. true = có nội dung mới.
+    fn add_reasoning(&mut self, delta: &Value) -> bool {
+        let mut any = false;
+        for name in wire::REASONING {
+            match (&delta[name], self.reasoning.get_mut(name)) {
+                (Value::String(part), current) => {
+                    any |= !part.is_empty();
+                    match current {
+                        Some(Value::String(current)) => current.push_str(part),
+                        _ => {
+                            self.reasoning.insert(name.into(), json!(part));
+                        }
+                    }
+                }
+                (Value::Array(parts), current) => {
+                    any |= !parts.is_empty();
+                    match current {
+                        Some(Value::Array(current)) => current.extend(parts.iter().cloned()),
+                        _ => {
+                            self.reasoning.insert(name.into(), json!(parts));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        any
+    }
+
+    fn finish(self) -> Result<Reply, String> {
+        // có máy chủ kết thúc bằng [DONE] mà không nói lý do: đủ nội dung thì coi như xong bình thường
+        let whole = !self.text.is_empty() || (!self.calls.is_empty() && self.calls.iter().all(CallParts::complete));
+        let stop_reason = self
+            .stop_reason
+            .or_else(|| whole.then_some("stop".to_owned()))
+            .ok_or_else(|| tr!("ai.err.invalid_stream"))?;
+        let calls: Vec<Value> = self
+            .calls
+            .into_iter()
+            .enumerate()
+            .map(|(i, call)| {
+                // đối số hỏng: tool chạy với {} nên cũng gửi lại {}
+                let args = if call.args_ok() { call.args } else { "{}".into() };
+                let id = if call.id.is_empty() { format!("call_{i}") } else { call.id };
+                let mut out = call.extra;
+                out.insert("id".into(), json!(id));
+                out.insert("type".into(), json!("function"));
+                out.insert("function".into(), json!({"name": call.name, "arguments": args}));
+                Value::Object(out)
+            })
+            .collect();
+        Ok(Reply {
+            text: self.text,
+            stop_reason,
+            usage: self.usage,
+            reasoning: self.reasoning,
+            openai_calls: (!calls.is_empty()).then_some(Value::Array(calls)),
+            ..Reply::default()
+        })
+    }
+}
+
 fn read_openai_stream(
     reader: &mut impl BufRead,
     host: &str,
     cancelled: &dyn Fn() -> bool,
     emit: &dyn Fn(StreamEvent<'_>),
-) -> Result<Option<Reply>, String> {
-    let invalid_stream = || tr!("ai.err.invalid_stream");
-    let mut text = String::new();
-    let mut stop_reason = None;
-    let mut usage = Value::Null;
-    let mut thinking_emitted = false;
-    // lời gọi tool đến từng mảnh theo `index`: (id, tên, đối số JSON dạng chuỗi)
-    let mut calls: BTreeMap<u64, (String, String, String)> = BTreeMap::new();
+) -> Result<Option<Reply>, Failure> {
+    let mut state = OpenaiState::default();
     let mut line = String::new();
     while !cancelled() {
         line.clear();
@@ -2040,8 +2268,13 @@ fn read_openai_stream(
         if cancelled() {
             return Ok(None);
         }
-        if read.map_err(|_| network_error(host))? == 0 {
-            return Err(tr!("ai.err.stream_ended"));
+        // kết nối đóng sau khi đã có finish_reason: câu trả lời đã đủ, chỉ thiếu [DONE]
+        let ended = state.stop_reason.is_some();
+        match read {
+            Ok(0) | Err(_) if ended => return Ok(Some(state.finish()?)),
+            Ok(0) => return Err(Failure::temporary(tr!("ai.err.stream_ended"))),
+            Ok(_) => {}
+            Err(e) => return Err(Failure::transport(host, &e.into(), false)),
         }
         let Some(data) = line
             .strip_prefix("data:")
@@ -2051,66 +2284,39 @@ fn read_openai_stream(
             continue;
         };
         if data == "[DONE]" {
-            let openai_calls = (!calls.is_empty()).then(|| {
-                calls
-                    .values()
-                    .map(|(id, name, args)| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}}))
-                    .collect()
-            });
-            return Ok(Some(Reply {
-                text,
-                anthropic_raw: None,
-                stop_reason: stop_reason.ok_or_else(invalid_stream)?,
-                usage,
-                exchange: None,
-                openai_calls,
-            }));
+            return Ok(Some(state.finish()?));
         }
-        let data: Value = serde_json::from_str(data).map_err(|_| invalid_stream())?;
-        if data["error"].is_object() {
-            return Err(with_detail(
-                tr!("ai.err.server_failed"),
-                error_detail(&data),
-            ));
+        let data: Value = serde_json::from_str(data).map_err(|_| tr!("ai.err.invalid_stream"))?;
+        let detail = error_detail(&data);
+        if data["error"].is_object() || (detail.is_some() && !data["choices"].is_array()) {
+            let message = with_detail(tr!("ai.err.server_failed"), detail);
+            let temporary = data["error"]["code"].as_u64().is_some_and(|code| code == 429 || code >= 500);
+            return Err(if temporary { Failure::temporary(message) } else { message.into() });
         }
         let choice = &data["choices"][0];
         let delta = &choice["delta"];
-        if !thinking_emitted
-            && (delta["reasoning_content"].is_string() || delta["reasoning"].is_string())
-        {
-            thinking_emitted = true;
+        if state.add_reasoning(delta) && !state.thinking_emitted {
+            state.thinking_emitted = true;
             emit(StreamEvent::Thinking);
         }
         if let Some(content) = delta["content"]
             .as_str()
             .filter(|content| !content.is_empty())
         {
-            text.push_str(content);
+            state.text.push_str(content);
             emit(StreamEvent::Text(content));
         }
-        if let Some(parts) = delta["tool_calls"].as_array() {
-            for (i, part) in parts.iter().enumerate() {
-                let index = part["index"].as_u64().unwrap_or(i as u64);
-                let entry = calls.entry(index).or_default();
-                if let Some(id) = part["id"].as_str() {
-                    entry.0.push_str(id);
-                }
-                if let Some(name) = part["function"]["name"].as_str() {
-                    entry.1.push_str(name);
-                }
-                if let Some(args) = part["function"]["arguments"].as_str() {
-                    entry.2.push_str(args);
-                }
-            }
+        for part in delta["tool_calls"].as_array().into_iter().flatten() {
+            state.add_call(part);
         }
         if let Some(reason) = choice["finish_reason"].as_str() {
-            stop_reason = Some(reason.into());
+            state.stop_reason = Some(reason.into());
         }
         if let (Some(input), Some(output)) = (
             data["usage"]["prompt_tokens"].as_u64(),
             data["usage"]["completion_tokens"].as_u64(),
         ) {
-            usage = json!({"input_tokens": input, "output_tokens": output});
+            state.usage = json!({"input_tokens": input, "output_tokens": output});
         }
     }
     Ok(None)
@@ -2352,7 +2558,7 @@ mod tests {
                 base: &base,
                 key: key.map(str::to_owned),
             };
-            let request = client.chat_request(&agent, "test-model").unwrap();
+            let request = client.chat_request(&agent, false).unwrap();
             let headers = request.headers_ref().unwrap();
             let auth = headers.get("authorization");
             assert_eq!(
@@ -2364,7 +2570,7 @@ mod tests {
             assert!(!headers.contains_key("anthropic-beta"));
 
             let user = UserMessage::new("Question", Some("Snapshot".into()));
-            let body = openai_body(provider, "test-model", wire_messages(provider, &[], &user, false), None);
+            let body = openai_body(provider, "test-model", &wire(provider, false).messages(&[], &user, &[]), None);
             let mut expected = json!({
                 "model": "test-model", "stream": true,
                 "messages": [
@@ -2414,13 +2620,231 @@ mod tests {
         assert_eq!(reply.usage, json!({"input_tokens": 1, "output_tokens": 2}));
         assert!(reply.anthropic_raw.is_none());
 
-        let error = "data: {\"error\":{\"message\":\"model failed\"}}\n";
+        // các kiểu báo lỗi khác nhau của máy chủ tương thích
+        for error in [
+            r#"{"error":{"message":"model failed"}}"#,
+            r#"{"error":"model failed"}"#,
+            r#"{"object":"error","message":"model failed","code":400}"#,
+            r#"{"detail":"model failed"}"#,
+            r#"{"detail":[{"msg":"model failed"}]}"#,
+        ] {
+            assert_eq!(openai_stream(&[error]).err().as_deref(), Some("Máy chủ AI báo lỗi khi trả lời. model failed"), "{error}");
+        }
+    }
+
+    /// Đọc các dòng `data:` này rồi hết kết nối.
+    fn openai_stream(lines: &[&str]) -> Result<Reply, String> {
+        let stream: String = lines.iter().map(|line| format!("data: {line}\n\n")).collect();
+        read_openai_stream(&mut stream.as_bytes(), "localhost", &|| false, &|_| {})
+            .map(Option::unwrap)
+            .map_err(|failure| failure.message)
+    }
+
+    #[test]
+    fn openai_stream_keeps_what_the_server_needs_back() {
+        // DeepSeek: phần suy luận đến từng mảnh, lời gọi tool theo `index`
+        let reply = openai_stream(&[
+            r#"{"choices":[{"delta":{"reasoning_content":"Xem "}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_content":"dịch vụ"}}]}"#,
+            r#"{"choices":[{"delta":{"content":null,"reasoning_content":null,"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"services","arguments":""}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"type":"function","function":{"arguments":"{\"name\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"x\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"ports","arguments":"{}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+            "[DONE]",
+        ])
+        .unwrap();
         assert_eq!(
-            read_openai_stream(&mut error.as_bytes(), "localhost", &|| false, &|_| {})
-                .err()
-                .as_deref(),
-            Some("Máy chủ AI báo lỗi khi trả lời. model failed")
+            reply.assistant_message(Provider::Custom),
+            json!({"role": "assistant", "content": null, "reasoning_content": "Xem dịch vụ", "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "services", "arguments": "{\"name\":\"x\"}"}},
+                {"id": "c2", "type": "function", "function": {"name": "ports", "arguments": "{}"}},
+            ]})
         );
+
+        // Gemini: không có `index`, hai lời gọi ở hai mảnh khác nhau, chữ ký trong `extra_content` (có mảnh lặp lại nó)
+        let call = |id: &str, name: &str| {
+            format!(r#"{{"choices":[{{"delta":{{"tool_calls":[{{"id":"{id}","type":"function","function":{{"name":"{name}","arguments":"{{}}"}},"extra_content":{{"google":{{"thought_signature":"ký-{id}"}}}}}}]}}}}]}}"#)
+        };
+        let again = r#"{"choices":[{"delta":{"tool_calls":[{"id":"b","extra_content":{"google":{"thought_signature":"ký-b"}}}]},"finish_reason":"stop"}]}"#;
+        let reply = openai_stream(&[&call("a", "list_processes"), &call("b", "services"), again]).unwrap();
+        let sent = reply.assistant_message(Provider::Custom);
+        assert_eq!(
+            sent["tool_calls"],
+            json!([
+                {"id": "a", "type": "function", "function": {"name": "list_processes", "arguments": "{}"}, "extra_content": {"google": {"thought_signature": "ký-a"}}},
+                {"id": "b", "type": "function", "function": {"name": "services", "arguments": "{}"}, "extra_content": {"google": {"thought_signature": "ký-b"}}},
+            ])
+        );
+        assert!(reply.may_call_tools()); // kết thúc bằng "stop" vẫn là gọi tool
+
+        // máy chủ dùng `index` 0 cho mọi lời gọi; OpenRouter gửi mảng `reasoning_details`
+        let reply = openai_stream(&[
+            r#"{"choices":[{"delta":{"reasoning_details":[{"text":"1"}],"tool_calls":[{"index":0,"id":"a","function":{"name":"ports"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_details":[{"text":"2"}],"tool_calls":[{"index":0,"id":"b","function":{"name":"drives"}}]}}]}"#,
+            "[DONE]", // không nói lý do dừng nhưng lời gọi đã đủ
+        ])
+        .unwrap();
+        assert_eq!(reply.tool_calls().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["ports", "drives"]);
+        assert_eq!(reply.reasoning["reasoning_details"], json!([{"text": "1"}, {"text": "2"}]));
+        assert_eq!(reply.stop_reason, "stop");
+    }
+
+    #[test]
+    fn openai_stream_may_end_without_the_last_marker() {
+        let text = r#"{"choices":[{"delta":{"content":"Đủ"}}]}"#;
+        let stop = r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#;
+        assert_eq!(openai_stream(&[text, stop]).unwrap().text, "Đủ"); // đóng kết nối, không có [DONE]
+        let reply = openai_stream(&[text, "[DONE]"]).unwrap(); // [DONE] nhưng không nói lý do
+        assert_eq!((reply.text.as_str(), reply.stop_reason.as_str()), ("Đủ", "stop"));
+        assert_eq!(openai_stream(&[text]).err().as_deref(), Some("Kết nối máy chủ AI kết thúc trước khi trả lời xong."));
+        assert_eq!(openai_stream(&["[DONE]"]).err().as_deref(), Some("Dữ liệu trả lời từ máy chủ AI không hợp lệ."));
+        let half = r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"ports","arguments":"{\"pi"}}]}}]}"#;
+        assert!(openai_stream(&[half, "[DONE]"]).is_err());
+        // câu bị cắt: không chạy lời gọi tool dở dang
+        let cut = r#"{"choices":[{"delta":{},"finish_reason":"length"}]}"#;
+        assert!(!openai_stream(&[half, cut]).unwrap().may_call_tools());
+    }
+
+    const SERVER: &str = "http://127.0.0.1:8080/v1";
+
+    fn wire(provider: Provider, tools: bool) -> Wire<'static> {
+        Wire { provider, server: SERVER, system: SYSTEM, frame: Frame { tools, en: false }, thinking: true, echo: Echo::Own, folded: false }
+    }
+
+    /// Một lượt có tra cứu, do `provider` ở `SERVER` trả lời.
+    fn past(provider: Provider, text: &str, frame: Frame) -> HistoryTurn {
+        let claude = provider == Provider::Anthropic;
+        let thinking = json!({"type": "thinking", "thinking": "", "signature": format!("ký-{text}")});
+        let exchange = if claude {
+            vec![
+                json!({"role": "assistant", "content": [thinking, {"type": "tool_use", "id": "t", "name": "ports", "input": {"udp": true}}]}),
+                json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "CỔNG", "is_error": false}]}),
+            ]
+        } else {
+            vec![
+                json!({"role": "assistant", "content": null, "reasoning_content": "nghĩ", "tool_calls": [{"id": "t", "type": "function", "function": {"name": "ports", "arguments": "{\"udp\":true}"}}]}),
+                json!({"role": "tool", "tool_call_id": "t", "content": "CỔNG"}),
+            ]
+        };
+        let mut reasoning = Map::new();
+        if !claude {
+            reasoning.insert("reasoning_content".into(), json!("nghĩ xong"));
+        }
+        HistoryTurn {
+            user: UserMessage::new(text, None),
+            assistant: format!("Đáp {text}"),
+            anthropic_raw: claude.then(|| vec![thinking.clone(), json!({"type": "text", "text": format!("Đáp {text}")})]),
+            exchange: Some((provider, exchange)),
+            server: SERVER.into(),
+            reasoning,
+            frame: Some(frame),
+            stop_reason: "end_turn".into(),
+            refusal: String::new(),
+            no_lookups: false,
+            usage: Value::Null,
+            steps: Vec::new(),
+            at_ms: 0,
+        }
+    }
+
+    /// Đổi ngôn ngữ hoặc bật / tắt tra cứu giữa cuộc: Claude từ chối các khối thinking cũ, nên phải bỏ chúng từ đầu tới lượt
+    /// cuối cùng của khung cũ, còn các lượt sau giữ nguyên.
+    #[test]
+    fn old_thinking_is_left_out_after_the_frame_changes() {
+        let (vi, en) = (Frame { tools: true, en: false }, Frame { tools: true, en: true });
+        let user = UserMessage::new("mới", None);
+        let sent = |history: &[HistoryTurn], frame: Frame| {
+            let messages = Wire { frame, ..wire(Provider::Anthropic, true) }.messages(history, &user, &[]);
+            let wire = serde_json::to_string(&messages).unwrap();
+            ["a", "b", "c"].map(|t| wire.matches(&format!("ký-{t}")).count())
+        };
+        let turn = |text, frame| past(Provider::Anthropic, text, frame);
+        assert_eq!(sent(&[turn("a", vi), turn("b", vi)], vi), [2, 2, 0]);
+        assert_eq!(sent(&[turn("a", vi), turn("b", vi)], en), [0, 0, 0]);
+        assert_eq!(sent(&[turn("a", vi), turn("b", en)], en), [0, 2, 0]);
+        // quay lại tiếng Việt: không được bỏ riêng lượt ở giữa
+        assert_eq!(sent(&[turn("a", vi), turn("b", en), turn("c", vi)], vi), [0, 0, 2]);
+        let rejected = Wire { thinking: false, ..wire(Provider::Anthropic, true) }.messages(&[turn("a", vi)], &user, &[]);
+        assert!(!wire::carries_thinking(&rejected));
+        assert_eq!(rejected[1]["content"], json!([{"type": "tool_use", "id": "t", "name": "ports", "input": {"udp": true}}]));
+
+        // tắt tra cứu: không còn tin nhắn tool, nhưng model vẫn thấy kết quả đã tra cứu
+        let off = Frame { tools: false, en: false };
+        for provider in [Provider::Anthropic, Provider::Custom] {
+            let messages = Wire { frame: off, ..wire(provider, false) }.messages(&[past(provider, "a", vi)], &user, &[]);
+            let text = serde_json::to_string(&messages).unwrap();
+            assert!(!text.contains("tool_use") && !text.contains("tool_calls") && !text.contains("nghĩ") && !text.contains("ký-"), "{text}");
+            assert!(text.contains("<tool_results>") && text.contains("CỔNG") && text.contains("ports {"), "{text}");
+        }
+    }
+
+    /// Lượt bị từ chối không bao giờ gửi lại; câu trả lời trống không thành tin nhắn rỗng (cả hai làm hỏng mọi câu hỏi sau).
+    #[test]
+    fn refused_and_empty_answers_do_not_break_the_next_question() {
+        let frame = Frame { tools: true, en: false };
+        let user = UserMessage::new("mới", None);
+        for provider in [Provider::Anthropic, Provider::Custom] {
+            let mut refused = past(provider, "cấm", frame);
+            refused.stop_reason = "refusal".into();
+            let mut empty = past(provider, "trống", frame);
+            empty.assistant = " \n".into();
+            empty.anthropic_raw = empty.anthropic_raw.map(|_| vec![]);
+            let mut cut = past(provider, "dở", frame); // bị cắt giữa lời gọi tool: không có kết quả đi kèm
+            cut.exchange = None;
+            if let Some(raw) = &mut cut.anthropic_raw {
+                raw.push(json!({"type": "tool_use", "id": "x", "name": "ports", "input": {}}));
+            }
+            let messages = wire(provider, true).messages(&[refused, empty, cut], &user, &[]);
+            let text = serde_json::to_string(&messages).unwrap();
+            assert!(!text.contains("cấm"), "{text}");
+            assert!(!text.contains("\"id\":\"x\""), "{text}");
+            for m in messages.iter().filter(|m| m["role"] == "assistant") {
+                assert!(m["content"].as_array().is_none_or(|c| !c.is_empty()), "{m}");
+                assert!(m["content"].as_str().is_none_or(|c| !c.trim().is_empty()), "{m}");
+            }
+            let roles: Vec<&str> = messages.iter().filter_map(|m| m["role"].as_str()).collect();
+            if provider == Provider::Anthropic {
+                assert_eq!(roles, ["user", "assistant", "user", "user", "assistant", "user"]);
+            } else {
+                assert_eq!(roles, ["system", "user", "assistant", "tool", "assistant", "user", "assistant", "user"]);
+            }
+        }
+    }
+
+    /// Phần riêng của một máy chủ (suy luận, lời gọi tool) không bao giờ tới máy chủ khác, kể cả cùng nhà cung cấp.
+    #[test]
+    fn private_parts_go_back_only_to_the_same_server() {
+        let frame = Frame { tools: true, en: false };
+        let user = UserMessage::new("mới", None);
+        let history = [past(Provider::Custom, "a", frame)];
+        let same = wire(Provider::Custom, true).messages(&history, &user, &[]);
+        assert_eq!(same.len(), 6);
+        assert_eq!(same[4], json!({"role": "assistant", "content": "Đáp a", "reasoning_content": "nghĩ xong"}));
+        let other = Wire { server: "https://khac.example/v1", ..wire(Provider::Custom, true) }.messages(&history, &user, &[]);
+        assert_eq!(other[1..], [json!({"role": "user", "content": "a"}), json!({"role": "assistant", "content": "Đáp a"}), json!({"role": "user", "content": "mới"})]);
+        // máy chủ này dùng `reasoning_content`: lượt nào thiếu (bản lưu, nhà cung cấp khác) thì gửi chuỗi rỗng
+        let mut saved = past(Provider::Custom, "b", frame);
+        saved.forget_reasoning();
+        let mixed = wire(Provider::Custom, true).messages(&[saved, history[0].clone()], &user, &[]);
+        assert!(mixed.iter().filter(|m| m["role"] == "assistant").all(|m| m["reasoning_content"].is_string()));
+        assert_eq!(mixed[2]["reasoning_content"], "");
+        // gộp thành chữ: không còn tin nhắn trợ lý nào, model vẫn thấy cả kết quả tra cứu
+        let folded = Wire { folded: true, ..wire(Provider::Custom, true) }.messages(&history, &user, &[]);
+        assert_eq!(folded.len(), 2);
+        let text = folded[1]["content"].as_str().unwrap();
+        assert!(text.starts_with("<earlier_conversation>") && text.contains("CỔNG") && text.contains("Đáp a") && text.ends_with("mới"), "{text}");
+    }
+
+    #[test]
+    fn a_long_server_error_is_cut_after_the_key_is_hidden() {
+        let base = BaseUrl::parse(SERVER, Provider::Custom).unwrap();
+        let client = Client { provider: Provider::Custom, base: &base, key: Some("khoá-bí-mật".into()) };
+        let message = client.redact(format!("{}khoá-bí-mật{}", "a".repeat(395), "b".repeat(900)));
+        assert!(message.chars().count() <= 401 && message.ends_with('…'));
+        assert!(!message.contains("khoá"), "{message}");
+        // lỗi trong mảng (Google)
+        assert_eq!(error_detail(&json!([{"error": {"code": 400, "message": "missing a thought_signature"}}])), Some("missing a thought_signature"));
     }
 
     #[test]
@@ -2458,6 +2882,7 @@ mod tests {
         assert_eq!(
             read_anthropic_stream(&mut error.as_bytes(), "localhost", &|| false, &|_| {})
                 .err()
+                .map(|failure| failure.message)
                 .as_deref(),
             Some("Bị giới hạn tốc độ, thử lại sau ít phút. slow down")
         );
@@ -2470,26 +2895,31 @@ mod tests {
         let thinking = json!({"type": "thinking", "signature": "chữ ký"});
         let redacted = json!({"type": "redacted_thinking", "data": "dữ liệu"});
         let text = json!({"type": "text", "text": "Câu trả lời"});
+        let blank = json!({"type": "text", "text": "\n"});
+        let call = json!({"type": "tool_use", "id": "t", "name": "ports", "input": {}});
         let other = json!({"type": "connector_text", "text": "Kết quả"});
         let messages = [
             json!({"role": "assistant", "content": [thinking, redacted, text]}),
             json!({"role": "user", "content": [thinking, last, text]}),
             json!({"role": "assistant", "content": [
-                thinking, first, redacted, thinking, other, text, last, redacted, thinking, text
+                thinking, first, redacted, thinking, other, text, call, last, redacted, thinking, blank, text, call
             ]}),
             json!({"role": "assistant", "content": [redacted, first, thinking]}),
             json!({"role": "assistant", "content": "Câu trả lời dạng chuỗi"}),
             json!({"role": "assistant"}),
         ];
         let stored = messages.clone();
-        let body = anthropic_body(&ProviderSettings::anthropic(), &messages, None).unwrap();
+        let body = anthropic_body(&ProviderSettings::anthropic(), SYSTEM, &messages, None).unwrap();
         let outgoing: Value = serde_json::from_slice(&body).unwrap();
+        // chỉ lời gọi sau khối `fallback` cuối cùng mới được chạy
+        let reply = Reply { anthropic_raw: messages[2]["content"].as_array().cloned(), ..Reply::default() };
+        assert_eq!(reply.tool_calls().len(), 1);
 
         assert_eq!(outgoing["messages"][0], messages[0]);
         assert_eq!(outgoing["messages"][1], messages[1]);
         assert_eq!(
             outgoing["messages"][2]["content"],
-            json!([first, other, text, last, redacted, thinking, text])
+            json!([first, other, text, last, redacted, thinking, text, call])
         );
         assert_eq!(outgoing["messages"][3]["content"], json!([first, thinking]));
         assert_eq!(outgoing["messages"][4], messages[4]);
@@ -2556,10 +2986,15 @@ mod tests {
             key: Some("test-key".into()),
         };
         for (model, fallback, effort) in [
+            ("claude-opus-5-6", true, Some("max")),
+            ("claude-sonnet-5-6", true, Some("max")),
             ("claude-opus-5-5", true, Some("max")),
             ("claude-sonnet-5-5", true, Some("max")),
             ("claude-fable-5-2", true, Some("max")),
+            ("claude-mythos-5-2", true, Some("max")),
             ("claude-fable-5-1", true, Some("max")),
+            ("claude-mythos-5-1", true, Some("max")),
+            ("claude-fable-5", true, Some("max")),
             ("claude-opus-5", true, Some("max")),
             ("claude-haiku-5-5", false, Some("max")),
             ("claude-haiku-4-5-20251001", false, None),
@@ -2570,9 +3005,11 @@ mod tests {
                 effort: "max".into(),
                 ..ProviderSettings::default()
             };
-            let body = anthropic_body(&config, &[], None).unwrap();
+            let body = anthropic_body(&config, SYSTEM, &[], None).unwrap();
             let body: Value = serde_json::from_slice(&body).unwrap();
-            let request = client.chat_request(&agent, model).unwrap();
+            // trong lịch sử có khối `fallback` thì model nào cũng phải kèm header beta
+            assert!(needs_fallback_beta(model, &[json!({"role": "assistant", "content": [{"type": "fallback"}]})]));
+            let request = client.chat_request(&agent, needs_fallback_beta(model, &[json!({"role": "user", "content": "Q"})])).unwrap();
             let headers = request.headers_ref().unwrap();
             let beta = headers.get("anthropic-beta");
 
@@ -2598,7 +3035,7 @@ mod tests {
             effort: "không-hợp-lệ".into(),
             ..ProviderSettings::default()
         };
-        let body: Value = serde_json::from_slice(&anthropic_body(&invalid, &[], None).unwrap()).unwrap();
+        let body: Value = serde_json::from_slice(&anthropic_body(&invalid, SYSTEM, &[], None).unwrap()).unwrap();
         assert!(body.get("output_config").is_none());
     }
 
@@ -2658,11 +3095,8 @@ mod tests {
                     if succeed {
                         Ok(Some(Reply {
                             text: "Câu trả lời".into(),
-                            anthropic_raw: None,
                             stop_reason: "end_turn".into(),
-                            usage: Value::Null,
-                            exchange: None,
-                            openai_calls: None,
+                            ..Reply::default()
                         }))
                     } else {
                         Err("Lỗi thử nghiệm.".into())
@@ -2683,8 +3117,7 @@ mod tests {
             ]),
             stop_reason: "end_turn".into(),
             usage: json!({"input_tokens": 1, "output_tokens": 2}),
-            exchange: None,
-            openai_calls: None,
+            ..Reply::default()
         }
     }
 

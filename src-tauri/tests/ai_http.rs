@@ -326,6 +326,183 @@ fn saved_chat_reopens_and_the_model_gets_the_same_history() {
     assert_eq!(m[5], json!({"role": "user", "content": "third"}));
 }
 
+/// Cấu hình tạm: nhà cung cấp `provider`, máy chủ thử `base`.
+fn config_for(provider: &str, base: &str) -> TempConfig {
+    let config = TempConfig::new();
+    ai::set_config_at(
+        &config.0,
+        AiConfigUpdate {
+            provider: Some(provider.into()),
+            target: Some(provider.into()),
+            model: (provider == "custom").then(|| "local-model".into()),
+            base_url: Some(base.into()),
+            api_key: (provider == "anthropic").then(|| "anthropic-test-key".into()),
+            ..AiConfigUpdate::default()
+        },
+    )
+    .unwrap();
+    config
+}
+
+fn kinds(events: &Value) -> Vec<&str> {
+    events.as_array().unwrap().iter().map(|e| e["kind"].as_str().unwrap()).collect()
+}
+
+/// DeepSeek: gọi tool kèm phần suy luận, và bắt buộc nhận lại nó.
+const REASONED_CALL: &str = concat!(
+    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"look\"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"services\",\"arguments\":\"{}\"},\"extra_content\":{\"sig\":\"s1\"}}]}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
+const REASONED_ANSWER: &str = concat!(
+    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"done\"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
+const NEEDS_REASONING: &str = r#"{"error":{"message":"The reasoning_content in the thinking mode must be passed back to the API."}}"#;
+
+#[test]
+fn a_server_that_needs_its_reasoning_back_gets_it() {
+    let (base, server) = mock_server(&[
+        ("200 OK", "text/event-stream", REASONED_CALL),
+        ("200 OK", "text/event-stream", REASONED_ANSWER),
+        ("200 OK", "text/event-stream", REASONED_ANSWER),
+        // mở lại từ đĩa: bản lưu không có phần suy luận, máy chủ từ chối một lần
+        ("400 Bad Request", "application/json", NEEDS_REASONING),
+        ("200 OK", "text/event-stream", REASONED_ANSWER),
+    ]);
+    let config = config_for("custom", &base);
+    let dir = config.0.parent().unwrap().join("chats");
+    let chats = Chats::with_store(ChatStore::at(dir.clone(), config.0.clone()));
+    let events = send_in(&config.0, &chats, "creason01", "one", true);
+    assert_eq!(kinds(&events), ["thinking", "tool", "tool", "thinking", "delta", "done"]);
+    assert!(events[5].get("no_lookups").is_none());
+    send_in(&config.0, &chats, "creason01", "two", true);
+    drop(chats);
+
+    let chats = Chats::with_store(ChatStore::at(dir, config.0.clone()));
+    chats.open_saved("creason01").unwrap().unwrap();
+    let events = send_in(&config.0, &chats, "creason01", "three", true);
+    assert_eq!(kinds(&events), ["thinking", "delta", "done"]);
+    assert!(events[2].get("no_lookups").is_none());
+
+    let requests = server.join().unwrap();
+    let call = &requests[1].body["messages"][2];
+    assert_eq!(call["reasoning_content"], "look");
+    assert_eq!(call["tool_calls"][0]["extra_content"], json!({"sig": "s1"}));
+    let m = requests[2].body["messages"].as_array().unwrap();
+    assert_eq!(m[2]["reasoning_content"], "look");
+    assert_eq!(m[4], json!({"role": "assistant", "content": "Answer", "reasoning_content": "done"}));
+    let saved = serde_json::to_string(&requests[3].body["messages"]).unwrap();
+    assert!(!saved.contains("reasoning_content") && !saved.contains("extra_content"), "{saved}");
+    let m = requests[4].body["messages"].as_array().unwrap();
+    assert!(requests[4].body["tools"].is_array());
+    assert_eq!(m.iter().filter(|m| m["role"] == "assistant").count(), 3);
+    assert!(m.iter().filter(|m| m["role"] == "assistant").all(|m| m["reasoning_content"] == ""));
+}
+
+/// Máy chủ nhận tool nhưng từ chối kết quả gửi lại: câu trả lời vẫn dựa trên những gì đã tra cứu, và người dùng được báo.
+#[test]
+fn rejected_lookup_results_are_sent_as_text() {
+    let (base, server) = mock_server(&[
+        ("200 OK", "text/event-stream", OPENAI_TOOL_CALL),
+        ("400 Bad Request", "application/json", r#"[{"error":{"message":"Function call is missing a thought_signature"}}]"#),
+        ("200 OK", "text/event-stream", OPENAI_REPLY),
+        // câu sau: OpenRouter không có máy chủ nào nhận tool
+        ("404 Not Found", "application/json", r#"{"error":{"message":"No endpoints found that support tool use"}}"#),
+        ("200 OK", "text/event-stream", OPENAI_REPLY),
+        ("400 Bad Request", "application/json", r#"{"detail":[{"msg":"bad model"}]}"#),
+        ("400 Bad Request", "application/json", r#"{"detail":[{"msg":"bad model"}]}"#),
+    ]);
+    let config = config_for("custom", &base);
+    let chats = Chats::default();
+    let events = send_with_tools(&config.0, &chats, "one");
+    assert_eq!(kinds(&events), ["tool", "tool", "thinking", "delta", "done"]);
+    assert_eq!(events[4]["no_lookups"], true);
+    let events = send_with_tools(&config.0, &chats, "two");
+    assert_eq!(events.as_array().unwrap().last().unwrap()["no_lookups"], true);
+    let events = send_with_tools(&config.0, &chats, "three");
+    assert_eq!(events, json!([{"chat_id": "chat", "kind": "error", "message": "Custom trả về lỗi HTTP 400. bad model"}]));
+
+    let requests = server.join().unwrap();
+    let last = &requests[2].body;
+    assert!(last.get("tools").is_none());
+    let m = last["messages"].as_array().unwrap();
+    assert_eq!(m.len(), 2);
+    assert_eq!(m[1]["content"], "<tool_results>\n[services {\"name\":\"x\"}]\nRESULT services\n\n\n</tool_results>\n\none");
+    // câu sau vẫn có kết quả đó, dưới dạng chữ
+    let m = requests[3].body["messages"].as_array().unwrap();
+    assert_eq!(m.len(), 4);
+    assert!(m[1]["content"].as_str().unwrap().contains("RESULT services"));
+    assert!(requests[3].body["tools"].is_array() && requests[4].body.get("tools").is_none());
+}
+
+const REFUSED: &str = concat!(
+    "event: message_start\ndata: {\"message\":{\"usage\":{\"input_tokens\":3}}}\n\n",
+    "event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"refusal\",\"stop_details\":{\"type\":\"refusal\",\"explanation\":\"Because.\"}},\"usage\":{\"output_tokens\":0}}\n\n",
+    "event: message_stop\ndata: {}\n\n",
+);
+
+#[test]
+fn a_refused_question_does_not_reach_the_model_again() {
+    let (base, server) = mock_server(&[
+        ("200 OK", "text/event-stream", REFUSED),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+        // Claude không nhận khối thinking cũ: gửi lại một lần không kèm chúng, câu sau nữa cũng không
+        ("400 Bad Request", "application/json", r#"{"error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block."}}"#),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+    ]);
+    let config = config_for("anthropic", &base);
+    let chats = Chats::default();
+    let events = send(&config.0, &chats, "refused question", None);
+    assert_eq!(events, json!([{"chat_id": "chat", "kind": "error", "message": "Claude từ chối trả lời yêu cầu này. Because."}]));
+    for text in ["one", "two", "three"] {
+        assert_eq!(kinds(&send(&config.0, &chats, text, None)), ["thinking", "delta", "done"]);
+    }
+
+    let requests = server.join().unwrap();
+    assert_eq!(requests[1].body["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "one"}]}]));
+    assert_eq!(requests[2].body["messages"][1]["content"][0]["type"], "thinking");
+    assert_eq!(requests[3].body["messages"][1]["content"], json!([{"type": "text", "text": "Claude reply"}]));
+    let m = requests[4].body["messages"].as_array().unwrap();
+    assert_eq!(m[1]["content"], json!([{"type": "text", "text": "Claude reply"}]));
+    assert_eq!(m[3]["content"][0]["type"], "thinking"); // lượt mới hơn thì vẫn giữ
+}
+
+#[test]
+fn temporary_errors_are_retried_and_lasting_ones_are_not() {
+    let (base, server) = mock_server(&[
+        ("529 Overloaded\r\nRetry-After: 0", "application/json", r#"{"error":{"type":"overloaded_error","message":"Overloaded"}}"#),
+        ("200 OK\r\nX-Note: overloaded in the stream", "text/event-stream", "event: error\ndata: {\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+        // hết hạn mức chi tiêu, máy chủ bảo đừng thử lại, chờ quá lâu: báo ngay
+        ("429 Too Many Requests\r\nRetry-After: 0", "application/json", r#"{"error":{"type":"rate_limit_error","message":"Limit.","details":{"error_code":"enforced_spend_limit_reached"}}}"#),
+        ("500 Internal Server Error\r\nX-Should-Retry: false", "application/json", "{}"),
+        ("429 Too Many Requests\r\nRetry-After: 300", "application/json", "{}"),
+    ]);
+    let config = config_for("anthropic", &base);
+    let chats = Chats::default();
+    assert_eq!(kinds(&send(&config.0, &chats, "one", None)), ["retry", "retry", "thinking", "delta", "done"]);
+    for expected in [
+        "Tài khoản Claude đã hết tiền hoặc chạm hạn mức chi tiêu. Hãy kiểm tra phần thanh toán trên trang của nhà cung cấp. Limit.",
+        "Máy chủ Claude đang quá tải/lỗi, thử lại sau.",
+        "Bị giới hạn tốc độ, thử lại sau ít phút.",
+    ] {
+        assert_eq!(send(&config.0, &chats, "two", None), json!([{"chat_id": "chat", "kind": "error", "message": expected}]));
+    }
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests[0].body, requests[2].body);
+
+    // máy chủ tuỳ chỉnh chưa chạy: báo ngay, không bắt đợi
+    let config = config_for("custom", &base);
+    let started = Instant::now();
+    assert_eq!(kinds(&send(&config.0, &chats, "three", None)), ["error"]);
+    assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+}
+
 fn send_with_tools(config: &Path, chats: &Chats, text: &str) -> Value {
     send_in(config, chats, "chat", text, true)
 }
@@ -397,9 +574,8 @@ fn listing_uses_saved_provider_credentials_and_maps_http_errors() {
     );
 
     let requests = server.join().unwrap();
-    for request in &requests {
-        assert_eq!(request.line, "GET /v1/models HTTP/1.1");
-    }
+    let lines: Vec<&str> = requests.iter().map(|r| r.line.as_str()).collect();
+    assert_eq!(lines, ["GET /v1/models HTTP/1.1", "GET /v1/models HTTP/1.1", "GET /v1/models?limit=1000 HTTP/1.1"]);
     assert_eq!(
         requests[0].headers["authorization"],
         "Bearer custom-test-key"

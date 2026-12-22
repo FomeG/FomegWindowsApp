@@ -187,14 +187,21 @@
                 {/each}
               </div>
             {/if}
-            {#if m.thinking && !m.text}
-              <div class="thinking muted small"><span class="spin sm"></span> {t('ai.thinking')}</div>
-            {:else if m.streaming && !m.text}
-              <div class="thinking muted small"><span class="spin sm"></span> {t('ai.connecting')}</div>
-            {/if}
             {#if m.text}
               <!-- renderMarkdown escape HTML trước rồi mới thêm thẻ của chính nó -->
               <div class="md">{@html renderMarkdown(m.text, { done: !m.streaming })}</div>
+            {/if}
+            {#if m.retrying}
+              <div class="thinking muted small" role="status"><span class="spin sm"></span> {t('ai.retrying')}</div>
+            {:else if m.thinking && !m.text}
+              <div class="thinking muted small"><span class="spin sm"></span> {t('ai.thinking')}</div>
+            {:else if m.streaming && !m.text}
+              <div class="thinking muted small"><span class="spin sm"></span> {t('ai.connecting')}</div>
+            {:else if !m.streaming && !m.text.trim()}
+              <p class="msg-note muted small">{t('ai.no_answer')}</p>
+            {/if}
+            {#if m.no_lookups}
+              <p class="msg-note muted small"><Glyph name="info" size={12} /> {t('ai.no_lookups')}</p>
             {/if}
             {#if !m.streaming && m.text}
               <div class="msg-foot">
