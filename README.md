@@ -187,14 +187,16 @@ Các nhóm cài đặt:
 - **Các trang**: nguồn hiện mặc định ở trang Khởi động, hỏi lại trước khi kết thúc tiến trình, ngưỡng "Lâu không dùng", cách dọn thư mục liên quan sau khi gỡ (Chuyển vào Thùng rác hoặc Xoá vĩnh viễn).
 - **Trợ lý AI**: nhà cung cấp, khoá, model, mức suy nghĩ, những gì trợ lý được xem.
 - **Agent (MCP)**: hướng dẫn nối MCP cho từng ứng dụng AI.
-- **Windows**: tuỳ chọn "Tự mở lại app sau khi khởi động lại" của Windows, thu xuống khay hệ thống khi đóng cửa sổ, trạng thái quyền Admin, và chạy app cùng Windows (mở ẩn ở khay khi đăng nhập, không hỏi UAC).
+- **Windows**: tuỳ chọn "Tự mở lại app sau khi khởi động lại" của Windows, thu xuống khay hệ thống khi đóng cửa sổ, mở lại app bằng quyền Admin, và chạy app cùng Windows (mở ẩn ở khay khi đăng nhập).
 - **Phím tắt**: danh sách phím tắt dùng được trong app.
 - **Nhật ký**: mở tệp log, đổi thư mục lưu log.
 - **Thông tin**: phiên bản, tự kiểm tra bản mới, thư mục dữ liệu, cấu hình máy chi tiết (có nút "Sao chép tất cả").
 
 **Khay hệ thống:** bấm nút đóng (X) thì app ẩn xuống khay cạnh đồng hồ và vẫn chạy nền. Bấm vào icon để mở lại cửa sổ; chuột phải vào icon → **Thoát** để tắt hẳn. Nếu muốn nút đóng thoát app như thường, tắt tuỳ chọn "Thu xuống khay hệ thống khi đóng cửa sổ" ở **Cài đặt → Windows**. Mở app lần nữa khi nó đang chạy sẽ hiện lại cửa sổ đang có, không mở thêm bản thứ hai.
 
-**Chạy cùng Windows:** bật "Chạy app cùng Windows" ở **Cài đặt → Windows** thì mỗi lần bạn đăng nhập, khoảng 10 giây sau app tự mở và nằm ở khay hệ thống, không hiện cửa sổ, không hỏi UAC; bấm icon khay để mở. Chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. App tạo một tác vụ `Autostart-…` trong thư mục `fomeg-windows-app` của Task Scheduler (thấy ở trang Khởi động, nguồn Scheduled Task); tắt tuỳ chọn hoặc gỡ app là tác vụ bị xoá (kể cả khi cài lại bằng tay và chọn "Uninstall before installing", hoặc khi gỡ app nhưng bấm Huỷ ở hộp báo app đang chạy: bật lại ở Cài đặt → Windows). Chỉ bật được với bản cài trong Program Files và khi tài khoản đang đăng nhập là Admin.
+**Chạy cùng Windows:** bật "Chạy app cùng Windows" ở **Cài đặt → Windows** thì mỗi lần bạn đăng nhập, app tự mở và nằm ở khay hệ thống, không hiện cửa sổ; bấm icon khay để mở. Chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. Đó là mục `fomeg-windows-app` trong khoá Run của tài khoản (thấy ở trang Khởi động và Task Manager, tắt được ở cả hai nơi); tắt tuỳ chọn hoặc gỡ app là mục bị xoá (kể cả khi cài lại bằng tay và chọn "Uninstall before installing": bật lại ở Cài đặt → Windows).
+
+**Quyền Admin:** app mở bằng quyền thường. Khi cần đổi dịch vụ, mục khởi động của cả máy, biến hệ thống hay quét cả ổ nhanh, bấm **Mở lại bằng quyền Admin** ở thanh trạng thái, ở dòng đếm của trang hoặc trong thông báo lỗi: Windows hỏi UAC rồi app mở lại ở đúng trang đang xem. Lúc đó tiêu đề cửa sổ ghi "Quản trị viên", và đóng cửa sổ là thoát hẳn.
 
 ## Trợ lý AI
 
@@ -275,10 +277,10 @@ Thay đổi khó đảo ngược hoặc đụng nhiều mục một lúc đều 
 - **Biến môi trường:**
   - Biến Windows cần không xoá được, Path không để trống được, Path hệ thống không được mất System32.
   - Mỗi thay đổi đều có giá trị cũ được lưu lại để hoàn tác (100 thay đổi gần nhất).
-- **Thư mục log:** vì app chạy bằng quyền Admin, bạn không chọn được thư mục hệ thống, Program Files hay gốc ổ làm nơi lưu log.
+- **Thư mục log:** vì app có thể chạy bằng quyền Admin, bạn không chọn được thư mục hệ thống, Program Files hay gốc ổ làm nơi lưu log.
 - **Trợ lý AI và MCP** chỉ đọc. Mọi thay đổi đi qua popup xem lại ở trên.
 - **Nhật ký:** mọi thay đổi app đã làm (bật / tắt, dịch vụ, dọn dẹp, gỡ cài đặt…) đều được ghi vào tệp log.
-- **Cập nhật:** bản cập nhật được kiểm chữ ký trước khi cài. App cài vào Program Files (chỉ Admin sửa được) vì app chạy bằng quyền Admin.
+- **Cập nhật:** bản cập nhật được kiểm chữ ký trước khi cài. App cài vào Program Files (chỉ Admin sửa được) vì app có thể được mở lại bằng quyền Admin.
 
 ## Nhẹ và nhanh
 
@@ -320,7 +322,7 @@ Số đo trên máy thử:
    ```
 
 3. Chạy bộ cài (bộ cài bằng tiếng Anh). Nếu SmartScreen báo "Windows protected your PC", chọn **More info → Run anyway**. Cảnh báo này xuất hiện vì bộ cài chưa có chữ ký Authenticode.
-4. App được cài cho toàn máy vào Program Files, nên cần quyền Admin. Mỗi lần mở app, Windows sẽ hỏi UAC. Đây là bình thường (trừ khi bật "Chạy app cùng Windows": lúc đăng nhập app tự mở không hỏi).
+4. App được cài cho toàn máy vào Program Files, nên Windows hỏi UAC khi cài và khi cập nhật. Mở app thì không hỏi.
 
 ### Cập nhật
 
@@ -349,12 +351,12 @@ Số đo trên máy thử:
 | `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` | Máy chủ MCP do app tự giải nén |
 | `%LOCALAPPDATA%\com.fomeg.windows-app` | Dữ liệu WebView2: chủ đề, ngôn ngữ, tuỳ chọn giao diện |
 | `HKCU\Software\fomeg-windows-app\Disabled` | Mục RunOnce / Policy Run đã tắt được cất ở đây để bật lại được |
-| Task Scheduler `\fomeg-windows-app\Autostart-<SID>` | Chỉ có khi bật "Chạy app cùng Windows"; bị xoá khi tắt tuỳ chọn hoặc gỡ app |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, giá trị `fomeg-windows-app` | Chỉ có khi bật "Chạy app cùng Windows"; bị xoá khi tắt tuỳ chọn hoặc gỡ app |
 
 ## Câu hỏi thường gặp
 
-**Vì sao app đòi quyền Admin?**
-Hầu hết việc app làm đều cần quyền này: đổi mục khởi động của toàn máy, chạy / dừng và đổi kiểu khởi động dịch vụ, đọc bảng tệp MFT của ổ, đọc lịch sử chạy chương trình (BAM, Prefetch), sửa biến hệ thống, gỡ ứng dụng. Không có quyền Admin thì chỉ xem được, mọi thay đổi bị từ chối. Cũng vì chạy bằng Admin nên app cài vào Program Files: ở đó chỉ Admin sửa được tệp exe, chương trình khác không tráo được.
+**Khi nào cần quyền Admin?**
+App mở bằng quyền thường và như vậy là đủ để xem gần hết, đổi mục khởi động của riêng bạn, dọn tệp tạm và cache của tài khoản, sửa biến người dùng, gỡ ứng dụng (trình gỡ tự hỏi khi cần). Cần quyền Admin để đổi mục khởi động của toàn máy và tác vụ, chạy / dừng và đổi kiểu khởi động dịch vụ, sửa biến hệ thống, dọn thư mục của Windows, đọc bảng tệp MFT để quét cả ổ nhanh, đọc đủ lịch sử chạy chương trình (BAM, Prefetch), và xem hoặc kết thúc tiến trình của hệ thống. Bấm "Mở lại bằng quyền Admin" khi cần. App cài vào Program Files vì ở đó chỉ Admin sửa được tệp exe, chương trình khác không tráo được.
 
 **Trợ lý AI có tự thay đổi máy không?**
 Không. Công cụ của trợ lý (và của máy chủ MCP) chỉ đọc. Mọi đề xuất (xoá, dọn, tắt khởi động, đổi dịch vụ, kết thúc tiến trình, đóng cổng, sửa biến môi trường) đều mở popup để bạn kiểm tra và tích từng mục. Bước xác nhận này không tắt được.
@@ -387,7 +389,7 @@ Tauri 2 + Svelte 5 + Vite (JavaScript thuần) cho giao diện, Rust cho backend
 
 ```powershell
 npm install
-npm run tauri dev      # bản debug, chạy không có quyền Admin nên thao tác thay đổi bị từ chối; muốn thử thật thì mở terminal bằng "Run as administrator"
+npm run tauri dev      # bản debug, quyền thường như bản cài; muốn thử việc cần quyền Admin thì mở terminal bằng "Run as administrator"
 npm run dev            # chỉ giao diện, chạy trong trình duyệt với dữ liệu giả lập (mock)
 npm run tauri build    # exe portable: target\release\fomeg-windows-app.exe (đã nhúng máy chủ MCP, không tự cập nhật)
 npm run build:mcp      # riêng máy chủ MCP: target\release\fomeg-windows-app-mcp.exe

@@ -8,7 +8,7 @@ description = "Vietnamese's Ultimate W App – Windows startup, services, proces
 name = "fomeg_windows_app_lib"
 crate-type = ["rlib"]
 
-# main.rs không có test; bản release của nó đòi quyền Admin nên cargo test không mở được (os error 740)
+# main.rs không có test (chỉ gọi thư viện)
 [[bin]]
 name = "fomeg-windows-app"
 path = "src/main.rs"

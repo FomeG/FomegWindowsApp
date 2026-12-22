@@ -1,6 +1,6 @@
 # fomeg-windows-app-mcp: MCP server CHỈ ĐỌC (stdio) cho Claude Code / Claude Desktop / coding agent khác.
-# Crate riêng để exe KHÔNG nhúng manifest đòi Admin của app (tauri-build gắn manifest vào mọi binary của gói src-tauri),
-# nên agent khởi chạy được mà không bật UAC. Thuộc workspace ở gốc repo (chung Cargo.lock, target/, profile).
+# Crate riêng: app nhúng exe đã build xong, và máy chủ không kéo theo mã cửa sổ / khay / cập nhật.
+# Thuộc workspace ở gốc repo (chung Cargo.lock, target/, profile).
 # Mã dùng chung: fomeg_windows_app_lib::core::{agent_tools, mcp}.
 [package]
 name = "fomeg-windows-app-mcp"

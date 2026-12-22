@@ -8,7 +8,7 @@ The current pages (Processes, Startup, Services, Ports, Cleanup) are the referen
 1. **Page head** `header.page-head`: `h1` + ONE muted line, then `.ph-actions` on the right (nowrap). The muted line is a summary: plain text, or `.ports-sum` with `<b>` numbers separated by `.dot-sep` (`|`); warnings use `.warn-text`. Actions, in this order: small timing (`.faint.small`, e.g. "1.8 s"), "Hỏi AI" (`Glyph chat`), the inspector toggle (`insp.fits` only, `pane`/`paneClose`), refresh / re-scan as `RefreshButton` (timing goes in its `info`), then at most one primary or danger action (`btn danger solid`). Refresh is never `primary`.
 2. **Filter bar** `.toolbar.wtm-bar`: `SearchBox` (280 px) + `FilterTabs` (underlined tabs with counts; `[id, text, count]`) + `span.grow` + `label.check` checkboxes on the right.
 3. **Optional chips** `.chips.src-chips` with a label `span.chips-lbl` ("Nguồn:", "Khởi động:"). Chips have counts and toggle on click. When a non-default filter is on, offer a way back ("Mọi nguồn", "Về mặc định").
-4. **Count line** `p.muted.small.count-line`: "N mục · …". Short status goes here (e.g. "đang đo 2 mục…" with `span.spin.xs`, admin hints in `.warn-text`).
+4. **Count line** `p.muted.small.count-line`: "N mục · …". Short status goes here (e.g. "đang đo 2 mục…" with `span.spin.xs`, and what needs admin rights: `<AdminHint text={…} />` as the last part).
 5. **Table**: `DataTable` fills the rest. Cards (`.card`, e.g. the Ports tools card) go above the table only when they are the page's main tool.
 
 ## Shared building blocks (use these, don't re-create them)
@@ -31,6 +31,7 @@ The current pages (Processes, Startup, Services, Ports, Cleanup) are the referen
 | Formatting | `format.js` (`fmtBytes`, `fmtInt`, `fmtPct`, `collator`, `errText`, `copyText`) |
 | Saved UI prefs | `loadPref` / `savePref` (`prefs.svelte.js`) for sort / toggles a user expects to persist |
 | A setting / option | `OptionRow.svelte` (RustWTM `option`: one card per option, `glyph` + `title` + muted `desc` on the left, the control on the right; `on`/`onchange` alone = switch with "Bật/Tắt"; `stateLabel` replaces that text while the real state is unknown (`'–'`, never "Tắt"); `below` snippet for status/small buttons, buttons in `.opt-actions`). Groups get an `h2.opt-group` heading. Rows sit in a container (`.set-col` / `.opt-list`, `container-type: inline-size`) and stack below 520 px, so the same rows work in the AI panel |
+| Something needs admin rights | `AdminHint.svelte`: a quiet sentence + the link "Mở lại bằng quyền Admin", drawn only while the app runs with normal rights (`text` = in the count line; without `text` = after a sentence of your own). Error toasts and `ActionReview` rows add the button by themselves for errors with the admin mark (`admin.helps(text)`). Normal rights are the normal state: no warning colors, no banner, controls stay enabled |
 | AI provider settings | `AiSettings.svelte` (used by the Settings page and the AI panel; never copy its form) |
 
 ## Tables

@@ -88,7 +88,7 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
 | `folder_files` | tệp lớn nhất trong 1 thư mục (chỉ tên/cỡ/ngày) | `du::list_files` | ms |
 | `cleanup_report` | kết quả quét dọn dẹp (mục, cỡ, an toàn/cân nhắc); chưa quét thì quét (≤ 3,5 s) | `Cleaner` | 0–3,5 s |
 | `cleanup_item` | 1 mục dọn dẹp: mọi đường dẫn, phần mới < 24 h | `Cleaner` plan | ~0 |
-| `app_info` | phiên bản app, đang chạy Admin không, khoảng cập nhật, độ dài lịch sử hiệu năng, có chạy cùng Windows không (tác vụ đăng nhập, không lộ SID) | AppState + `autostart::summary` | vài ms |
+| `app_info` | phiên bản app, đang chạy Admin không, khoảng cập nhật, độ dài lịch sử hiệu năng, có chạy cùng Windows không (mục trong khoá Run) | AppState + `autostart::summary` | vài ms |
 
 Gợi ý thao tác (không phải tool): khối đề xuất có sẵn `xoa`, `dong_cong`, `don_dep`; thêm sau `tat_khoi_dong`
 (bật/tắt mục khởi động), `dich_vu` (đổi kiểu khởi động / dừng), `ket_thuc` (kết thúc tiến trình) – đều qua `ActionReview`.

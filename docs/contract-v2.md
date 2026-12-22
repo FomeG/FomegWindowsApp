@@ -74,8 +74,10 @@ While hidden the backend keeps sampling every `set_idle_interval` ms (default 5 
 ### Command `set_idle_interval({ ms })`
 `ms` ∈ {5000 (default), 15000, 60000} or `0` = take no samples while hidden / minimized / paused (the history gets a gap). The frontend re-sends the saved value (`ui:idleMs`) at startup.
 
-### Command `relaunch_admin()`
-Starts the app's own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits this instance. Declined UAC → `Err`, the app keeps running.
+### Command `relaunch_admin({ page })`
+The app runs with normal rights (`asInvoker`). This starts its own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits this instance; the new copy waits for the old one (`--after=<pid>`) and opens `page` (`--page=<id>`, a lowercase page id; anything else opens the Overview). Declined UAC → `Err`, the app keeps running. The UI goes through `admin.relaunch()` (`src/lib/admin.svelte.js`), which asks first.
+
+"Needs admin rights" errors of every command start with the invisible character U+2063 (`errors.need_admin` and the like in `src-tauri/locales`), also when they are part of a longer message. `needsAdmin(text)` in `format.js` finds it, so the UI can offer the restart in both languages.
 
 ### Command `set_locale({ locale })`
 `"vi"` (default) or `"en"`: language of backend messages (`tr!`, `src-tauri/locales/*.yml`) and of the AI assistant's replies.
@@ -83,14 +85,15 @@ Starts the app's own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits t
 ### Command `set_close_to_tray({ on })` + event `tray`
 `on = true`: the window's close button hides the window to the system tray instead of exiting (only while the tray icon exists). The UI calls it at startup with `prefs.trayOnClose` and when the option changes; the backend default is off. Event `tray` → `{ hidden: bool }` whenever the window is hidden to / shown from the tray (also when a second start of the app shows the running one).
 
-### Command `launch_info()` → `{ autostart, hidden }`
-- `autostart`: the app was started by its logon task (`fomeg-windows-app.exe --autostart`, see Autostart).
+### Command `launch_info()` → `{ autostart, hidden, page }`
+- `autostart`: Windows started the app at sign-in (`fomeg-windows-app.exe --autostart`, see Autostart).
+- `page`: page to open first when the app was just restarted as administrator, else `null`.
 - `hidden`: the main window has not been shown yet. It is created hidden (`visible: false` in `tauri.conf.json`), and a normal start shows it in `setup`.
 
-Sync command (reads two flags). `main.js` subscribes to `tray` first, then calls it before mounting the UI. While `hidden`, it only re-sends `set_idle_interval` (when not 5000), `set_history_len` (when not 1 h) and `set_close_to_tray`, then mounts on the first `tray` `{ hidden: false }` (tray icon, tray menu, or the app started again). An app started with Windows therefore draws and scans nothing until it is opened. A second start with `--autostart` while the app already runs exits quietly and never shows the running window.
+Sync command (reads flags and the command line). `main.js` subscribes to `tray` first, then calls it before mounting the UI. While `hidden`, it only re-sends `set_idle_interval` (when not 5000), `set_history_len` (when not 1 h) and `set_close_to_tray`, then mounts on the first `tray` `{ hidden: false }` (tray icon, tray menu, or the app started again). An app started with Windows therefore draws and scans nothing until it is opened. A second start with `--autostart` while the app already runs exits quietly and never shows the running window.
 
 ### Command `get_settings()` → `Settings`
-`{ restart_apps, is_admin, log_path, log_dir, log_dir_custom, data_dir }`. `log_dir` is the folder holding `log.txt`
+`{ restart_apps, is_admin, admin_session, exe_protected, log_path, log_dir, log_dir_custom, data_dir }`. `is_admin`: the app has admin rights now. `admin_session`: it has them because the user agreed at the UAC prompt (closing the window then quits); false when `is_admin` comes from UAC being off or the built-in Administrator account. `exe_protected`: the exe is in Program Files, where only admins can replace it; when false the UI warns before restarting as administrator. `log_dir` is the folder holding `log.txt`
 (the user's choice, else `data_dir` = `%LOCALAPPDATA%\fomeg-windows-app`).
 
 ### Commands `set_restart_apps({ on })`, `open_log()`
@@ -113,44 +116,33 @@ write-tested before it is saved to `<data_dir>\log_dir.txt`; an existing `log.tx
 - `open_location({ item })` — selects its file in Explorer, or shows where the entry is stored when the file is gone (Registry Editor, Task Scheduler, Services, Startup folder).
 
 ## Autostart (Cài đặt → Windows → "Chạy app cùng Windows") — `core/autostart.rs`
-The app needs admin rights (`requireAdministrator`), and Windows never starts such an exe from Registry Run or the Startup folder at sign-in. "Start with Windows" is therefore one Scheduled Task per Windows account: `\fomeg-windows-app\Autostart-<SID of the current user>`, registered from XML (`ITaskFolder::RegisterTask`, `TASK_CREATE_OR_UPDATE`, `TASK_LOGON_INTERACTIVE_TOKEN`). Its settings:
-- logon trigger for that SID, delay `PT10S`
-- principal = that SID, `InteractiveToken`, `HighestAvailable` (starts elevated without UAC)
-- action `"<this exe>" --autostart`, working folder = the exe's folder, no environment variables
-- `AllowStartOnDemand` false, so no process can start it outside sign-in
-- `ExecutionTimeLimit PT0S`, `DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries` false, `MultipleInstancesPolicy IgnoreNew`, `Priority 4`, `Hidden` false
-
-The task is the only source of truth (no UI pref). It appears on the Startup page as a normal `Task` item (`key1` = `\fomeg-windows-app\`, source Scheduled Task). Release builds always drop the user's `WEBVIEW2_*`, `COR_*`, `CORECLR_*` and `DOTNET_STARTUP_HOOKS` variables and pin `windir` / `SystemRoot` at startup (`harden_env`), because the task passes the user's environment to an elevated process.
+One value in the account's Run key, like any other app: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `fomeg-windows-app` = `"<this exe>" --autostart`. The app then starts with normal rights, hidden in the tray. The value is the only source of truth (no UI pref). The Startup page and Task Manager list it as a normal `Run` item and can turn it off (`StartupApproved\Run`).
 
 ### Type `Autostart`
-`{ state, can_on, can_off, reason, task, target, exe, error }`
+`{ state, can_on, can_off, reason, target, exe }`
 - `state`:
-  - `off`: no task.
-  - `on`: enabled, runs this exe with `--autostart`, highest run level, enabled logon trigger.
-  - `disabled`: exists but turned off (Startup page / Task Scheduler).
-  - `changed`: exists but runs another exe or other arguments, or lost its logon trigger or run level (wins over `disabled`).
-  - `unknown`: could not be read (non-elevated copy).
-  - `error`: an elevated copy could not read it (e.g. a task edited by hand that Task Scheduler rejects, or the service does not answer); `error` holds the localized message. Turning the switch on re-registers the task (deleting it first when the update fails), off deletes it.
-- `can_on`: this copy may create the task.
+  - `off`: no value.
+  - `on`: runs this exe with `--autostart` and is not turned off in Windows.
+  - `disabled`: right command, but turned off (Startup page / Task Manager).
+  - `changed`: runs another exe or lacks `--autostart` (wins over `disabled`).
+- `can_on` / `can_off`: this copy may write / remove the value.
 - `reason` (code; `""` when `can_on`):
   - `dev`: debug build (it loads the UI from Vite).
-  - `not_admin`.
-  - `other_user`: the app runs under another account than the desktop's (explorer) owner.
-  - `insecure_path`: the exe is not inside the Program Files known folder (`FOLDERID_ProgramFiles` / `FOLDERID_ProgramFilesX86`, compared by path component), or its path is not its real path (junction / symlink / subst / mapped drive / UNC). Silent elevation from a folder that non-admins can change would bypass UAC.
-- `can_off`: the app runs elevated.
-- `task`: full task path. `target`: what the existing task runs (`""` when `off` / `unknown` / `error`). `exe`: this app's exe. `error`: see `state: "error"` (`""` otherwise).
+  - `other_user`: the app runs under another account than the desktop's (explorer) owner, so HKCU is not that account's.
+  - `long_path`: the command is longer than the 260 characters Windows runs from the Run key.
+- `target`: the command now in the Run key (`""` when `off`). `exe`: this app's exe.
 
 ### Command `autostart_get()` → `Autostart`
-Reads the task back on a blocking thread (COM, a few ms). Read errors give `state: "error"` + `error` when elevated (logged), `state: "unknown"` otherwise; `Err` only when the user's SID cannot be read.
+Reads the value on a blocking thread. `Err` when it cannot be read (never treated as "off").
 
 ### Command `autostart_set({ on })` → `Autostart`
-- `on: true`: when `!can_on`, `Err` with the reason (localized). Otherwise it creates the folder if needed and registers the task (this also repairs `disabled` / `changed`), reads it back, and returns `Err` if the state is not `on`. When registering fails and the existing task cannot be read either (a broken task), it deletes the task and registers once more.
-- `on: false`: deletes the task (missing = OK) and the folder when it is empty; needs `can_off`.
+- `on: true`: when `!can_on`, `Err` with the reason (localized). Otherwise it writes the command and marks it enabled (this also repairs `disabled` / `changed`), reads it back, and returns `Err` if the state is not `on`.
+- `on: false`: deletes the value and its `StartupApproved` mark; needs `can_off`.
 
-Both are logged in `log.txt`. The UI re-reads `autostart_get` each time Settings → Windows opens, and rescans the startup list after a change. Settings shows the switch state as `–` while loading and for `unknown` / `error`, a read failure (`Err`) with a Retry button, and a "Remove task" button for `disabled` / `changed` / `error` when `can_off`.
+Both are logged in `log.txt`. The UI re-reads `autostart_get` each time Settings → Windows opens, and rescans the startup list after a change. Settings shows the switch state as `–` while loading, a read failure with a Retry button, and a "Remove entry" button for `disabled` / `changed` when `can_off`.
 
 ### Uninstall
-`fomeg-windows-app.exe --autostart-remove` deletes every `Autostart-S-*` task in `\fomeg-windows-app\` (all accounts), then the folder if it is empty, and exits within 15 s. It shows no window, takes no single-instance mutex and runs no migration. The NSIS uninstaller runs it first thing (`src-tauri/windows/hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`, skipped when `$UpdateMode = 1`, i.e. during in-app updates). A manual reinstall that picks "Uninstall before installing" also runs the old uninstaller, so it turns the option off (the switch then shows Off). The hook runs before Tauri's running-app check (`CheckIfAppIsRunning`), so cancelling the uninstall at the "app is running" prompt (or a failed close) also leaves the app installed with the option off for every account (accepted: no later hook still has the exe on disk).
+The NSIS uninstaller deletes the value and its `StartupApproved` mark for the account that runs it (`src-tauri/windows/hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`, skipped when `$UpdateMode = 1`, i.e. during in-app updates). A manual reinstall that picks "Uninstall before installing" therefore turns the option off. Another account that had turned it on keeps a value that points to a missing file, which Windows skips.
 
 ## Auto update (`src-tauri/src/update.rs`, see `docs/auto-update-plan.md`)
 
@@ -301,7 +293,7 @@ Shared by the in-app assistant (tool-use loop in `ai_send`) and `fomeg-windows-a
 `hardware`, `metrics_history` (app only, `minutes` 1–360, limited to what the app keeps), `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`,
 `service_details`, `ports`, `drives`, `disk_usage` (current Disk scan, app only), `scan_folder` (measures one folder now, ≤ 12 s, tree `depth` 1–3), `folder_files`, `cleanup_report`, `app_info`.
 Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or starts anything.
-`app_info` also reports the performance history length and whether the app starts with Windows (its logon task, SID never shown); `startup_items` marks that task and, like `process_report` and the `<system_snapshot>`, prints its name as `Autostart-<SID>` (only items that pass `is_own_task`; `autostart::model_name`). A `tat_khoi_dong` proposal for `Autostart-<SID>` is mapped back to the real task(s) by `findStartup` (`reviewKinds.js`, `isOwnTask` in `format.js`).
+`app_info` also reports the performance history length and whether the app starts with Windows (its entry in the Run key); `startup_items` marks that entry (`autostart::is_own`).
 - `mcp_info()` → `{ path, exists, embedded }`. Release builds embed `fomeg-windows-app-mcp.exe` and extract it to
   `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` on launch (`embedded: true`); dev builds look next to the app's exe.
   The Settings page shows `claude mcp add fomeg-windows-app -- "<path>"` and a JSON `mcpServers` entry.

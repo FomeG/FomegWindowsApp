@@ -22,7 +22,7 @@ npm install
 npm run tauri dev       # Vite :1420 + debug exe, NOT elevated (writes fail with "Không đủ quyền")
 npm run dev             # UI only in a browser, mock backend (src/lib/mock.js + mock-v2.js)
 npm run tauri build     # target\release\fomeg-windows-app.exe (builds and embeds the MCP exe first)
-npm run build:mcp       # target\release\fomeg-windows-app-mcp.exe (no admin manifest)
+npm run build:mcp       # target\release\fomeg-windows-app-mcp.exe
 npm run build:setup     # NSIS installer like CI (needs TAURI_SIGNING_PRIVATE_KEY)
 npm test                # daily check: quick Rust tests + JS tests + i18n in parallel, skips what did not change
 npm run test:full       # everything, also the machine_* tests that read (one writes and undoes) the real PC
@@ -40,13 +40,13 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 ```
 
 - Test in the dev profile (a one-line edit builds in seconds); `--release` links with LTO for minutes and is only for timing and shipping. A test that touches the real PC (registry, processes, scans) starts with `machine_`: `npm test` skips it, `test:full` and CI run it. Under `cfg!(test)` `util::data_dir()` is a temp folder (`tests/*.rs` call `util::use_test_data_dir()`).
-- `build.rs` picks the manifest: release = `app.manifest` (`requireAdministrator`), debug = `app-dev.manifest` (`asInvoker`). `FOMEG_NO_ADMIN=1` builds a release exe without admin. Both manifests must keep the Common-Controls v6 dependency (Tauri needs it).
+- Every build embeds `app.manifest` (`asInvoker`): the app opens with normal rights and `core/elevate.rs` restarts it as administrator on request. Write code and UI for the normal-rights case first; a "needs admin" error must start with U+2063 (`errors.need_admin`), then the UI offers the restart by itself. The manifest must keep the Common-Controls v6 dependency (Tauri needs it).
 - Release has no console (`windows_subsystem = "windows"`) and `panic = "abort"`, so any panic kills the app: bounds-check raw byte parsing. Diagnose with `util::log_line` (`%LOCALAPPDATA%\fomeg-windows-app\log.txt`) or by returning `Err(String)` to the UI.
 - `tauri.conf.json` must keep `plugins.updater` (pubkey `""`) or the app fails at startup. The release `productName` uses a typographic `’`; an ASCII apostrophe breaks Tauri's NSIS script.
 
 ## Where things are
 
-- Backend `src-tauri/src/`: `lib.rs` (setup + handler list), `commands.rs` (every Tauri command), `state.rs` (`AppState`, RAM matchers, metrics history 15 min – 6 h), `monitor.rs` (the single sampling thread), `tray.rs`, `update.rs`, and `core/`, one module per feature (`scan`, `actions`, `procs`, `metrics`, `gpu`, `du` + `du/mft`, `cleanup`, `apps`, `leftovers`, `usage`, `env_vars`, `ports`, `ai`, `agent_tools`, `mcp`, `agent_pipe`, `autostart`, `shell`, `i18n`…).
+- Backend `src-tauri/src/`: `lib.rs` (setup + handler list), `commands.rs` (every Tauri command), `state.rs` (`AppState`, RAM matchers, metrics history 15 min – 6 h), `monitor.rs` (the single sampling thread), `tray.rs`, `update.rs`, and `core/`, one module per feature (`scan`, `actions`, `procs`, `metrics`, `gpu`, `du` + `du/mft`, `cleanup`, `apps`, `leftovers`, `usage`, `env_vars`, `ports`, `ai`, `agent_tools`, `mcp`, `agent_pipe`, `autostart`, `elevate`, `shell`, `i18n`…).
 - Frontend `src/lib/`: `App.svelte` (lazy `PAGES` map), per page a `*Page.svelte` + `*Inspector.svelte` + `*.svelte.js` store, `api.js` (every backend call), shared components (see `docs/design-system.md`).
 
 ## Rules
@@ -64,7 +64,7 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 - The AI never acts. It proposes changes in a fenced block whose language is a registered kind (`xoa`, `don_dep`, `dich_vu`, `ket_thuc`, `tat_khoi_dong`, `bien_moi_truong`…), and the user confirms them in the shared `ActionReview` popup. A new kind = register it in `aiActions.js` + a handler in `reviewKinds.js` + teach the block in `SYSTEM` (`core/ai.rs`).
 - Machine/page context goes into the user turn as a tagged block (`<system_snapshot>`, `<disk_scan>`, `<cleanup>`, `<ports>`), never into the cached system prompt, and is not re-sent unchanged.
 - API keys are DPAPI-encrypted in `ai.json` and stay in Rust; all AI traffic goes from Rust. Saved conversations (`chats\*.chat`) are DPAPI-encrypted too and never contain thinking blocks. Tests use a temp config path / `ChatStore::at(temp dir, temp ai.json)`, never the user's real `ai.json`, chats or log.
-- The MCP server is a separate crate (`mcp/`) because tauri-build embeds the admin manifest into every `src-tauri` binary.
+- The MCP server is a separate crate (`mcp/`): the app embeds the finished exe, and the server stays free of the window, tray and updater code.
 
 ### i18n (`docs/i18n.md`)
 - **Every new user-facing string in BOTH languages**: frontend `t()` + `src/lib/i18n/{vi,en}/<area>.js`; backend `tr!` + `src-tauri/locales/<area>.yml`. Run `npm run check:i18n` before finishing.
