@@ -5,6 +5,9 @@
   import { fmtPct, fmtGB, fmtInt } from './format.js';
   import { APP_VERSION } from './version.js';
   import IntervalSelect from './IntervalSelect.svelte';
+  import Glyph from './Glyph.svelte';
+  import { store } from './store.svelte.js';
+  import { admin } from './admin.svelte.js';
   import { t } from './i18n.svelte.js';
 
   const m = $derived(sys.m);
@@ -13,6 +16,11 @@
 
 <footer class="statusbar" aria-label={t('shell.status.label')}>
   <span class="faint">v{APP_VERSION}</span>
+  {#if admin.needed}
+    <button type="button" class="sb-admin" title={t('shell.admin.normal_tip')} disabled={admin.busy} onclick={() => admin.relaunch()}><Glyph name="admin" size={11} /> {t('shell.admin.normal')}</button>
+  {:else if store.settingsLoaded}
+    <span class="sb-admin on" title={store.settings.admin_session ? t('shell.admin.on_tip') : t('shell.admin.always_tip')}><Glyph name="admin" size={11} /> {t('shell.admin.on')}</span>
+  {/if}
   {#if m}
     <span><span class="sb-dot" style="background:rgb(56,139,230)"></span>CPU <b>{fmtPct(m.cpu.total)}</b></span>
     <span><span class="sb-dot" style="background:rgb(160,108,213)"></span>{t('shell.status.mem')} <b>{fmtGB(m.mem.used)}</b> / {fmtGB(m.mem.total)}</span>

@@ -19,6 +19,7 @@
   import ModeSelect from './ModeSelect.svelte';
   import StatePill from './StatePill.svelte';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
   import Icon from './Icon.svelte';
 
   const ui = store.servicesUi;
@@ -160,7 +161,7 @@
       {/each}
     </div>
 
-    <p class="muted small count-line">{t('startup.svc.count', { shown: rows.length, total: store.services.length, stopped: stopCount })}</p>
+    <p class="muted small count-line">{t('startup.svc.count', { shown: rows.length, total: store.services.length, stopped: stopCount })} <AdminHint text={t('startup.svc.admin')} /></p>
 
     {#snippet cell(s, key)}
       {#if key === 'name'}

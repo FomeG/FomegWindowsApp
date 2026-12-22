@@ -13,6 +13,7 @@
   import InspectorShell from './InspectorShell.svelte';
   import NavIcon from './NavIcon.svelte';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
 
   let { item = null, adding = false, overlay = false, onclose, onpick, onask, ondelete, oncreated, oncanceladd } = $props();
 
@@ -210,7 +211,7 @@
         </div>
         <span class="faint small">{form.scope === 'user' ? t('env.new.scope_user_desc') : t('env.new.scope_system_desc')}</span>
       </div>
-      {#if form.scope === 'system' && !env.canSystem}<p class="note warn"><Glyph name="admin" size={13} /> {t('env.need_admin')}</p>{/if}
+      {#if form.scope === 'system' && !env.canSystem}<p class="note"><Glyph name="admin" size={13} /> <span>{t('env.need_admin')} <AdminHint /></span></p>{/if}
       <label class="env-field">
         <span class="lbl">{t('env.new.value')}</span>
         <textarea class="input mono env-text" bind:value={form.value} rows="3" spellcheck="false" placeholder={String.raw`C:\Program Files\Java\jdk-21`} onkeydown={(e) => textKey(e, create)}></textarea>
@@ -240,7 +241,7 @@
       <button type="button" class="btn sm icon-only" onclick={() => onask(item)} title={t('env.insp.ask_tip')} aria-label={t('env.insp.ask_tip')}><Glyph name="chat" size={12} /></button>
     {/snippet}
 
-    {#if !writable}<p class="note warn"><Glyph name="admin" size={13} /> {t('env.need_admin')}</p>{/if}
+    {#if !writable}<p class="note"><Glyph name="admin" size={13} /> <span>{t('env.need_admin')} <AdminHint /></span></p>{/if}
 
     {#if pending?.outside}
       <p class="note warn"><Glyph name="info" size={13} /> <span>{item.list ? t('env.insp.outside_list') : item.secret && !reveal ? t('env.insp.outside_secret') : t('env.insp.outside_text', { value: item.value || '–' })}</span></p>

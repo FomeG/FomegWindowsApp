@@ -17,6 +17,7 @@
   import RefreshButton from './RefreshButton.svelte';
   import BulkBar from './BulkBar.svelte';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
   import Icon from './Icon.svelte';
   import { t } from './i18n.svelte.js';
 
@@ -187,6 +188,7 @@
     <p class="muted small count-line">
       {t('startup.count', { count: rows.length, on: rows.reduce((n, it) => n + (it.on ? 1 : 0), 0) })}
       {#if !allKinds}{t('startup.count_sources', { list: ui.kinds.map((k) => KIND_LABELS[k]).join(', ') })}{/if}
+      <AdminHint text={t('startup.admin')} />
     </p>
 
     {#snippet cell(it, key)}

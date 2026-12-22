@@ -66,13 +66,14 @@ export const setHistoryLen = (ms) => call('set_history_len', { ms });
 export const setLocale = (locale) => call('set_locale', { locale });
 /** Nút đóng (X) thu cửa sổ xuống khay hệ thống thay vì thoát. Sự kiện 'tray' { hidden } khi ẩn / hiện từ khay. */
 export const setCloseToTray = (on) => call('set_close_to_tray', { on });
-/** { autostart, hidden }: mở bởi tác vụ đăng nhập / cửa sổ chưa hiện lần nào (main.js đợi 'tray' { hidden: false } rồi mới vẽ). */
+/** { autostart, hidden, page }: Windows tự mở lúc đăng nhập / cửa sổ chưa hiện lần nào (main.js đợi 'tray' { hidden: false } rồi mới vẽ) /
+ *  trang cần mở khi app vừa được mở lại bằng quyền Admin (null = mở bình thường). */
 export const launchInfo = () => call('launch_info');
 
 // ---------- Chạy app cùng Windows (core/autostart.rs, docs/contract-v2.md "Autostart") ----------
-/** { state: 'off'|'on'|'disabled'|'changed'|'unknown'|'error', can_on, can_off, reason: ''|'dev'|'not_admin'|'other_user'|'insecure_path', task, target, exe, error } – `error` = lỗi đọc khi state 'error' */
+/** { state: 'off'|'on'|'disabled'|'changed', can_on, can_off, reason: ''|'dev'|'other_user'|'long_path', target, exe } – target = lệnh đang ghi trong khoá Run */
 export const autostartGet = () => call('autostart_get');
-/** Tạo (true) / xoá (false) tác vụ đăng nhập; trả trạng thái đọc lại như autostartGet. */
+/** Ghi (true) / xoá (false) mục Run của tài khoản này; trả trạng thái đọc lại như autostartGet. */
 export const autostartSet = (on) => call('autostart_set', { on });
 
 // ---------- tự cập nhật (src-tauri/src/update.rs) ----------
@@ -82,8 +83,8 @@ export const updateInfo = () => call('update_info');
 export const updateCheck = () => call('update_check');
 /** tải + cài + mở lại app; chỉ trả về khi lỗi. Sự kiện 'update_progress' { stage: download|install, got, total } */
 export const updateInstall = () => call('update_install');
-/** mở lại app bằng quyền Admin (UAC) rồi đóng bản này */
-export const relaunchAdmin = () => call('relaunch_admin');
+/** mở lại app bằng quyền Admin (UAC) ở trang `page` rồi đóng bản này; nơi gọi dùng admin.relaunch() (admin.svelte.js) */
+export const relaunchAdmin = (page) => call('relaunch_admin', { page });
 export const setWatch = (procs) => call('set_watch', { procs });
 
 export const procKill = (pids, tree = false) => call('proc_kill', { pids, tree });

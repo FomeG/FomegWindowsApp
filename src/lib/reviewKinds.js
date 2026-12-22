@@ -24,7 +24,7 @@ import * as api from './api.js';
 import { du } from './du.svelte.js';
 import { ai } from './ai.svelte.js';
 import { toasts } from './toasts.svelte.js';
-import { fmtBytes, fmtInt, errText, KIND_LABELS, START_LABELS, STATE_LABELS, CRITICAL, OWN_TASK_MODEL_NAME, isOwnTask } from './format.js';
+import { fmtBytes, fmtInt, errText, KIND_LABELS, START_LABELS, STATE_LABELS, CRITICAL, ADMIN_MARK } from './format.js';
 import { endBlocked, relayHint, REACH, PORTS_CHANGED } from './ports.js';
 import { cleanup } from './cleanup.svelte.js';
 import { store } from './store.svelte.js';
@@ -220,9 +220,6 @@ const clean = {
 /** Tìm mục theo đích trợ lý viết: mã mục, tên đúng (mọi mục cùng tên), rồi tên chứa đích nếu chỉ có một. */
 function findStartup(x) {
   const list = store.startup;
-  // model chỉ thấy tác vụ "Chạy app cùng Windows" của app dưới tên `Autostart-<SID>` (autostart.rs::model_name): đổi lại
-  // thành (các) tác vụ thật theo cùng quy tắc isOwnTask
-  if (x.key === OWN_TASK_MODEL_NAME.toLowerCase()) return list.filter(isOwnTask);
   const byId = list.find((it) => it.id.toLowerCase() === x.key);
   if (byId) return [byId];
   const exact = list.filter((it) => it.name.toLowerCase() === x.key);
@@ -299,7 +296,7 @@ const envVars = {
       let sub = '';
       let warn = false;
       if (env.error || env.errors[x.scope]) blocked = env.error || env.errors[x.scope]; // không đọc được khác với "chưa có"
-      else if (x.scope === 'system' && !env.canSystem) blocked = t('env.need_admin');
+      else if (x.scope === 'system' && !env.canSystem) blocked = ADMIN_MARK + t('env.need_admin');
       else if (x.op === 'del') blocked = !v ? t('ai.review.env.not_found') : v.protected ? t('env.protected_tip') : '';
       else if (x.op === 'remove') {
         const same = sameEntries(v, x.value);

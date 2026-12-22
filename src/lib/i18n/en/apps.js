@@ -47,6 +47,7 @@ export default {
   'apps.stop_waiting_tip': 'Stop waiting: the app re-reads the list to see whether the uninstall finished',
   'apps.store_error': "Couldn't read Microsoft Store apps",
   'apps.size_hint': 'Size ≈ = declared by the installer',
+  'apps.count.admin': 'Complete “last used” dates need administrator rights',
   'apps.table_label': 'Installed apps',
   'apps.empty': 'No apps match the filter.',
   'apps.empty_error': "Couldn't read the list.",

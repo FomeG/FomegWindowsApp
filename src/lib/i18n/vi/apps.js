@@ -47,6 +47,7 @@ export default {
   'apps.stop_waiting_tip': 'Không chờ nữa: app đọc lại danh sách để biết đã gỡ xong chưa',
   'apps.store_error': 'Không đọc được app Microsoft Store',
   'apps.size_hint': 'Dung lượng ≈ = trình cài tự khai báo',
+  'apps.count.admin': 'Cần quyền Admin để biết đủ lần dùng cuối',
   'apps.table_label': 'Ứng dụng đã cài',
   'apps.empty': 'Không có ứng dụng nào khớp bộ lọc.',
   'apps.empty_error': 'Không đọc được danh sách.',

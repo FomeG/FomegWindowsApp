@@ -99,6 +99,13 @@ export function errText(e) {
   try { return JSON.stringify(e); } catch { return String(e); }
 }
 
+/**
+ * Lỗi thiếu quyền Admin: backend đặt ký tự ẩn này ở đầu câu (src-tauri/locales: errors.need_admin…), nên nhận ra được ở mọi ngôn ngữ
+ * và cả khi câu lỗi được ghép vào câu khác. Dùng qua admin.helps(text).
+ */
+export const ADMIN_MARK = '\u2063';
+export const needsAdmin = (text) => typeof text === 'string' && text.includes(ADMIN_MARK);
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -207,17 +214,12 @@ export function scopeOf(it) {
 }
 export const SCOPE_LABELS = labels({ user: 'common.scope.user', machine: 'common.scope.machine', system: 'common.scope.system' });
 
-/** Tên tác vụ "Chạy app cùng Windows" của app trong mọi văn bản gửi cho model (không có SID của người dùng). */
-export const OWN_TASK_MODEL_NAME = 'Autostart-<SID>';
-/**
- * Mục khởi động là tác vụ "Chạy app cùng Windows" của chính app này – cùng quy tắc với autostart.rs::is_own_task (đủ cả
- * 4 điều kiện, để tác vụ lạ đặt vào thư mục của app không bị coi là của app).
- */
-export function isOwnTask(it) {
+/** Mục khởi động là mục "Chạy app cùng Windows" của chính app này – cùng quy tắc với autostart.rs::is_own. */
+export function isOwnStart(it) {
   return (
-    it?.kind === 'Task' &&
-    (it.key1 || '').toLowerCase() === '\\fomeg-windows-app\\' &&
-    /^autostart-s-/i.test(it.key2 || '') &&
+    it?.kind === 'Run' &&
+    (it.key3 || '').toLowerCase() === 'hkcu\\software\\microsoft\\windows\\currentversion\\run' &&
+    (it.key2 || '').toLowerCase() === 'fomeg-windows-app' &&
     /(^|\\)fomeg-windows-app\.exe$/i.test(it.file_path || '')
   );
 }

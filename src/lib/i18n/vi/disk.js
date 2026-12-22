@@ -74,6 +74,7 @@ export default {
   'disk.status.rate': '· {rate} tệp/giây · {time}',
   'disk.status.free': '· Ổ {letter} còn trống {free} / {total}',
   'disk.status.free_tip': 'Dung lượng trống thật của ổ, đọc lại sau mỗi lần xoá (xoá vào Thùng rác chưa giải phóng chỗ)',
+  'disk.status.admin': 'Có quyền Admin thì quét cả ổ nhanh hơn nhiều',
   'disk.status.errors': '· {n} thư mục không đọc được',
   'disk.status.errors_tip': 'Thư mục không có quyền đọc (chạy app với quyền Quản trị để đọc thêm)',
   'disk.tree.label': 'Cây dung lượng',

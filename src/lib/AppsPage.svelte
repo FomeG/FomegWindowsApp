@@ -23,6 +23,7 @@
   import FilterTabs from './FilterTabs.svelte';
   import SearchBox from './SearchBox.svelte';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
   import FsIcon from './FsIcon.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import ContextMenu from './ContextMenu.svelte';
@@ -265,6 +266,7 @@
         {#if apps.removing}· <span class="warn-text"><span class="spin xs"></span> {t('apps.waiting_uninstaller', { name: apps.list.find((a) => a.id === apps.removing)?.name || '' })}</span> <button type="button" class="link-btn small" onclick={() => api.appsUninstallStop()} title={t('apps.stop_waiting_tip')}>{t('apps.stop_waiting')}</button>{/if}
         {#if apps.storeError}· <span class="warn-text" title={apps.storeError}>{t('apps.store_error')}</span>{/if}
         · {t('apps.size_hint')}
+        {#if apps.loaded && !apps.usageFull}<AdminHint text={t('apps.count.admin')} />{/if}
       </p>
     {/if}
 

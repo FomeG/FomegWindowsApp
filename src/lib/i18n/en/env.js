@@ -30,7 +30,7 @@ export default {
   'env.count_one': '{n} variable',
   'env.count_other': '{n} variables',
   'env.count.restart': 'Programs that are already open must be restarted to see changes',
-  'env.count.admin': 'Run as administrator to edit system variables',
+  'env.count.admin': 'Editing system variables needs administrator rights',
   'env.col.name': 'Name',
   'env.col.scope': 'Scope',
   'env.col.value': 'Value',
@@ -48,7 +48,7 @@ export default {
   'env.table.empty': 'No matching variables',
   'env.table.no_issues': 'Nothing to review – Path is tidy',
   'env.table.failed': 'Could not read the environment variables',
-  'env.need_admin': 'Run the app as administrator to edit system variables.',
+  'env.need_admin': 'Editing system variables needs administrator rights.',
 
   'env.menu.label': 'Variable actions',
   'env.menu.edit': 'Edit',

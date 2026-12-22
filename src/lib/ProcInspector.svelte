@@ -11,6 +11,7 @@
   import { toasts } from './toasts.svelte.js';
   import { t, labels, i18n } from './i18n.svelte.js';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
   import Chart from './Chart.svelte';
   import InspectorShell from './InspectorShell.svelte';
   import NavIcon from './NavIcon.svelte';
@@ -169,7 +170,7 @@
             <span class="lbl">{t('procs.menu.copy_path')}</span>
             <button type="button" class="icon-btn xs" title={t('procs.insp.copy_path')} aria-label={t('procs.insp.copy_path')} onclick={() => copy(p.exe, 'procs.copied.path')} disabled={!p.exe}><Glyph name="copy" size={12} /></button>
           </div>
-          <div class="mono small break insp-path">{p.exe || t('procs.insp.no_path')}</div>
+          <div class="mono small break insp-path">{#if p.exe}{p.exe}{:else}{t('procs.insp.no_path')} <AdminHint />{/if}</div>
         </div>
         <div class="cmd-block">
           <div class="cmd-head">

@@ -12,7 +12,7 @@
   import { prefs } from './prefs.svelte.js';
   import { ai } from './ai.svelte.js';
   import { C } from './colors.js';
-  import { KIND_LABELS, KIND_ORDER, START_LABELS, STATE_LABELS, SCOPE_LABELS, CRITICAL, OWN_TASK_MODEL_NAME, scopeOf, isOwnTask, fmtMB, fmtBytes, fmtInt, copyText } from './format.js';
+  import { KIND_LABELS, KIND_ORDER, START_LABELS, STATE_LABELS, SCOPE_LABELS, CRITICAL, scopeOf, isOwnStart, fmtMB, fmtBytes, fmtInt, copyText } from './format.js';
   import { toasts } from './toasts.svelte.js';
   import InspectorShell from './InspectorShell.svelte';
   import Glyph from './Glyph.svelte';
@@ -28,8 +28,8 @@
 
   const isSvcList = $derived(list === 'services');
   const isSvc = $derived(!!item && (item.kind === 'Svc' || item.kind === 'Service'));
-  // tác vụ "Chạy app cùng Windows" của chính app này (format.js::isOwnTask = autostart.rs::is_own_task)
-  const ownTask = $derived(isOwnTask(item));
+  // mục "Chạy app cùng Windows" của chính app này (cùng quy tắc với autostart.rs::is_own)
+  const ownStart = $derived(isOwnStart(item));
   // bản Svc tương ứng (để đổi kiểu khởi động / chạy-dừng từ tab Khởi động)
   const svc = $derived.by(() => {
     if (!item) return null;
@@ -106,7 +106,7 @@
     const command = await ai.safeCommand(it.command);
     const lines = [
       // tên tác vụ của app chứa SID của người dùng: không gửi cho model
-      isSvc ? t('startup.ai.svc_q', { name: it.name, key: it.key1 }) : t('startup.ai.item_q', { name: ownTask ? OWN_TASK_MODEL_NAME : it.name }),
+      isSvc ? t('startup.ai.svc_q', { name: it.name, key: it.key1 }) : t('startup.ai.item_q', { name: it.name }),
       t('startup.ai.source', { v: it.source || KIND_LABELS[it.kind] }),
       t('startup.ai.publisher', { v: it.publisher || t('startup.ai.unknown') }),
       t('startup.ai.command', { v: command || t('startup.ai.unknown') }),
@@ -225,7 +225,7 @@
         {#if item.pid && running}<button type="button" class="link" onclick={showProcess}>{t('startup.insp.show_process', { pid: item.pid })}</button>{/if}
       </div>
     </section>
-    {#if ownTask}<p class="small">{t('startup.insp.own_task')}</p>{/if}
+    {#if ownStart}<p class="small">{t('startup.insp.own_start')}</p>{/if}
 
     <dl class="props insp-props">
       <dt>{t('startup.col.source')}</dt><dd>{item.source || KIND_LABELS[item.kind]}</dd>

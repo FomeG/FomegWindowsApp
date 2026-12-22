@@ -11,11 +11,13 @@
   import { updater } from './lib/update.svelte.js';
   import ConfirmModal from './lib/ConfirmModal.svelte';
   import Toasts from './lib/Toasts.svelte';
-  import Glyph from './lib/Glyph.svelte';
   import { isTauri } from './lib/api.js';
   import { t } from './lib/i18n.svelte.js';
   import { toasts } from './lib/toasts.svelte.js';
   import { errText } from './lib/format.js';
+
+  /** trang mở đầu tiên khi app vừa được mở lại bằng quyền Admin (main.js); không có = Tổng quan */
+  let { startPage = '' } = $props();
 
   // Trang Tổng quan vẽ ngay; các trang khác, panel AI và popup đề xuất là chunk riêng, chỉ tải (và phân tích) khi mở
   // lần đầu -> mở app nhanh hơn, WebView giữ ít mã hơn cho người chỉ dùng vài trang. Tải từ đĩa nên chỉ vài ms.
@@ -33,10 +35,12 @@
     settings: () => import('./lib/SettingsPage.svelte'),
   };
 
+  // svelte-ignore state_referenced_locally -- chỉ đọc một lần lúc mở app
+  if (Object.hasOwn(PAGES, startPage)) store.page = startPage;
   const pageId = $derived(store.page === 'dashboard' || PAGES[store.page] ? store.page : 'settings');
   let loaded = $state.raw({}); // id -> component đã tải
   // trang đang vẽ: giữ trang cũ tới khi trang mới tải xong (không nháy trắng)
-  let shown = $state('dashboard');
+  let shown = $state(store.page === 'dashboard' ? 'dashboard' : '');
   const loading = new Set();
   function lazy(id, load, done) {
     if (loading.has(id)) return;
@@ -97,11 +101,6 @@
 <div class="app" class:collapsed={prefs.collapsed}>
   <Sidebar />
   <main class="main">
-    {#if store.settingsLoaded && !store.settings.is_admin}
-      <div class="banner warn" role="alert">
-        <Glyph name="warning" size={14} /> {t('shell.banner.no_admin')}
-      </div>
-    {/if}
     {#if !isTauri}
       <div class="banner info">{t('shell.banner.mock')}</div>
     {/if}

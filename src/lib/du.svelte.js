@@ -75,6 +75,11 @@ class Du {
     return this.drives.find((d) => d.ready && d.kind !== 'network' && r.startsWith(d.root.toLowerCase())) || null;
   }
 
+  /** Gốc là cả một ổ NTFS: có quyền Admin thì đọc thẳng bảng tệp, nhanh hơn nhiều so với đi từng thư mục. */
+  get slowScan() {
+    return /^[a-z]:\\?$/i.test(this.root || '') && /^ntfs$/i.test(this.rootDrive?.fs || '');
+  }
+
   #reset() {
     this.nodes.clear();
     this.kids.clear();

@@ -16,8 +16,8 @@ procs.err.still_running:
   vi: 'Hết thời gian chờ, tiến trình vẫn đang chạy.'
   en: 'Timed out; the process is still running.'
 procs.err.access_denied:
-  vi: '%{action}: không đủ quyền truy cập.'
-  en: '%{action}: access denied.'
+  vi: "\u2063%{action}: không đủ quyền truy cập."
+  en: "\u2063%{action}: access denied."
 procs.err.win_code:
   vi: '%{action} (mã lỗi Windows 0x%{code}).'
   en: '%{action} (Windows error 0x%{code}).'
@@ -28,8 +28,8 @@ procs.err.self:
   vi: 'Không thể kết thúc chính tiến trình của ứng dụng.'
   en: 'Cannot end this app''s own process.'
 procs.err.taskkill_denied:
-  vi: 'Không đủ quyền kết thúc tiến trình hoặc Windows từ chối yêu cầu (taskkill: %{code}).'
-  en: 'Not allowed to end the process, or Windows refused the request (taskkill: %{code}).'
+  vi: "\u2063Không đủ quyền kết thúc tiến trình hoặc Windows từ chối yêu cầu (taskkill: %{code})."
+  en: "\u2063Not allowed to end the process, or Windows refused the request (taskkill: %{code})."
 procs.err.read_tree:
   vi: 'Không đọc được cây tiến trình (NTSTATUS 0x%{status}).'
   en: 'Could not read the process tree (NTSTATUS 0x%{status}).'
@@ -52,8 +52,8 @@ procs.err.restart_sandboxed:
   vi: 'Không thể giữ nguyên giới hạn bảo mật của tiến trình này. Hãy khởi động lại ứng dụng chính.'
   en: 'Restart the main app instead. This process’s security restrictions cannot be preserved.'
 procs.err.restart_denied:
-  vi: 'Không có quyền khởi động lại tiến trình với cùng người dùng và mức nâng quyền.'
-  en: 'Not allowed to restart the process with the same user and elevation level.'
+  vi: "\u2063Không có quyền khởi động lại tiến trình với cùng người dùng và mức nâng quyền."
+  en: "\u2063Not allowed to restart the process with the same user and elevation level."
 procs.err.cmdline_too_long:
   vi: 'Dòng lệnh dài quá giới hạn của Windows khi khởi động bằng token Explorer.'
   en: 'The command line exceeds the Windows limit for launching with the Explorer token.'

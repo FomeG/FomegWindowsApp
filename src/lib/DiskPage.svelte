@@ -12,6 +12,7 @@
   import { fmtBytes, fmtInt, fmtPct, copyText, errText } from './format.js';
   import { t, i18n } from './i18n.svelte.js';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
   import FsIcon from './FsIcon.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import ContextMenu from './ContextMenu.svelte';
@@ -410,6 +411,7 @@
         {#if !p.done && rate}<span class="muted">{t('disk.status.rate', { rate: fmtInt(rate), time: fmtSec(p.elapsed_ms) })}</span>{/if}
         {#if du.rootDrive}{@const dr = du.rootDrive}<span class="muted" title={t('disk.status.free_tip')}>{t('disk.status.free', { letter: dr.letter, free: fmtBytes(dr.free), total: fmtBytes(dr.total) })}</span>{/if}
         {#if p.errors}<span class="warn-text" title={t('disk.status.errors_tip')}>{t('disk.status.errors', { n: fmtInt(p.errors) })}</span>{/if}
+        {#if du.slowScan}<span class="muted"><AdminHint text={t('disk.status.admin')} /></span>{/if}
       {/if}
     </div>
 

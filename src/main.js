@@ -73,12 +73,14 @@ await i18n.init();
 // cửa sổ hiện (bấm icon khay / menu khay / mở app lần nữa -> sự kiện 'tray' { hidden: false }). Trong lúc chờ chỉ báo backend
 // các tuỳ chọn có tác dụng khi ẩn: nhịp lấy mẫu khi ẩn, độ dài lịch sử hiệu năng và nút đóng thu xuống khay (ngôn ngữ menu
 // khay đã gửi trong i18n.init). sys.init gửi lại khi giao diện đã vẽ (vô hại).
+let startPage = ''; // app vừa được mở lại bằng quyền Admin: mở đúng trang đang xem
 async function waitUntilShown() {
   try {
     let shown;
     const visible = new Promise((r) => (shown = r));
     const off = await api.listen('tray', (e) => { if (!e?.hidden) shown(); }); // đăng ký TRƯỚC khi hỏi: không lỡ sự kiện
     const l = await api.launchInfo();
+    startPage = l?.page || '';
     if (l?.hidden) {
       if (prefs.idleMs !== 5000) api.setIdleInterval(prefs.idleMs).catch(() => {});
       if (historyLen() !== HISTORY_DEFAULT) api.setHistoryLen(historyLen()).catch(() => {}); // backend mặc định 1 giờ
@@ -89,5 +91,5 @@ async function waitUntilShown() {
   } catch {} // lỗi bất kỳ: vẽ ngay như cũ
 }
 await waitUntilShown();
-const app = mount(App, { target: document.getElementById('app') });
+const app = mount(App, { target: document.getElementById('app'), props: { startPage } });
 export default app;

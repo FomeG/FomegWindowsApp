@@ -78,7 +78,8 @@ cleanup.err.stale:
 cleanup.err.none_selected:
   vi: 'Chưa chọn mục nào để dọn.'
   en: 'No items selected to clean.'
-cleanup.err.need_admin: # ký tự ẩn đầu chuỗi: xem errors.need_admin
+# ký tự ẩn đầu chuỗi: xem errors.need_admin
+cleanup.err.need_admin:
   vi: "\u2063Cần chạy ứng dụng bằng quyền Admin."
   en: "\u2063Run the app as administrator."
 cleanup.err.read_recycle:

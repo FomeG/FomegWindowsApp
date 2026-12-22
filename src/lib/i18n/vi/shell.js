@@ -10,7 +10,6 @@ export default {
   'shell.chart': 'Biểu đồ',
 
   // App
-  'shell.banner.no_admin': 'Đang chạy không có quyền Admin – các thay đổi sẽ bị từ chối',
   'shell.banner.mock': 'Chế độ xem thử trong trình duyệt – dữ liệu giả lập, không thay đổi gì trên máy.',
 
   // Sidebar
@@ -40,6 +39,19 @@ export default {
   'shell.nav.whatsnew_tip': 'Nhật ký thay đổi của từng phiên bản',
 
   // StatusBar
+  // quyền Admin (admin.svelte.js)
+  'shell.admin.relaunch': 'Mở lại bằng quyền Admin',
+  'shell.admin.failed': 'Chưa mở lại được bằng quyền Admin',
+  'shell.admin.normal': 'Quyền thường',
+  'shell.admin.normal_tip': 'App đang chạy bằng quyền thường. Muốn đổi dịch vụ, mục khởi động của cả máy hay biến hệ thống thì bấm vào đây để mở lại bằng quyền Admin.',
+  'shell.admin.on': 'Quản trị viên',
+  'shell.admin.on_tip': 'App đang có quyền Admin. Đóng cửa sổ là thoát hẳn; lần sau app mở lại bằng quyền thường.',
+  'shell.admin.always_tip': 'Máy này không dùng UAC nên app luôn có quyền Admin.',
+  'shell.admin.ask_title': 'Mở lại bằng quyền Admin?',
+  'shell.admin.ask': 'App sẽ đóng rồi mở lại ở đúng trang này, và Windows hỏi bạn có cho phép không. Kết quả quét, phần đang sửa dở và cuộc trò chuyện chưa lưu sẽ mất.',
+  'shell.admin.ask_folder': 'App không nằm trong Program Files nên chương trình khác có thể đã thay tệp của app. Chỉ tiếp tục nếu bạn tin thư mục đang chứa app.',
+  'shell.admin.no_ask': 'Không hỏi lại',
+
   'shell.status.label': 'Thanh trạng thái',
   'shell.status.mem': 'Bộ nhớ',
   'shell.status.procs': '{n} tiến trình',

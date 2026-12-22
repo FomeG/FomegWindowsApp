@@ -8,7 +8,6 @@ export default {
   'shell.filter': 'Filter',
   'shell.chart': 'Chart',
 
-  'shell.banner.no_admin': 'Running without admin rights – changes will be denied',
   'shell.banner.mock': 'Browser preview – simulated data, nothing on this PC is changed.',
 
   'shell.nav.label': 'Navigation',
@@ -35,6 +34,18 @@ export default {
   'shell.tray.hint_title': 'The app is still running in the system tray',
   'shell.tray.hint': 'Closing the window only hides the app in the tray next to the clock. To make the close button quit: Settings → Windows.',
   'shell.nav.whatsnew_tip': 'Changelog of every version',
+
+  'shell.admin.relaunch': 'Restart as administrator',
+  'shell.admin.failed': 'Could not restart as administrator',
+  'shell.admin.normal': 'Normal rights',
+  'shell.admin.normal_tip': 'The app is running with normal rights. To change services, startup items of the whole PC or system variables, click here to restart as administrator.',
+  'shell.admin.on': 'Administrator',
+  'shell.admin.on_tip': 'The app is running as administrator. Closing the window quits it; next time it opens with normal rights again.',
+  'shell.admin.always_tip': 'This PC doesn’t use UAC, so the app always runs as administrator.',
+  'shell.admin.ask_title': 'Restart as administrator?',
+  'shell.admin.ask': 'The app closes and reopens on this page, and Windows asks for your permission. Scan results, unfinished edits and unsaved conversations are lost.',
+  'shell.admin.ask_folder': 'The app isn’t in Program Files, so another program may have replaced its file. Only continue if you trust the folder the app is in.',
+  'shell.admin.no_ask': 'Don’t ask again',
 
   'shell.status.label': 'Status bar',
   'shell.status.mem': 'Memory',

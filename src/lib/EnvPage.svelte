@@ -17,6 +17,7 @@
   import FilterTabs from './FilterTabs.svelte';
   import SearchBox from './SearchBox.svelte';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import ContextMenu from './ContextMenu.svelte';
 
@@ -201,7 +202,7 @@
     <p class="muted small count-line">
       {t('env.count', { count: rows.length, n: fmtInt(rows.length) })}
       · {t('env.count.restart')}
-      {#if env.loaded && !env.canSystem}· <span class="warn-text">{t('env.count.admin')}</span>{/if}
+      {#if env.loaded && !env.canSystem}<AdminHint text={t('env.count.admin')} />{/if}
     </p>
 
     {#snippet cell(v, key)}

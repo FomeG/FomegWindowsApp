@@ -4,6 +4,7 @@
 import { createV2Mock } from './mock-v2.js';
 import { createDuMock } from './mock-du.js';
 import { i18n } from './i18n.svelte.js';
+import { ADMIN_MARK } from './format.js';
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -458,21 +459,23 @@ export function createMockBackend() {
   let scans = 0;
   const settings = {
     restart_apps: true,
+    // ?noadmin = mở bằng quyền thường, ?portable = app nằm ngoài Program Files
     is_admin: !/[?&]noadmin\b/.test(location.search),
+    admin_session: !/[?&]noadmin\b/.test(location.search),
+    exe_protected: !/[?&]portable\b/.test(location.search),
     log_path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\log.txt',
     log_dir: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app',
     log_dir_custom: false,
     data_dir: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app',
   };
   const LOG_DEFAULT = settings.log_dir;
-  // Chạy app cùng Windows (core/autostart.rs): `?noadmin` xem trạng thái bị khoá
+  const needAdmin = () => ADMIN_MARK + (i18n.locale === 'en' ? 'Access denied (run the app as administrator).' : 'Không đủ quyền (cần chạy app với quyền Admin).'); // i18n-ignore
+  // Chạy app cùng Windows (core/autostart.rs)
   const autostart = {
-    state: settings.is_admin ? 'off' : 'unknown', // bản không Admin không đọc được tác vụ
-    error: '',
-    can_on: settings.is_admin,
-    can_off: settings.is_admin,
-    reason: settings.is_admin ? '' : 'not_admin',
-    task: '\\fomeg-windows-app\\Autostart-S-1-5-21-1004336348-1177238915-682003330-1001',
+    state: 'off',
+    can_on: true,
+    can_off: true,
+    reason: '',
     target: '',
     exe: 'C:\\Program Files\\Vietnamese’s Ultimate W App\\fomeg-windows-app.exe',
   };
@@ -582,6 +585,7 @@ export function createMockBackend() {
       return items.map((x) => {
         const it = startup.find((s) => s.id === x.id);
         if (!it) return { id: x.id, ok: false, error: 'Không tìm thấy mục (đã bị xoá?). Hãy làm mới.' };
+        if (!settings.is_admin && (it.kind === 'Service' || it.kind === 'Task' || it.key1.startsWith('HKLM'))) return { id: x.id, ok: false, error: needAdmin() };
         if (failSometimes()) return { id: x.id, ok: false, error: 'Không ghi được registry: Truy cập bị từ chối (mã 5).' };
         if (it.kind === 'Service') {
           const s = svcByKey.get(it.key1);
@@ -599,6 +603,7 @@ export function createMockBackend() {
       return names.map((name) => {
         const s = svcByKey.get(name);
         if (!s) return { name, ok: false, error: 'Không tìm thấy dịch vụ.' };
+        if (!settings.is_admin) return { name, ok: false, error: needAdmin(), service: strip(s) };
         if (s.critical && (mode === 'demand' || mode === 'disabled')) return { name, ok: false, error: 'Dịch vụ hệ thống quan trọng, app không cho đổi.' };
         if (failSometimes()) return { name, ok: false, error: 'OpenService thất bại: Truy cập bị từ chối (mã 5).' };
         setSvcMode(s, mode);
@@ -610,6 +615,7 @@ export function createMockBackend() {
       const res = names.map((name) => {
         const s = svcByKey.get(name);
         if (!s) return { name, ok: false, error: 'Không tìm thấy dịch vụ.' };
+        if (!settings.is_admin) return { name, ok: false, error: needAdmin(), service: strip(s) };
         if (action === 'stop' && s.critical) return { name, ok: false, error: 'Dịch vụ hệ thống quan trọng, app không cho dừng.', service: strip(s) };
         if (action === 'start' && s.start_type === 'disabled') return { name, ok: false, error: 'Dịch vụ đang bị tắt hẳn – hãy đổi sang "Thủ công" trước khi chạy.', service: strip(s) };
         if (failSometimes()) return { name, ok: false, error: 'Dịch vụ không phản hồi kịp thời (mã 1053).', service: strip(s) };
@@ -638,9 +644,6 @@ export function createMockBackend() {
     async autostart_get() { await sleep(40); return { ...autostart }; },
     async autostart_set({ on }) {
       await sleep(jitter(300));
-      if (on ? !autostart.can_on : !autostart.can_off) {
-        throw i18n.locale === 'en' ? 'Access denied (run the app as administrator).' : 'Không đủ quyền (cần chạy app với quyền Admin).'; // i18n-ignore
-      }
       autostart.state = on ? 'on' : 'off';
       autostart.target = on ? `"${autostart.exe}" --autostart` : '';
       return { ...autostart };
@@ -788,7 +791,7 @@ export function createMockBackend() {
   }
   let appGen = 0;
   let appsListed = false;
-  handlers.apps_list = async ({ force } = {}) => { const slow = force || !appsListed; appsListed = true; await sleep(slow ? 300 : 5); return { apps: clone(appList), took_ms: slow ? 312 : 1, store_error: null, usage_full: true }; };
+  handlers.apps_list = async ({ force } = {}) => { const slow = force || !appsListed; appsListed = true; await sleep(slow ? 300 : 5); return { apps: clone(appList), took_ms: slow ? 312 : 1, store_error: null, usage_full: settings.is_admin }; };
   handlers.apps_measure = async ({ gen, paths }) => {
     appGen = gen;
     for (const p of paths) {
@@ -918,7 +921,7 @@ export function createMockBackend() {
     }
     return out;
   }
-  handlers.env_list = async () => { await sleep(40); return { vars: envBuild(), can_system: true, took_ms: 3, history: clone(envHistory), errors: { user: null, system: null, history: null } }; };
+  handlers.env_list = async () => { await sleep(40); return { vars: envBuild(), can_system: settings.is_admin, took_ms: 3, history: clone(envHistory), errors: { user: null, system: null, history: null } }; };
   function envApply(scope, name, value, base, undoOf) {
     const list = envVars[scope];
     if (!list) throw envErr('Phạm vi không hợp lệ.', 'Invalid scope.');
@@ -960,7 +963,7 @@ export function createMockBackend() {
       if (cleanupId !== id) return;
       for (const x of cleanupItems) if (slow.has(x.id)) emit('cleanup_item', { scan: id, item: clone(x) });
     }, 2500);
-    return { id, admin: true, system_drive: 'C:', took_ms: 1830, items: full.map((x) => (slow.has(x.id) ? { ...x, bytes: 0, files: 0, recent_bytes: 0, recent_files: 0, newest: 0, pending: true } : clone(x))) };
+    return { id, admin: settings.is_admin, system_drive: 'C:', took_ms: 1830, items: full.map((x) => (slow.has(x.id) ? { ...x, bytes: 0, files: 0, recent_bytes: 0, recent_files: 0, newest: 0, pending: true } : clone(x))) };
   };
   handlers.cleanup_apply = async ({ id, items, keepRecent, parts = {} }) => {
     if (id !== cleanupId || !cleanupItems) throw 'Kết quả quét đã cũ. Hãy quét lại trước khi dọn.';

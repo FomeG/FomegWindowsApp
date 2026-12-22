@@ -9,6 +9,8 @@
   import { toasts } from './toasts.svelte.js';
   import { fmtInt, errText } from './format.js';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
+  import { admin } from './admin.svelte.js';
   import { t } from './i18n.svelte.js';
 
   /** [{ key, label, reason, sub?, warn?, side?, icon, blocked, checked, status: ''|'ok'|'fail', error }] */
@@ -161,9 +163,9 @@
             {#if r.status === 'ok'}
               <span class="small ok-text"><Glyph name="check" size={11} /> {K.doneText}</span>
             {:else if r.status === 'fail'}
-              <span class="small warn-text">{r.error}</span>
+              <span class="small warn-text">{r.error} {#if admin.helps(r.error)}<AdminHint />{/if}</span>
             {:else if r.blocked}
-              <span class="small warn-text">{r.blocked}</span>
+              <span class="small warn-text">{r.blocked} {#if admin.helps(r.blocked)}<AdminHint />{/if}</span>
             {:else}
               {#if r.reason}<span class="muted small ellipsis" title={r.reason}>{r.reason}</span>{/if}
               {#if r.sub}<span class="small ellipsis {r.warn ? 'warn-text' : 'muted'}" title={r.sub}>{r.sub}</span>{/if}

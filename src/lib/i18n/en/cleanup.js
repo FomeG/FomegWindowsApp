@@ -83,7 +83,7 @@ export default {
   'cleanup.count_other': '{n} items',
   'cleanup.count.pending_one': 'measuring {n} large item…',
   'cleanup.count.pending_other': 'measuring {n} large items…',
-  'cleanup.count.admin': 'Run as administrator to clean Windows temporary files and updates',
+  'cleanup.count.admin': 'Cleaning Windows temporary files and updates needs administrator rights',
   'cleanup.count.cache_hint': 'App caches are not selected by default',
   'cleanup.cell.measuring': 'measuring…',
   'cleanup.cell.need_admin': 'Needs admin rights',

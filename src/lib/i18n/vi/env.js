@@ -28,7 +28,7 @@ export default {
   'env.expanded_tip': 'Thay %USERPROFILE%, %SystemRoot%… bằng đường dẫn thật',
   'env.count_other': '{n} biến',
   'env.count.restart': 'Chương trình đang mở phải mở lại mới thấy thay đổi',
-  'env.count.admin': 'Chạy bằng quyền Admin để sửa biến hệ thống',
+  'env.count.admin': 'Sửa biến hệ thống cần quyền Admin',
   'env.col.name': 'Tên',
   'env.col.scope': 'Phạm vi',
   'env.col.value': 'Giá trị',
@@ -43,7 +43,7 @@ export default {
   'env.table.empty': 'Không có biến nào khớp',
   'env.table.no_issues': 'Không có biến nào cần xem – Path gọn gàng',
   'env.table.failed': 'Không đọc được biến môi trường',
-  'env.need_admin': 'Cần chạy app bằng quyền Admin để sửa biến hệ thống.',
+  'env.need_admin': 'Sửa biến hệ thống cần quyền Admin.',
 
   'env.menu.label': 'Thao tác với biến',
   'env.menu.edit': 'Sửa',

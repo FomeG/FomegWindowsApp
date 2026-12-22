@@ -16,8 +16,8 @@ ports.err.bad_port:
   vi: 'Cổng không hợp lệ'
   en: 'Invalid port'
 shell.err.delete_denied:
-  vi: 'Không đủ quyền để xoá (thử chạy app với quyền Quản trị).'
-  en: 'Access denied while deleting (try running the app as administrator).'
+  vi: "\u2063Không đủ quyền để xoá (thử chạy app với quyền Quản trị)."
+  en: "\u2063Access denied while deleting (try running the app as administrator)."
 shell.err.in_use:
   vi: 'Tệp đang được một chương trình khác sử dụng.'
   en: 'The file is in use by another program.'

@@ -1,7 +1,9 @@
 <script>
   import { toasts } from './toasts.svelte.js';
   import Icon from './Icon.svelte';
+  import Glyph from './Glyph.svelte';
   import { t } from './i18n.svelte.js';
+  import { admin } from './admin.svelte.js';
   const ICON = { success: 'check', error: 'alert', warn: 'alert', info: 'info' };
 </script>
 
@@ -22,6 +24,9 @@
               </ul>
             </details>
           {/if}
+        {/if}
+        {#if admin.helps(toast.title) || toast.details?.some((d) => admin.helps(d))}
+          <button type="button" class="btn xs t-act" disabled={admin.busy} onclick={() => admin.relaunch()}><Glyph name="admin" size={11} /> {t('shell.admin.relaunch')}</button>
         {/if}
       </div>
       <button type="button" class="icon-btn xs" aria-label={t('shell.toast.close')} title={t('shell.close')} onclick={() => toasts.dismiss(toast.id)}>

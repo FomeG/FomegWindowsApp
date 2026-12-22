@@ -74,7 +74,7 @@ export default {
   'cleanup.keep_recent_tip': 'Không xoá tệp sửa trong 24 giờ qua (bộ cài, chương trình đang chạy có thể còn cần)',
   'cleanup.count_other': '{n} mục',
   'cleanup.count.pending_other': 'đang đo {n} mục lớn…',
-  'cleanup.count.admin': 'Chạy bằng quyền Admin để dọn tệp tạm và bản cập nhật của Windows',
+  'cleanup.count.admin': 'Dọn tệp tạm và bản cập nhật của Windows cần quyền Admin',
   'cleanup.count.cache_hint': 'Cache ứng dụng mặc định chưa chọn',
   'cleanup.cell.measuring': 'đang đo…',
   'cleanup.cell.need_admin': 'Cần quyền Admin',

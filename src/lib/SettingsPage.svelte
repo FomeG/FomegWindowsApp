@@ -19,6 +19,7 @@
   import OptionRow from './OptionRow.svelte';
   import AiSettings from './AiSettings.svelte';
   import IntervalSelect from './IntervalSelect.svelte';
+  import { admin } from './admin.svelte.js';
 
   const TAB_IDS = ['look', 'perf', 'pages', 'ai', 'mcp', 'win', 'keys', 'logs', 'about'];
   const TABS = $derived(TAB_IDS.map((id) => [id, t(`settings.tab.${id}`)]));
@@ -56,7 +57,6 @@
   let mcp = $state(null);
   let client = $state(MCP_CLIENTS.some((c) => c.id === loadPref('ui:mcpClient', '')) ? loadPref('ui:mcpClient', '') : MCP_CLIENTS[0].id);
   let askKill = $state(!loadPref('proc:noAskKill', false));
-  let relaunching = $state(false);
   const cl = $derived(MCP_CLIENTS.find((c) => c.id === client));
   const info = $derived(sys.info);
   const dataDir = $derived(store.settings.data_dir || '');
@@ -122,27 +122,16 @@
     const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
     if (next.length) setStartupKinds(next); // luôn còn ít nhất một nguồn
   }
-  async function relaunch() {
-    relaunching = true;
-    try {
-      await api.relaunchAdmin();
-    } catch (e) {
-      toasts.error(t('settings.admin.relaunch_failed'), [errText(e)]);
-    }
-    relaunching = false;
-  }
 
-  // Chạy app cùng Windows: trạng thái thật đọc từ tác vụ của Windows (core/autostart.rs), không lưu tuỳ chọn ở giao diện.
+  // Chạy app cùng Windows: trạng thái thật đọc từ khoá Run của Windows (core/autostart.rs), không lưu tuỳ chọn ở giao diện.
   let auto = $state(null);
   let autoBusy = $state(false);
   // autostart_get lỗi: công tắc khoá, lỗi + nút Thử lại hiện ở dưới
   let autoErr = $state('');
-  // bản này không đổi được (không có Admin, bản dev…): công tắc khoá, lý do hiện ở dưới
+  // bản này không đổi được (bản dev, khác tài khoản…): công tắc khoá, lý do hiện ở dưới
   const autoLocked = $derived(!!auto && (auto.state === 'on' ? !auto.can_off : !auto.can_on));
-  // chưa biết trạng thái thật (đang đọc / bản không Admin / đọc lỗi): ghi '–' thay vì "Tắt"
-  const autoUnknown = $derived(!auto || auto.state === 'unknown' || auto.state === 'error');
-  // tác vụ còn đó nhưng không mở được app như ý (bị tắt / bị sửa / hỏng): cho xoá hẳn từ đây
-  const autoRemovable = $derived(!!auto && auto.can_off && ['disabled', 'changed', 'error'].includes(auto.state));
+  // mục còn đó nhưng không mở được app như ý (bị tắt / bị sửa): cho xoá hẳn từ đây
+  const autoRemovable = $derived(!!auto && auto.can_off && ['disabled', 'changed'].includes(auto.state));
   async function loadAutostart() {
     try {
       auto = await api.autostartGet();
@@ -158,7 +147,7 @@
       auto = await api.autostartSet(on);
       if (on) toasts.success(t('settings.win.autostart_on'), [t('settings.win.autostart_on_hint')]);
       else toasts.success(t('settings.win.autostart_off'));
-      if (store.loaded) store.scan(); // trang Khởi động thấy ngay tác vụ mới / đã xoá
+      if (store.loaded) store.scan(); // trang Khởi động thấy ngay mục mới / đã xoá
     } catch (e) {
       toasts.error(t('settings.win.autostart_err'), [errText(e)]);
       await loadAutostart(); // về đúng trạng thái thật
@@ -168,12 +157,11 @@
   }
   function autostartWhy(a) {
     if (a.reason === 'dev') return t('settings.win.autostart_why_dev');
-    if (a.reason === 'not_admin') return t('settings.win.autostart_why_admin');
     if (a.reason === 'other_user') return t('settings.win.autostart_why_user');
-    if (a.reason === 'insecure_path') return t('settings.win.autostart_why_path', { path: a.exe });
+    if (a.reason === 'long_path') return t('settings.win.autostart_why_long');
     return '';
   }
-  // đọc lại mỗi lần mở mục Windows: tác vụ có thể vừa bị tắt / sửa ở trang Khởi động hay Task Scheduler
+  // đọc lại mỗi lần mở mục Windows: mục có thể vừa bị tắt / sửa ở trang Khởi động hay Task Manager
   $effect(() => {
     if (tab === 'win') untrack(loadAutostart);
   });
@@ -401,25 +389,28 @@
           on={store.settings.restart_apps} pending={store.restartPending} disabled={!store.settingsLoaded} onchange={(v) => store.setRestartApps(v)} />
 
         <h2 class="opt-group">{t('settings.win.this_app')}</h2>
+        {#snippet trayBelow()}
+          {#if store.settings.admin_session}<span class="faint small">{t('settings.win.tray_admin')}</span>{/if}
+        {/snippet}
         <OptionRow glyph="close" title={t('settings.win.tray')} desc={t('settings.win.tray_desc')}
-          on={prefs.trayOnClose} onchange={(v) => { prefs.set('trayOnClose', v); api.setCloseToTray(v).catch(() => {}); }} />
-        <OptionRow glyph="admin" title={t('settings.admin.title')} desc={store.settings.is_admin ? t('settings.admin.yes_desc') : t('settings.admin.no_desc')}>
+          on={prefs.trayOnClose} onchange={(v) => { prefs.set('trayOnClose', v); api.setCloseToTray(v).catch(() => {}); }} below={trayBelow} />
+        <OptionRow glyph="admin" title={t('settings.admin.title')} desc={!store.settings.is_admin ? t('settings.admin.no_desc') : store.settings.admin_session ? t('settings.admin.yes_desc') : t('settings.admin.always_desc')}>
           {#if store.settingsLoaded}
             {#if store.settings.is_admin}
               <span class="safety ok">{t('settings.admin.yes')}</span>
             {:else}
-              <button type="button" class="btn sm primary" disabled={relaunching} onclick={relaunch}><Glyph name="admin" size={12} /> {t('settings.admin.relaunch')}</button>
+              <button type="button" class="btn sm primary" disabled={admin.busy} onclick={() => admin.relaunch()}><Glyph name="admin" size={12} /> {t('shell.admin.relaunch')}</button>
             {/if}
           {/if}
         </OptionRow>
+        <OptionRow glyph="shield" title={t('settings.admin.ask')} desc={t('settings.admin.ask_desc')}
+          on={prefs.askAdmin} onchange={(v) => prefs.set('askAdmin', v)} />
         {#snippet autoBelow()}
           {#if autoErr}<span class="small warn-text">{t('settings.win.autostart_load_err')}: {autoErr}</span>
           {:else}
-            {#if auto?.state === 'error'}<span class="small warn-text">{auto.error}</span>{/if}
             {#if autoLocked}<span class="small warn-text">{autostartWhy(auto)}</span>
             {:else if auto?.state === 'disabled'}<span class="small warn-text">{t('settings.win.autostart_disabled')}</span>
-            {:else if auto?.state === 'changed'}<span class="small warn-text">{t('settings.win.autostart_changed', { target: auto.target || '–' })}</span>
-            {:else if auto?.state === 'error'}<span class="small warn-text">{t('settings.win.autostart_broken')}</span>{/if}
+            {:else if auto?.state === 'changed'}<span class="small warn-text">{t('settings.win.autostart_changed', { target: auto.target || '–' })}</span>{/if}
           {/if}
           {#if autoErr || autoRemovable}
             <span class="opt-actions">
@@ -429,7 +420,7 @@
           {/if}
         {/snippet}
         <OptionRow glyph="power" title={t('settings.win.autostart')} desc={t('settings.win.autostart_desc')}
-          on={auto?.state === 'on'} stateLabel={autoUnknown ? '–' : ''} pending={autoBusy} disabled={!auto || autoLocked}
+          on={auto?.state === 'on'} stateLabel={auto ? '' : '–'} pending={autoBusy} disabled={!auto || autoLocked}
           onchange={setAutostart} below={autoBelow} />
       {:else if tab === 'keys'}
         {#each KEYS as [group, rows], gi (gi)}

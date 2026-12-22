@@ -35,6 +35,7 @@ class Prefs {
   // Nguồn hiện khi mở trang Khởi động ([] = mọi nguồn). Khoá cũ `ui:startupAll` (true = mọi nguồn) vẫn được đọc.
   startupKinds = $state(startupKindsPref());
   trayOnClose = $state(load('ui:trayOnClose', true)); // nút đóng thu cửa sổ xuống khay hệ thống (backend: tray.rs)
+  askAdmin = $state(load('ui:askAdmin', true)); // hỏi trước khi "Mở lại bằng quyền Admin" (admin.svelte.js)
   updateAuto = $state(load('ui:updateAuto', true)); // tự kiểm tra bản mới (update.svelte.js)
 
   set(key, v) {

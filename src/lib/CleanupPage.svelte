@@ -21,6 +21,7 @@
   import FilterTabs from './FilterTabs.svelte';
   import SearchBox from './SearchBox.svelte';
   import Glyph from './Glyph.svelte';
+  import AdminHint from './AdminHint.svelte';
   import FsIcon from './FsIcon.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import ContextMenu from './ContextMenu.svelte';
@@ -203,8 +204,8 @@
     <p class="muted small count-line">
       {t('cleanup.count', { count: rows.length, n: rows.length })}
       {#if cleanup.pendingCount}· <span class="spin xs"></span> {t('cleanup.count.pending', { count: cleanup.pendingCount, n: fmtInt(cleanup.pendingCount) })}{/if}
-      {#if !cleanup.admin}· <span class="warn-text">{t('cleanup.count.admin')}</span>{/if}
       · {t('cleanup.count.cache_hint')}
+      {#if !cleanup.admin}<AdminHint text={t('cleanup.count.admin')} />{/if}
     </p>
 
     {#snippet cell(it, key)}

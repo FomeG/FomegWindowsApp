@@ -76,6 +76,7 @@ export default {
   'disk.status.rate': '· {rate} files/s · {time}',
   'disk.status.free': '· Drive {letter} {free} free of {total}',
   'disk.status.free_tip': 'Real free space of the drive, re-read after every delete (moving to the Recycle Bin does not free space yet)',
+  'disk.status.admin': 'With administrator rights a whole drive scans much faster',
   'disk.status.errors': "· {n} folders couldn't be read",
   'disk.status.errors_tip': 'Folders without read permission (run the app as administrator to read more)',
   'disk.tree.label': 'Size tree',
