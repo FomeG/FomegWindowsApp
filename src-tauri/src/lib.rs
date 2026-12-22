@@ -113,6 +113,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             update::update_info,
             update::update_check,
             update::update_install,
+            update::update_cancel,
             commands::scan,
             commands::toggle_items,
             commands::service_set_mode,

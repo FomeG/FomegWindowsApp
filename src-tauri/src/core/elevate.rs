@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE};
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -43,8 +43,8 @@ pub fn start_page() -> Option<String> {
     arg(PAGE_ARG).as_deref().and_then(page_name)
 }
 
-/// Mở bản có quyền Admin (hộp UAC). Err = không mở được (người dùng chọn Không…), bản này chạy tiếp.
-pub fn relaunch(page: &str) -> Result<(), String> {
+/// Mở bản có quyền Admin (hộp UAC). Ok(false) = người dùng chọn Không, Err = không mở được; cả hai thì bản này chạy tiếp.
+pub fn relaunch(page: &str) -> Result<bool, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = util::wide(&exe.to_string_lossy());
     let mut args = format!("{AFTER_ARG}{}", std::process::id());
@@ -63,11 +63,12 @@ pub fn relaunch(page: &str) -> Result<(), String> {
     };
     // bản mới phải thấy không còn bản nào giữ "một bản duy nhất"; mở không được thì bản này giữ lại
     crate::tray::release();
-    let r = unsafe { ShellExecuteExW(&mut info) }.map_err(|e| tr!("app.err.relaunch_admin", e = util::win_err(&e)));
-    if r.is_err() {
-        crate::tray::reacquire();
+    let Err(e) = (unsafe { ShellExecuteExW(&mut info) }) else { return Ok(true) };
+    crate::tray::reacquire();
+    if e.code() == ERROR_CANCELLED.to_hresult() {
+        return Ok(false);
     }
-    r
+    Err(tr!("app.err.relaunch_admin", e = util::win_err(&e)))
 }
 
 /// Gọi đầu `run()`: bản này được mở lại thay cho bản cũ thì chờ bản cũ và trình duyệt WebView2 của nó thoát (tối đa 8 s).

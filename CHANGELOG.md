@@ -43,7 +43,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Rows no longer move right after you turn an item off.** The Startup page and the "Heaviest startup items" widget keep the item you just turned off in its place, so a second click can't turn off the program below it.
 - **Stray keystrokes no longer change your PC.** Arrow keys or typing on a service's startup type only open the list. The new version popup waits until you stop typing, and popups no longer start with the confirm button focused.
 - **The AI assistant's cleanup proposals no longer pre-tick items that need a second thought.** Items such as the Recycle Bin come with a note and the reason, so you decide.
-- **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again.
+- **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again; the new version popup also has a "Cancel download" button.
+- **The app stays open when an update doesn't go through.** If you answer No to Windows' question or the installer can't run, the app keeps its window and says why instead of disappearing. If the app is also open in another Windows account, it says so before downloading.
 
 ### Security
 
@@ -51,6 +52,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Windows tools and folders no longer open through the account's file associations.** Services (services.msc), Task Scheduler, the Startup folder (Services and Startup pages, Overview Shortcuts) and "Open install folder" on the Apps page are started straight from the Windows folder, so a program that changed how the account opens `.msc` files or folders can't use the app to run as administrator.
 - **Passwords and keys are hidden more thoroughly before anything goes to the AI assistant.** Environment variables and command lines are checked by name and by content (addresses with a password, connection strings, common token types); "Ask AI" on the Processes, Startup and Services pages hides them the same way. The assistant sees values only for variables known to be harmless.
 - **The AI assistant and MCP don't open network paths on their own.** The folder-measuring tools accept only folders on this PC's drives.
+- **An update's installer is locked from the check until it runs.** Other programs can't replace the installer file after the app has verified its signature.
 - **The app uses only Windows' own components.** System libraries and the MSI uninstaller are always opened from the Windows folder, and the app's window uses the app's own WebView2 settings.
 
 ## [0.3.1] - 2026-11-27

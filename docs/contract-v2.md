@@ -75,7 +75,7 @@ While hidden the backend keeps sampling every `set_idle_interval` ms (default 5 
 `ms` ∈ {5000 (default), 15000, 60000} or `0` = take no samples while hidden / minimized / paused (the history gets a gap). The frontend re-sends the saved value (`ui:idleMs`) at startup.
 
 ### Command `relaunch_admin({ page })`
-The app runs with normal rights (`asInvoker`). This starts its own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits this instance; the new copy waits for the old one (`--after=<pid>`) and opens `page` (`--page=<id>`, a lowercase page id; anything else opens the Overview). Declined UAC → `Err`, the app keeps running. The UI goes through `admin.relaunch()` (`src/lib/admin.svelte.js`), which asks first.
+The app runs with normal rights (`asInvoker`). This starts its own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits this instance; the new copy waits for the old one (`--after=<pid>`) and opens `page` (`--page=<id>`, a lowercase page id; anything else opens the Overview). Returns `false` when the user answers No (the app keeps running), `Err` when Windows could not start it. The UI goes through `admin.relaunch()` (`src/lib/admin.svelte.js`), which asks first.
 
 "Needs admin rights" errors of every command start with the invisible character U+2063 (`errors.need_admin` and the like in `src-tauri/locales`), also when they are part of a longer message. `needsAdmin(text)` in `format.js` finds it, so the UI can offer the restart in both languages.
 
@@ -153,7 +153,10 @@ The NSIS uninstaller deletes the value and its `StartupApproved` mark for the ac
 Reads `https://github.com/{repo}/releases/latest/download/latest.json` (30 s timeout). `null` = up to date. The found update is kept for `update_install`. Network / signature errors → `Err(string)` (localized).
 
 ### Command `update_install()`
-Downloads the update found by the last `update_check`, verifies its signature, runs the NSIS installer (`/P /UPDATE /R`: passive, restart the app) and exits the app. Returns only on error (`Err`, the update stays available for a retry).
+Downloads the update found by the last `update_check`, verifies its signature, runs the NSIS installer (`/P /UPDATE /R`: passive, restart the app) and, once the installer is running, exits the app. Returns only on error (`Err`: no network, bad signature, the user answered No at the UAC prompt, the app is open in another Windows account…) or when `update_cancel` stopped the download (`null`). The update stays available for a retry.
+
+### Command `update_cancel()`
+Stops a running download. No effect once installing has begun.
 
 ### Event `update_progress`
 `{ stage: "download" | "install", got, total }` (bytes; `total` 0 when unknown), at most ~7 per second while downloading, one `install` event when the download is verified.

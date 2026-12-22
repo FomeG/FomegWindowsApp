@@ -98,13 +98,6 @@ pub fn setup(app: &AppHandle) {
     }
 }
 
-/// Gỡ icon khay trước khi app bị thay bằng bộ cài (không để lại icon chết). Bộ cài không chạy thì gọi lại `setup`.
-pub fn remove(app: &AppHandle) {
-    READY.store(false, Ordering::Relaxed);
-    let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || drop(app2.remove_tray_by_id(TRAY_ID)));
-}
-
 /// Tiêu đề cửa sổ; phiên Admin ghi rõ để phân biệt.
 pub fn retitle(app: &AppHandle) {
     let mut title = String::from("Vietnamese's Ultimate W App");

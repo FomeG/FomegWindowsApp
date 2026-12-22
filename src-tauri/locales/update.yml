@@ -9,6 +9,15 @@ update.err.check:
 update.err.none:
   vi: Chưa có bản mới nào để cài. Bấm Kiểm tra ngay trước.
   en: There is no update to install. Click Check now first.
+update.err.other_account:
+  vi: App đang mở ở một tài khoản Windows khác trên máy này. Hãy thoát app ở đó (kể cả icon ở khay hệ thống) rồi cập nhật lại.
+  en: The app is open in another Windows account on this PC. Quit it there (including the tray icon), then update again.
+update.err.file_changed:
+  vi: Tệp bộ cài vừa ghi ra đã bị thay đổi, nên app không chạy nó. Hãy thử lại.
+  en: The installer file was changed right after it was written, so the app did not run it. Try again.
+update.err.closed:
+  vi: "Bộ cài đã đóng ngay khi vừa mở (mã %{code}). Có thể phần mềm bảo vệ đã chặn nó."
+  en: "The installer closed right after it opened (code %{code}). Security software may have blocked it."
 update.err.install:
   vi: "Không cài được bản mới: %{err}"
   en: "Could not install the update: %{err}"

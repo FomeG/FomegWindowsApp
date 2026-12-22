@@ -152,14 +152,20 @@ class Updater {
     this.hidden = false;
   }
 
+  /** Dừng tải (chỉ khi đang tải); popup về lại các nút như trước. */
+  cancel() {
+    if (this.phase === 'download') api.updateCancel().catch(() => {});
+  }
+
   async install() {
     if (!this.avail || this.phase !== 'idle') return;
     this.phase = 'download';
     this.got = 0;
     this.total = 0;
     try {
-      // thành công: app tự đóng, bộ cài chạy rồi mở lại app -> không bao giờ quay lại đây
+      // thành công: bộ cài chạy, app tự đóng rồi được mở lại; trả về lúc còn đang tải = đã huỷ
       await api.updateInstall();
+      if (this.phase === 'download') this.phase = 'idle';
     } catch (e) {
       this.phase = 'idle';
       toasts.error(t('update.toast.install_failed'), [errText(e)]);

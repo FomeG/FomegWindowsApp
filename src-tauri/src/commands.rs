@@ -517,13 +517,15 @@ pub fn set_history_len(state: St<'_>, ms: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Mở lại app bằng quyền Admin (hộp thoại UAC) ở trang `page` rồi đóng bản hiện tại. Người dùng bấm Không -> báo lỗi, app vẫn chạy.
+/// Mở lại app bằng quyền Admin (hộp thoại UAC) ở trang `page` rồi đóng bản hiện tại. Trả về false = người dùng bấm Không, app vẫn chạy.
 #[tauri::command]
-pub async fn relaunch_admin(app: AppHandle, page: String) -> Result<(), String> {
-    blocking(move || elevate::relaunch(&page)).await??;
-    util::log_line("Mở lại bằng quyền Admin.");
-    app.exit(0);
-    Ok(())
+pub async fn relaunch_admin(app: AppHandle, page: String) -> Result<bool, String> {
+    let opened = blocking(move || elevate::relaunch(&page)).await??;
+    if opened {
+        util::log_line("Mở lại bằng quyền Admin.");
+        app.exit(0);
+    }
+    Ok(opened)
 }
 
 #[tauri::command]

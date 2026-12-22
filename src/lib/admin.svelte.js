@@ -35,7 +35,7 @@ class Admin {
     if (this.busy) return;
     this.busy = true;
     try {
-      // thành công thì app thoát luôn, không có gì chạy tiếp sau đây
+      // thành công thì app thoát luôn; người dùng chọn Không ở câu hỏi của Windows thì thôi, không phải lỗi
       if (await this.#ask()) await api.relaunchAdmin(store.page);
     } catch (e) {
       toasts.error(t('shell.admin.failed'), [errText(e)]);

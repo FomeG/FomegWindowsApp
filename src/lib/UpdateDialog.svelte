@@ -1,7 +1,7 @@
 <script>
   // Popup "Có bản cập nhật mới" (thay cho dải thông báo cũ): phiên bản đang dùng -> bản mới, ghi chú của bản đó theo ngôn
   // ngữ đang chọn, rồi Cập nhật ngay / Để sau / Bỏ qua bản này. Bấm "Cập nhật ngay" là xác nhận luôn (không hỏi lần nữa):
-  // popup chuyển thành thanh tiến trình tải (4 px, kéo bằng transform) rồi "Đang cài…"; khi đó không đóng được.
+  // popup chuyển thành thanh tiến trình tải (4 px, kéo bằng transform) (có nút Huỷ tải) rồi "Đang cài…" (không đóng được).
   // Mở bằng updater.show (tự kiểm tra thấy bản mới) hoặc updater.open() (nút Cập nhật ở Có gì mới / Cài đặt → Thông tin).
   import { updater } from './update.svelte.js';
   import { fmtBytes } from './format.js';
@@ -93,6 +93,9 @@
           {/if}
         </span>
       </div>
+      {#if updater.phase === 'download'}
+        <div class="modal-actions"><button type="button" class="btn" onclick={() => updater.cancel()}>{t('update.btn.cancel')}</button></div>
+      {/if}
     {/if}
   </div>
 {/if}

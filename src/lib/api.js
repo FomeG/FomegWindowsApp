@@ -81,9 +81,11 @@ export const autostartSet = (on) => call('autostart_set', { on });
 export const updateInfo = () => call('update_info');
 /** null = đang là bản mới nhất, hoặc { version, current, notes, date_ms } */
 export const updateCheck = () => call('update_check');
-/** tải + cài + mở lại app; chỉ trả về khi lỗi. Sự kiện 'update_progress' { stage: download|install, got, total } */
+/** tải + cài + mở lại app; chỉ trả về khi lỗi (ném) hoặc bị huỷ lúc đang tải. Sự kiện 'update_progress' { stage: download|install, got, total } */
 export const updateInstall = () => call('update_install');
-/** mở lại app bằng quyền Admin (UAC) ở trang `page` rồi đóng bản này; nơi gọi dùng admin.relaunch() (admin.svelte.js) */
+/** dừng tải bản mới (updateInstall đang chờ sẽ trả về) */
+export const updateCancel = () => call('update_cancel');
+/** mở lại app bằng quyền Admin (UAC) ở trang `page` rồi đóng bản này; false = người dùng chọn Không. Nơi gọi dùng admin.relaunch() (admin.svelte.js) */
 export const relaunchAdmin = (page) => call('relaunch_admin', { page });
 export const setWatch = (procs) => call('set_watch', { procs });
 

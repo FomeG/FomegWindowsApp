@@ -43,7 +43,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Hàng không còn trôi khi vừa tắt một mục.** Trang Khởi động và widget "Khởi động tốn RAM nhất" giữ nguyên chỗ của mục bạn vừa tắt, nên bấm thêm lần nữa không tắt nhầm chương trình bên dưới.
 - **Phím bấm nhầm không còn thay đổi máy.** Dùng phím mũi tên hay gõ chữ trên ô kiểu khởi động của dịch vụ chỉ mở danh sách. Popup bản mới đợi bạn ngừng gõ mới hiện, và các popup không đặt sẵn con trỏ ở nút xác nhận.
 - **Đề xuất dọn dẹp của trợ lý AI không tích sẵn mục cần cân nhắc.** Các mục như Thùng rác có lời nhắc kèm lý do để bạn tự quyết.
-- **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại.
+- **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại; popup bản mới có thêm nút "Huỷ tải".
+- **Cập nhật không thành thì app vẫn mở.** Khi bạn chọn Không ở câu hỏi của Windows hoặc bộ cài không chạy được, app giữ nguyên cửa sổ và báo lý do thay vì biến mất. App còn mở ở một tài khoản Windows khác thì app nói rõ trước khi tải.
 
 ### Bảo mật
 
@@ -51,6 +52,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Công cụ Windows và thư mục không còn mở qua liên kết tệp của tài khoản.** Dịch vụ (services.msc), Task Scheduler, thư mục Startup (trang Dịch vụ, Khởi động, Lối tắt ở Tổng quan) và "Mở thư mục cài đặt" ở trang Ứng dụng được mở thẳng từ thư mục Windows, nên chương trình đã sửa cách mở tệp `.msc` / thư mục của tài khoản không mượn được app để chạy với quyền Admin.
 - **Che mật khẩu và khoá kỹ hơn trước khi gửi cho trợ lý AI.** Biến môi trường và dòng lệnh được xét cả tên lẫn nội dung (địa chỉ có mật khẩu, chuỗi kết nối, các loại token thường gặp); nút "Hỏi AI" ở trang Tiến trình, Khởi động và Dịch vụ cũng che như vậy. Trợ lý chỉ thấy giá trị của những biến biết chắc là vô hại.
 - **Trợ lý AI và MCP không tự mở đường dẫn mạng.** Các công cụ đo thư mục chỉ nhận thư mục trên ổ của máy này.
+- **Bộ cài bản mới được khoá từ lúc kiểm tra tới lúc chạy.** Chương trình khác không thay được tệp bộ cài sau khi app đã kiểm chữ ký.
 - **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
 
 ## [0.3.1] - 2026-11-27

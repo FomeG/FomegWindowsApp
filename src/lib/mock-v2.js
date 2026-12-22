@@ -344,6 +344,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
 
   // Lịch sử dạng cột: 5 phút gần nhất ở 1 s, giữ tới histMs (set_history_len). Không giả lập hai tầng của state.rs:
   // giao diện tự gộp mảng của nó.
+  let updateStop = false; // update_cancel
   let histMs = 3600_000; // khai báo trước khối tạo dữ liệu bên dưới (gọi pushHist)
   const hist = { t: [], cpu: [], mem: [], disks: { 0: { active: [], read: [], write: [] } }, nets: { [NET_ID]: { rx: [], tx: [] } }, gpus: { 0: [], 1: [] } };
   function pushHist(m) {
@@ -623,10 +624,13 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       await sleep(600);
       return { version: '0.3.1', current: '0.3.0', notes: '## Có gì mới\n- Sửa lỗi A\n- Thêm tính năng B', date_ms: Date.now() - 864e5 };
     },
+    async update_cancel() { updateStop = true; return null; },
     async update_install() {
       const total = 9.8 * 1024 * 1024;
+      updateStop = false;
       for (let got = 0; got < total; got += total / 20) {
         await sleep(150);
+        if (updateStop) return null;
         emit('update_progress', { stage: 'download', got, total });
       }
       emit('update_progress', { stage: 'install', got: 0, total: 0 });

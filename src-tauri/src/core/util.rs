@@ -599,6 +599,7 @@ pub fn win_err(e: &windows::core::Error) -> String {
     if facility_win32 {
         match code {
             5 => return tr!("errors.need_admin"),
+            1223 => return tr!("errors.declined"),
             1051 => return tr!("services.err.has_dependents"),
             1052 => return tr!("services.err.not_accepted"),
             1053 => return tr!("services.err.no_response"),

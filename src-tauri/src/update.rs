@@ -1,7 +1,7 @@
 // Tự cập nhật (tauri-plugin-updater, bộ cài NSIS trên GitHub Releases). Xem docs/auto-update-plan.md.
 // Repo và khoá công khai chỉ được CI nhúng lúc build (FOMEG_UPDATE_REPO / FOMEG_UPDATE_PUBKEY), nên bản tự build trên máy
 // (`npm run tauri build`, bản dev) không bao giờ tự cập nhật thành bản cài đặt: `enabled = false`.
-// Plugin tự kiểm chữ ký minisign của bộ cài trước khi chạy; bản bị tráo / hỏng bị từ chối.
+// Plugin tải và kiểm chữ ký minisign của bộ cài (bản bị tráo / hỏng bị từ chối); ghi ra đĩa và chạy là việc của core/installer.rs.
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::core::util;
+use crate::core::{installer, util};
 use crate::tr;
 
 const REPO: Option<&str> = option_env!("FOMEG_UPDATE_REPO");
@@ -75,17 +75,13 @@ pub fn update_info(app: AppHandle) -> Info {
 #[tauri::command]
 pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result<Option<Available>, String> {
     let (repo, _) = config().ok_or_else(|| tr!("update.err.disabled"))?;
+    let _ = tauri::async_runtime::spawn_blocking(installer::clean).await;
     let url = format!("https://github.com/{repo}/releases/latest/download/latest.json");
     let endpoint = url.parse().map_err(|e| format!("{e}"))?;
     let updater = app
         .updater_builder()
         .endpoints(vec![endpoint])
-        .and_then(|b| b.timeout(CHECK_TIMEOUT).configure_client(|c| c.connect_timeout(CHECK_TIMEOUT).read_timeout(STALL_TIMEOUT)).on_before_exit({
-            // mặc định plugin ẩn cửa sổ và dọn mọi thứ TRƯỚC khi Windows hỏi UAC: người dùng chọn Không thì app chạy mà không còn cửa sổ.
-            // Chỉ gỡ icon khay; bộ cài không mở được thì update_install dựng lại.
-            let app = app.clone();
-            move || crate::tray::remove(&app)
-        }).build())
+        .and_then(|b| b.timeout(CHECK_TIMEOUT).configure_client(|c| c.connect_timeout(CHECK_TIMEOUT).read_timeout(STALL_TIMEOUT)).build())
         .map_err(|e| tr!("update.err.check", err = e))?;
     let found = updater.check().await.map_err(|e| {
         util::log_line(&format!("Kiểm tra bản mới lỗi: {e}"));
@@ -103,8 +99,20 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result
     Ok(out)
 }
 
-/// Tải + kiểm chữ ký + chạy bộ cài (passive, tự mở lại app) rồi thoát. Chỉ trả về khi lỗi; bản đã báo vẫn được giữ
-/// để bấm thử lại.
+/// Huỷ lần tải đang chạy (không có gì để huỷ thì thôi).
+type Cancel = Box<dyn Fn() + Send>;
+static CANCEL: Mutex<Option<Cancel>> = Mutex::new(None);
+
+/// Dừng tải bản mới; `update_install` trả về bình thường. Đã sang bước cài thì không còn tác dụng.
+#[tauri::command]
+pub fn update_cancel() {
+    if let Some(stop) = CANCEL.lock().ok().and_then(|mut c| c.take()) {
+        stop();
+    }
+}
+
+/// Tải + kiểm chữ ký + chạy bộ cài (passive, tự mở lại app) rồi thoát. Chỉ trả về khi lỗi (Err) hoặc bị huỷ lúc đang tải (Ok); bản đã
+/// báo vẫn được giữ để bấm thử lại.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Result<(), String> {
     let update = pending
@@ -113,33 +121,46 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         .ok()
         .and_then(|p| p.clone())
         .ok_or_else(|| tr!("update.err.none"))?;
+    let fail = |e: String| {
+        util::log_line(&format!("Cập nhật lỗi: {e}"));
+        tr!("update.err.install", err = e)
+    };
+    if tauri::async_runtime::spawn_blocking(installer::open_in_other_session).await.unwrap_or(false) {
+        return Err(tr!("update.err.other_account"));
+    }
     util::log_line(&format!("Cập nhật lên {} …", update.version));
     let mut got: u64 = 0;
     let mut last = Instant::now() - PROGRESS_EVERY;
     let emit = app.clone();
-    let res = update
-        .download_and_install(
-            move |chunk, total| {
-                got += chunk as u64;
-                if last.elapsed() >= PROGRESS_EVERY {
-                    last = Instant::now();
-                    let _ = emit.emit("update_progress", Progress { stage: "download", got, total: total.unwrap_or(0) });
-                }
-            },
-            {
-                let app = app.clone();
-                move || {
-                    let _ = app.emit("update_progress", Progress { stage: "install", got: 0, total: 0 });
-                }
-            },
-        )
-        .await;
-    // tới đây chỉ khi lỗi (cài thành công thì plugin đã chạy bộ cài và thoát app), kể cả khi người dùng chọn Không ở hộp UAC
-    if !crate::tray::ready() && !crate::core::elevate::is_session() {
-        let app2 = app.clone();
-        let _ = app.run_on_main_thread(move || crate::tray::setup(&app2));
+    let task = tauri::async_runtime::spawn(async move {
+        let progress = move |chunk: usize, total: Option<u64>| {
+            got += chunk as u64;
+            if last.elapsed() >= PROGRESS_EVERY {
+                last = Instant::now();
+                let _ = emit.emit("update_progress", Progress { stage: "download", got, total: total.unwrap_or(0) });
+            }
+        };
+        update.download(progress, || {}).await
+    });
+    let abort = task.inner().abort_handle();
+    if let Ok(mut c) = CANCEL.lock() {
+        *c = Some(Box::new(move || abort.abort()));
     }
-    let e = res.err().map_or_else(|| tr!("update.err.install", err = "?"), |e| tr!("update.err.install", err = e));
-    util::log_line(&format!("Cập nhật lỗi: {e}"));
-    Err(e)
+    let done = task.await;
+    if let Ok(mut c) = CANCEL.lock() {
+        *c = None;
+    }
+    let bytes = match done {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(e)) => return Err(fail(e.to_string())),
+        Err(_) => {
+            util::log_line("Đã huỷ tải bản mới.");
+            return Ok(());
+        }
+    };
+    let _ = app.emit("update_progress", Progress { stage: "install", got: 0, total: 0 });
+    tauri::async_runtime::spawn_blocking(move || installer::run(&bytes)).await.map_err(|e| e.to_string())?.map_err(fail)?;
+    // bộ cài đã chạy: thoát để nó thay tệp của app
+    app.exit(0);
+    Ok(())
 }
