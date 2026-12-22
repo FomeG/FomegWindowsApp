@@ -32,6 +32,9 @@ pub(super) struct Failure {
     pub status: Option<u16>,
     pub message: String,
     pub again: Again,
+    /// Lỗi không do nội dung câu hỏi (mạng, máy chủ quá tải…): cuộc trò chuyện vẫn nhớ câu hỏi đó. Lỗi khác thì không, vì gửi
+    /// lại đúng nội dung ấy ở câu sau sẽ lại bị từ chối.
+    pub keep: bool,
     /// Nội dung lỗi máy chủ trả về, chữ thường.
     body: String,
     /// Loại lỗi cho log.txt. Không bao giờ có chữ của máy chủ (nó có thể chép lại câu hỏi), khoá hay câu trả lời.
@@ -57,14 +60,15 @@ pub(super) enum When {
 
 impl From<String> for Failure {
     fn from(message: String) -> Self {
-        Self { status: None, message, again: Again::No, body: String::new(), kind: "câu trả lời hỏng hoặc máy chủ báo lỗi giữa chừng".into() }
+        let kind = "câu trả lời hỏng hoặc máy chủ báo lỗi giữa chừng".into();
+        Self { status: None, message, again: Again::No, keep: false, body: String::new(), kind }
     }
 }
 
 impl Failure {
     /// Lỗi tạm thời: gửi lại được nếu chưa hiện chữ nào.
     pub fn temporary(message: String) -> Self {
-        Self { again: Again::Soon, ..message.into() }
+        Self { again: Again::Soon, keep: true, ..message.into() }
     }
 
     /// Lỗi kết nối: mỗi nguyên nhân một câu.
@@ -105,7 +109,7 @@ impl Failure {
             ConnectProxyFailed(_) | InvalidProxyUrl => "proxy".into(),
             _ => "lỗi kết nối khác".into(),
         };
-        Self { again: if again { Again::Soon } else { Again::No }, kind, ..message.into() }
+        Self { again: if again { Again::Soon } else { Again::No }, keep: true, kind, ..message.into() }
     }
 
     /// Một dòng trong log.txt để tìm nguyên nhân (không gọi khi người dùng bấm Dừng).
@@ -133,6 +137,7 @@ impl Failure {
             status: Some(status),
             message: with_detail(message, error_detail(&payload)),
             again: if lasting { Again::No } else { again(status, headers) },
+            keep: matches!(status, 408 | 409 | 429 | 500..=599),
             body: String::from_utf8_lossy(&raw).to_lowercase(),
             kind: format!("HTTP {status}"),
         }

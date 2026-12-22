@@ -271,11 +271,11 @@ impl ChatStore {
         if !valid_id(id) || history.is_empty() {
             return Ok(false);
         }
-        let (title, prior_dropped) = self.meta_for(id, &history[0].user.text);
         let (turns, dropped_now) = disk_copy(history);
-        if turns.is_empty() {
+        let Some(first) = turns.first() else {
             return Ok(false);
-        }
+        };
+        let (title, prior_dropped) = self.meta_for(id, &first.user.text);
         let updated_ms = super::now_ms();
         let stored = StoredRef {
             v: FORMAT,
@@ -781,9 +781,10 @@ fn lighten(turn: &mut HistoryTurn) {
 ///
 /// Trả (các lượt, số lượt cũ nhất đã bỏ).
 fn disk_copy(history: &[HistoryTurn]) -> (Vec<HistoryTurn>, u32) {
+    let history: Vec<&HistoryTurn> = history.iter().filter(|turn| !turn.unfinished()).collect();
     let keep_from = history.len().saturating_sub(KEEP_FULL);
     let mut turns: Vec<HistoryTurn> = Vec::with_capacity(history.len());
-    for (i, turn) in history.iter().enumerate() {
+    for (i, turn) in history.into_iter().enumerate() {
         let full = i >= keep_from;
         let exchange = turn
             .exchange
@@ -849,8 +850,8 @@ fn disk_copy(history: &[HistoryTurn]) -> (Vec<HistoryTurn>, u32) {
     (turns, dropped)
 }
 
-/// Tin nhắn cho giao diện từ lịch sử: câu hỏi (+ nhãn "kèm …"), câu trả lời với các bước tra cứu, usage, và lỗi
-/// "từ chối trả lời" như lúc đang chạy.
+/// Tin nhắn cho giao diện từ lịch sử: câu hỏi (+ nhãn "kèm …"), câu trả lời với các bước tra cứu, usage, và dòng lỗi (từ chối
+/// trả lời, mất kết nối…) như lúc đang chạy.
 pub(super) fn messages(turns: &[HistoryTurn]) -> Vec<MsgView> {
     let mut out = Vec::with_capacity(turns.len() * 2);
     for turn in turns {
@@ -861,8 +862,9 @@ pub(super) fn messages(turns: &[HistoryTurn]) -> Vec<MsgView> {
             ports: has("ports"),
             cleanup: has("cleanup"),
         });
-        // câu trả lời trống vẫn có tin nhắn (giao diện nói rõ), trừ lượt bị từ chối: chỉ có dòng lỗi
-        if !turn.assistant.is_empty() || !turn.steps.is_empty() || !turn.refused() {
+        // câu trả lời trống vẫn có tin nhắn (giao diện nói rõ), trừ lượt lỗi: chỉ có dòng lỗi
+        let error = turn.error_text();
+        if !turn.assistant.is_empty() || !turn.steps.is_empty() || error.is_none() {
             out.push(MsgView::Assistant {
                 text: turn.assistant.clone(),
                 stop: turn.stop_reason.clone(),
@@ -872,10 +874,8 @@ pub(super) fn messages(turns: &[HistoryTurn]) -> Vec<MsgView> {
                 notes: turn.notes.clone(),
             });
         }
-        if turn.refused() {
-            out.push(MsgView::Error {
-                text: turn.refusal_text(),
-            });
+        if let Some(text) = error {
+            out.push(MsgView::Error { text });
         }
     }
     out

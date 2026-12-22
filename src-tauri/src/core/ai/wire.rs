@@ -3,6 +3,7 @@
 // Nguyên tắc: máy chủ chỉ nhận lại thứ chính nó đã tạo ra (cùng nhà cung cấp VÀ cùng địa chỉ API). Khối thinking của Claude,
 // phần suy luận và trường riêng trong lời gọi tool của máy chủ OpenAI-compatible (DeepSeek, Gemini… bắt buộc gửi lại, thiếu
 // là HTTP 400) đi kèm lượt đó; máy chủ khác chỉ thấy câu hỏi + câu trả lời.
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
@@ -102,8 +103,8 @@ impl Wire<'_> {
         answer.insert("role".into(), json!("assistant"));
         if let Some(blocks) = raw.and_then(|raw| answer_blocks(raw, thinking)) {
             answer.insert("content".into(), Value::Array(blocks));
-        } else if !turn.assistant.trim().is_empty() {
-            answer.insert("content".into(), json!(turn.assistant));
+        } else if let Some(text) = answer_text(turn) {
+            answer.insert("content".into(), json!(text));
         } else if claude {
             // Claude từ chối tin nhắn rỗng, và nhận hai tin nhắn người dùng liền nhau
             return;
@@ -140,12 +141,27 @@ impl Wire<'_> {
                 out.push_str(snapshot);
                 out.push('\n');
             }
-            let answer = if turn.assistant.trim().is_empty() { NO_ANSWER } else { turn.assistant.trim() };
+            let answer = answer_text(turn);
+            let answer = answer.as_deref().map_or(NO_ANSWER, str::trim);
             let lookups = lookups_text(self.exchange_of(turn));
             out.push_str(&format!("NGƯỜI DÙNG: {}\n{lookups}TRỢ LÝ: {answer}\n\n", turn.user.text));
         }
         out
     }
+}
+
+/// Chữ của câu trả lời; lượt dở dang có lời nhắc cho model là nó dừng ở đâu. `None` = không có gì.
+fn answer_text(turn: &HistoryTurn) -> Option<Cow<'_, str>> {
+    let text = turn.assistant.trim();
+    let note = match (turn.stop_reason.as_str(), text.is_empty()) {
+        (HistoryTurn::CANCELLED, true) => "(người dùng đã bấm Dừng trước khi có câu trả lời)",
+        (HistoryTurn::CANCELLED, false) => "(người dùng đã bấm Dừng, câu trả lời dừng ở đây)",
+        (HistoryTurn::FAILED, true) => "(chưa trả lời được vì lỗi kết nối tới máy chủ AI)",
+        (HistoryTurn::FAILED, false) => "(mất kết nối tới máy chủ AI, câu trả lời dừng ở đây)",
+        (_, true) => return None,
+        (_, false) => return Some(Cow::Borrowed(&turn.assistant)),
+    };
+    Some(Cow::Owned(if text.is_empty() { note.into() } else { format!("{text}\n\n{note}") }))
 }
 
 fn echo_reasoning(messages: &mut [Value], echo: Echo) {

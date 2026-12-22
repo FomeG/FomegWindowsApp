@@ -128,6 +128,9 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Connection errors of the assistant say what is wrong.** Server not found, server not running, certificate not trusted, blocked by the proxy, no answer for too long, or connection lost while answering: each has its own message instead of a general "Could not connect".
 - **The assistant no longer gives up early on models that run on this PC.** A model on the CPU can take minutes until its first word; the assistant now waits up to 10 minutes instead of 2.
 - **You can see when Ollama read only part of a question.** By default Ollama cuts long questions without saying so, which leads to wrong answers. The assistant's settings now suggest a larger context length, and an affected answer has a note below it.
+- **The assistant remembers a question that was stopped or lost its connection, with a "Try again" button.** After Stop or a network error it used to forget the question although it was still on screen. Now you can go on from the part already written, a question without any answer text returns to the box, and "Try again" sends it again with the same page data.
+- **An answer that was cut off has a note and a "Continue" button.** An answer that reached the maximum length used to look finished. A look-up step that was stopped no longer spins forever.
+- **Leaving a conversation while the assistant is answering asks first.** Starting a new conversation or opening a saved one no longer silently drops the unfinished answer.
 
 ### Security
 

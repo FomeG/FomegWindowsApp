@@ -690,7 +690,8 @@ pub struct ToolKit<'a> {
     pub label: fn(&str) -> &'static str,
 }
 
-/// Giới hạn vòng lặp tool-use (như RustWTM agent.rs): số vòng, thời gian, độ dài kết quả tool gửi lại.
+/// Giới hạn vòng lặp tool-use (như RustWTM agent.rs): số vòng, tổng thời gian chạy tool (không tính lúc chờ model: model trên
+/// máy này có thể nghĩ vài phút mỗi vòng), độ dài kết quả tool gửi lại.
 const TOOL_ROUNDS: usize = 8;
 const TOOL_DEADLINE: Duration = Duration::from_secs(180);
 const TOOL_TRANSCRIPT: usize = 120_000;
@@ -767,6 +768,18 @@ Số liệu máy trong các lượt trước (kết quả công cụ, ảnh ch�
     )
 }
 
+/// Câu hỏi không có câu trả lời. `keep`: cuộc trò chuyện vẫn nhớ câu hỏi (xem `Failure::keep`).
+struct Unanswered {
+    message: String,
+    keep: bool,
+}
+
+impl From<String> for Unanswered {
+    fn from(message: String) -> Self {
+        Self { message, keep: false }
+    }
+}
+
 impl Chats {
     /// Gọi trên luồng nền. Kiểm tra yêu cầu hủy giữa các dòng SSE.
     #[allow(clippy::too_many_arguments)] // ngữ cảnh máy và kết quả quét ổ đĩa đi riêng: một cái theo cài đặt, một cái theo trang
@@ -811,6 +824,16 @@ impl Chats {
             let removed = chats.remove(chat_id);
             drop(chats);
             drop(removed);
+        }
+    }
+
+    /// "Thử lại": câu gửi ngay sau đây thay cho câu hỏi `question`, nên quên lượt dở dang (hoặc bị từ chối) của nó nếu đó là
+    /// lượt cuối. Không phải thì thôi: lượt đó đã không được nhớ.
+    pub fn forget_unanswered(&self, chat_id: &str, question: &str) {
+        let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(chat) = chats.get_mut(chat_id) else { return };
+        if chat.history.last().is_some_and(|turn| (turn.unfinished() || turn.refused()) && turn.user.text == question) {
+            chat.history.pop();
         }
     }
 
@@ -963,7 +986,7 @@ impl Chats {
             &UserMessage,
             &dyn Fn() -> bool,
             &dyn Fn(StreamEvent<'_>),
-        ) -> Result<Option<Reply>, String>,
+        ) -> Result<Option<Reply>, Unanswered>,
     ) {
         let cancelled_event = || AiEvent::Done {
             chat_id: chat_id.into(),
@@ -987,15 +1010,20 @@ impl Chats {
         };
         // các bước tra cứu của lượt (để dựng lại giao diện sau khi mở lại)
         let steps = std::cell::RefCell::new(Vec::<ToolStep>::new());
+        // chữ đã hiện: phần còn giữ được khi lượt bị dừng hoặc mất kết nối
+        let shown = std::cell::RefCell::new(String::new());
         let cancelled = || cancel.load(Ordering::Relaxed) || turn.reset.load(Ordering::Relaxed);
         let response = if cancelled() {
             Ok(None)
         } else {
             request(&turn.history, &user, &cancelled, &|event| match event {
-                StreamEvent::Text(text) => emit(AiEvent::Delta {
-                    chat_id: chat_id.into(),
-                    text: text.into(),
-                }),
+                StreamEvent::Text(text) => {
+                    shown.borrow_mut().push_str(text);
+                    emit(AiEvent::Delta {
+                        chat_id: chat_id.into(),
+                        text: text.into(),
+                    })
+                }
                 StreamEvent::Thinking => emit(AiEvent::Thinking {
                     chat_id: chat_id.into(),
                 }),
@@ -1027,9 +1055,10 @@ impl Chats {
             })
         };
 
+        let question = user.text.clone();
+        let unfinished = |stop: &str, why: String| HistoryTurn::unfinished_turn(question, shown.take(), steps.take(), stop, why);
         let terminal = match response {
-            _ if cancelled() => cancelled_event(),
-            Ok(Some(reply)) => {
+            Ok(Some(reply)) if !cancelled() => {
                 if reply.forget {
                     turn.history.iter_mut().for_each(HistoryTurn::forget_reasoning);
                 }
@@ -1048,7 +1077,7 @@ impl Chats {
                     steps: steps.take(),
                     at_ms: now_ms(),
                 };
-                let refused = finished.refused().then(|| finished.refusal_text());
+                let refused = finished.error_text();
                 turn.history.push(finished);
                 turn.clear_resumed = true;
                 // Giữ cuộc trò chuyện khi đóng app: ghi bản lưu (mã hoá, nguyên tử) trước khi báo kết thúc lượt.
@@ -1068,12 +1097,20 @@ impl Chats {
                     },
                 }
             }
-            Ok(None) => cancelled_event(),
-            Err(message) => AiEvent::Error {
-                chat_id: chat_id.into(),
-                message,
-                save_error: None,
-            },
+            Err(failed) if !cancelled() => {
+                if failed.keep {
+                    turn.history.push(unfinished(HistoryTurn::FAILED, failed.message.clone()));
+                }
+                AiEvent::Error {
+                    chat_id: chat_id.into(),
+                    message: failed.message,
+                    save_error: None,
+                }
+            }
+            _ => {
+                turn.history.push(unfinished(HistoryTurn::CANCELLED, String::new()));
+                cancelled_event()
+            }
         };
         let reset = Arc::clone(&turn.reset);
         // Trả lại lịch sử và giải phóng lượt trước khi báo kết thúc.
@@ -1107,10 +1144,11 @@ struct HistoryTurn {
     /// Khung yêu cầu lúc tạo ra lượt này, chỉ trong RAM (bản lưu không có khối thinking nên không cần).
     #[serde(skip)]
     frame: Option<Frame>,
-    /// "refusal" = bị từ chối: không bao giờ gửi lại cho model. Còn lại chỉ để dựng lại giao diện.
+    /// "refusal" = bị từ chối: không bao giờ gửi lại cho model. CANCELLED / FAILED = lượt dở dang, chỉ trong RAM. Còn lại chỉ để
+    /// dựng lại giao diện.
     #[serde(default)]
     stop_reason: String,
-    /// Lời giải thích của máy chủ khi từ chối (có thể trống).
+    /// Lời giải thích của máy chủ khi từ chối (có thể trống); lượt FAILED: câu báo lỗi.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     refusal: String,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
@@ -1131,8 +1169,41 @@ impl HistoryTurn {
         self.stop_reason == "refusal"
     }
 
-    fn refusal_text(&self) -> String {
-        with_detail(tr!("ai.err.refused"), Some(self.refusal.trim()).filter(|s| !s.is_empty()))
+    /// Người dùng bấm Dừng / lỗi không do câu hỏi (`Failure::keep`) khi chưa trả lời xong: cuộc trò chuyện vẫn nhớ câu hỏi và
+    /// phần đã trả lời, nhưng không ghi ra đĩa.
+    const CANCELLED: &'static str = "cancelled";
+    const FAILED: &'static str = "failed";
+
+    fn unfinished(&self) -> bool {
+        matches!(self.stop_reason.as_str(), Self::CANCELLED | Self::FAILED)
+    }
+
+    /// Chỉ chữ: không kèm dữ liệu trang (lần hỏi sau gửi bản mới), khối thinking hay lời gọi tool chưa có kết quả.
+    fn unfinished_turn(question: String, shown: String, steps: Vec<ToolStep>, stop: &str, why: String) -> Self {
+        Self {
+            user: UserMessage::new(&question, None),
+            assistant: shown.trim_end().into(),
+            anthropic_raw: None,
+            exchange: None,
+            server: String::new(),
+            reasoning: Map::new(),
+            frame: None,
+            stop_reason: stop.into(),
+            refusal: why,
+            notes: Notes::default(),
+            usage: Value::Null,
+            steps,
+            at_ms: now_ms(),
+        }
+    }
+
+    /// Dòng lỗi giao diện hiện dưới câu hỏi.
+    fn error_text(&self) -> Option<String> {
+        if self.refused() {
+            Some(with_detail(tr!("ai.err.refused"), Some(self.refusal.trim()).filter(|s| !s.is_empty())))
+        } else {
+            (self.stop_reason == Self::FAILED).then(|| self.refusal.clone())
+        }
     }
 
     /// Máy chủ không nhận lại phần suy luận cũ: bỏ hẳn, để câu hỏi sau không bị từ chối lần nữa.
@@ -1305,7 +1376,8 @@ fn anthropic_body(
 
     serde_json::to_vec(&RequestBody {
         model: &config.model,
-        max_tokens: 32_000,
+        // gồm cả phần suy nghĩ, nên mức cao cần nhiều hơn (các model cũ chỉ cho tới 32.000)
+        max_tokens: if supports_effort(&config.model, &config.effort) && matches!(config.effort.as_str(), "xhigh" | "max") { 64_000 } else { 32_000 },
         stream: true,
         tools: tools.map(|t| {
             t.defs
@@ -1586,8 +1658,8 @@ impl<'a> Client<'a> {
         mut tools: Option<&mut ToolKit<'_>>,
         cancelled: &dyn Fn() -> bool,
         emit: &dyn Fn(StreamEvent<'_>),
-    ) -> Result<Option<Reply>, String> {
-        let started = std::time::Instant::now();
+    ) -> Result<Option<Reply>, Unanswered> {
+        let mut looked = Duration::ZERO;
         let claude = self.provider == Provider::Anthropic;
         // Lời dặn dựng một lần cho cả câu hỏi: đổi ngôn ngữ giữa chừng không làm hỏng vòng tra cứu đang chạy.
         let en = super::i18n::is_en();
@@ -1604,7 +1676,7 @@ impl<'a> Client<'a> {
         let mut transcript = 0usize;
         let mut round = 0usize;
         loop {
-            let last = round + 1 >= TOOL_ROUNDS || started.elapsed() > TOOL_DEADLINE || transcript > TOOL_TRANSCRIPT;
+            let last = round + 1 >= TOOL_ROUNDS || looked > TOOL_DEADLINE || transcript > TOOL_TRANSCRIPT;
             let on_wire = tools.as_ref().map(|t| ToolsOnWire { defs: t.defs.as_slice(), last });
             let frame = Frame { tools: on_wire.is_some(), en };
             let wire = Wire { provider: self.provider, server, system: &system, frame, thinking, echo, folded };
@@ -1655,7 +1727,7 @@ impl<'a> Client<'a> {
                         }
                         continue;
                     }
-                    return Err(self.redact(failure.message));
+                    return Err(Unanswered { message: self.redact(failure.message), keep: failure.keep });
                 }
             };
             if reply.context_cut {
@@ -1664,6 +1736,15 @@ impl<'a> Client<'a> {
             add_usage(&mut usage, &reply.usage);
             text.push_str(&reply.text);
             let calls = if reply.may_call_tools() { reply.tool_calls() } else { Vec::new() };
+            if last && !claude && !calls.is_empty() && reply.text.trim().is_empty() && tools.is_some() {
+                // vòng cuối cấm gọi tool mà model vẫn chỉ gọi tool (Ollama bỏ qua `tool_choice`): hỏi lại, không đưa tool nữa
+                tools = None;
+                folded = false;
+                system = system_text(Frame { tools: false, en });
+                lookups = wire::lookups_text(&exchange);
+                exchange.clear();
+                continue;
+            }
             let kit = match tools.as_deref_mut() {
                 Some(kit) if !calls.is_empty() && !last => kit,
                 _ => {
@@ -1694,10 +1775,12 @@ impl<'a> Client<'a> {
                 }
                 let label = (kit.label)(&call.name);
                 emit(StreamEvent::Tool { id: &call.id, name: &call.name, label, args: &call.input, done: false, ok: false, chars: 0 });
+                let started = std::time::Instant::now();
                 let (ok, out) = match (kit.run)(&call.name, &call.input) {
                     Ok(out) => (true, out),
                     Err(e) => (false, e),
                 };
+                looked += started.elapsed();
                 transcript += out.len();
                 emit(StreamEvent::Tool { id: &call.id, name: &call.name, label, args: &call.input, done: true, ok, chars: out.len() });
                 results.push((call.id.clone(), ok, out));
@@ -3179,6 +3262,7 @@ mod tests {
             assert_eq!(headers["x-api-key"], "test-key");
             assert_eq!(headers["anthropic-version"], "2026-10-21");
             assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+            assert_eq!(body["max_tokens"], if effort.is_some() { 64_000 } else { 32_000 });
             assert_eq!(
                 body.get("fallbacks").and_then(Value::as_str),
                 fallback.then_some("default")
@@ -3262,7 +3346,7 @@ mod tests {
                             ..Reply::default()
                         }))
                     } else {
-                        Err("Lỗi thử nghiệm.".into())
+                        Err("Lỗi thử nghiệm.".to_owned().into())
                     }
                 },
             );
@@ -3339,19 +3423,60 @@ mod tests {
             ])
         );
 
-        // lượt bị huỷ không được lưu
+        // lượt bị huỷ không được lưu, kể cả khi lưu ngay (vừa bật tuỳ chọn)
         chats.send_with("cabcdef01", UserMessage::new("Q2", None), &AtomicBool::new(false), &|_| {}, |history, _, _, _| {
             assert_eq!(history.len(), 1);
             Ok(None)
         });
         assert_eq!(tmp.store().list().unwrap()[0].turns, 1);
-        // lưu ngay (vừa bật tuỳ chọn): có lịch sử trong RAM thì ghi
         assert_eq!(chats.save_now("cabcdef01"), Ok(true));
+        assert_eq!(tmp.store().list().unwrap()[0].turns, 1);
         assert_eq!(chats.save_now("cnothing1"), Ok(false));
         assert_eq!(Chats::default().save_now("cabcdef01"), Ok(false));
         assert!(Chats::default().open_saved("cabcdef01").unwrap().is_none());
         assert!(Chats::default().saved_list().unwrap().chats.is_empty());
         assert_eq!(chats.open_saved("../x").err().as_deref(), Some("Mã cuộc trò chuyện không hợp lệ."));
+    }
+
+    /// Dừng giữa chừng hoặc mất kết nối: model còn nhớ câu hỏi và phần đã trả lời, không nhớ dữ liệu trang gửi kèm; "Thử lại"
+    /// thì quên lượt đó. Lỗi do chính câu hỏi (máy chủ từ chối nội dung) thì không nhớ.
+    #[test]
+    fn an_unfinished_answer_is_remembered_until_it_is_retried() {
+        let tmp = store::TestDir::create();
+        let chats = Chats::with_store(tmp.store());
+        let run = |text: &str, shown: &str, end: Result<Option<Reply>, Unanswered>| {
+            let seen = RefCell::new(Vec::new());
+            let user = UserMessage::new(text, None).with_block("ports", "dữ liệu trang");
+            chats.send_with("cdodang01", user, &AtomicBool::new(false), &|_| {}, |history, user, _, emit| {
+                *seen.borrow_mut() = wire(Provider::Anthropic, true).messages(history, user, &[]);
+                emit(StreamEvent::Text(shown));
+                end
+            });
+            seen.into_inner()
+        };
+        let lost = || Err(Unanswered { message: "Mất kết nối.".into(), keep: true });
+        run("Q1", "Phần đầu", Ok(None));
+        run("Q2", "", lost());
+        assert!(!tmp.0.join("chats").exists(), "không lưu lượt dở dang");
+        let sent = run("Q3", "", Err("nội dung bị từ chối".to_owned().into()));
+        let text = |i: usize| sent[i]["content"].as_str().unwrap_or_else(|| sent[i]["content"][0]["text"].as_str().unwrap()).to_owned();
+        assert_eq!(sent.len(), 5);
+        assert_eq!([text(0), text(2)], ["Q1", "Q2"]);
+        assert!(text(1).starts_with("Phần đầu\n\n(người dùng đã bấm Dừng") && text(3).starts_with("(chưa trả lời được"), "{sent:?}");
+
+        let view = serde_json::to_value(chats.open_saved("cdodang01").unwrap().unwrap()).unwrap();
+        let rows: Vec<_> = view["msgs"].as_array().unwrap().iter().map(|m| (m["role"].as_str().unwrap(), m["text"].as_str().unwrap())).collect();
+        assert_eq!(rows, [("user", "Q1"), ("assistant", "Phần đầu"), ("user", "Q2"), ("error", "Mất kết nối.")]);
+        assert_eq!(view["msgs"][1]["stop"], "cancelled");
+
+        chats.forget_unanswered("cdodang01", "câu khác");
+        chats.forget_unanswered("cdodang01", "Q2");
+        assert_eq!(run("Q2", "", Ok(Some(reply("A2")))).len(), 3);
+        chats.forget_unanswered("cdodang01", "Q2"); // đã trả lời xong: không bao giờ quên
+        // bản lưu chỉ có lượt đã xong, và tên cuộc lấy từ lượt đó
+        let saved = tmp.store().list().unwrap();
+        assert_eq!((saved[0].turns, saved[0].title.as_str()), (1, "Q2"));
+        assert_eq!(run("Q4", "", Ok(None)).len(), 5);
     }
 
     #[test]
@@ -3377,8 +3502,8 @@ mod tests {
 
         // mở lại khi cuộc còn trong RAM (tải lại webview): không phải "khởi động lại", không có lời nhắc
         let view = serde_json::to_value(chats.open_saved("cresume01").unwrap().unwrap()).unwrap();
-        assert_eq!(view["msgs"].as_array().unwrap().len(), 6);
-        assert_eq!(view["msgs"][2], json!({"role": "user", "text": "Q3", "disk": false, "ports": false, "cleanup": false}));
+        assert_eq!(view["msgs"].as_array().unwrap().len(), 8);
+        assert_eq!((&view["msgs"][3]["stop"], &view["msgs"][4]["text"]), (&json!("cancelled"), &json!("Q3")));
         assert!(complete(&chats, "cresume01", "Q5", "A5").is_none());
         // bản lưu: lượt có lời nhắc giữ khối đó, không lượt nào còn thinking
         let saved = tmp.store().load("cresume01").unwrap().unwrap();

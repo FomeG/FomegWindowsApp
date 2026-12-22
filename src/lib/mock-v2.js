@@ -572,7 +572,8 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
   }
 
   function stream(chat_id, text, provider, model, disk, ports, cleanup) {
-    // câu hỏi thử các trạng thái của máy chủ: "quá tải" = thử lại rồi trả lời, "không tra cứu" / "ngữ cảnh ngắn" = ghi chú dưới câu trả lời, "trả lời trống"
+    // câu hỏi thử các trạng thái của máy chủ: "quá tải" = thử lại rồi trả lời, "không tra cứu" / "ngữ cảnh ngắn" = ghi chú dưới câu trả lời, "trả lời trống",
+    // "bị cắt" = tới độ dài tối đa, "mất kết nối" = lỗi giữa chừng
     const asks = (s) => (text || '').toLowerCase().includes(s);
     const codes = [asks('không tra cứu') && 'no_lookups', asks('ngữ cảnh ngắn') && 'short_context'].filter(Boolean);
     const notes = codes.length ? codes : undefined;
@@ -580,8 +581,15 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     const words = asks('trả lời trống') ? [] : (`Phản hồi mô phỏng từ **${provider}** · ${model}.\n\n` + body).split(/(\s+)/);
     let i = 0;
     const out = { chat_id };
-    const stop = provider === 'anthropic' ? 'end_turn' : 'stop';
+    const cut = asks('bị cắt') && !asks('viết tiếp');
+    const stop = cut ? (provider === 'anthropic' ? 'max_tokens' : 'length') : provider === 'anthropic' ? 'end_turn' : 'stop';
+    if (cut) words.length = Math.min(words.length, 40);
     const step = () => {
+      if (asks('mất kết nối') && i >= 20) {
+        streams.delete(chat_id);
+        emit('ai', { ...out, kind: 'error', message: 'Mất kết nối tới máy chủ khi đang trả lời.' });
+        return;
+      }
       if (i >= words.length) {
         streams.delete(chat_id);
         const usage = { input_tokens: 1180 + Math.floor(rand() * 400), output_tokens: Math.floor(words.length / 1.5) };

@@ -465,6 +465,46 @@ fn a_custom_server_may_refuse_the_token_count_or_cut_the_question() {
     assert_eq!([0, 1, 2].map(|i| requests[i].body.get("stream_options").is_some()), [true, false, false]);
 }
 
+/// Mất kết nối giữa câu trả lời: báo lỗi, câu sau vẫn thấy phần đã trả lời; "Thử lại" thì hỏi như chưa có lượt đó.
+#[test]
+fn an_answer_cut_by_the_network_can_be_continued_or_retried() {
+    const CUT: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"First half\"}}]}\n\n";
+    let (base, server) = mock_server(&[
+        ("200 OK", "text/event-stream", CUT),
+        ("200 OK", "text/event-stream", CUT),
+        ("200 OK", "text/event-stream", OPENAI_REPLY),
+    ]);
+    let config = config_for("custom", &base);
+    let chats = Chats::default();
+    assert_eq!(kinds(&send(&config.0, &chats, "one", Some("snapshot"))), ["delta", "error"]);
+    assert_eq!(kinds(&send(&config.0, &chats, "two", None)), ["delta", "error"]);
+    chats.forget_unanswered("chat", "two");
+    assert_eq!(kinds(&send(&config.0, &chats, "two", None)), ["thinking", "delta", "done"]);
+
+    let requests = server.join().unwrap();
+    let messages = |i: usize| requests[i].body["messages"].as_array().unwrap()[1..].to_vec();
+    assert_eq!(messages(1), messages(2));
+    let m = messages(2);
+    assert_eq!((m.len(), &m[0]["content"], &m[2]["content"]), (3, &json!("one"), &json!("two")));
+    assert!(m[1]["content"].as_str().unwrap().starts_with("First half\n\n("));
+}
+
+/// Vòng cuối không cho gọi tool mà model vẫn chỉ gọi tool: hỏi thêm một lần không đưa tool, thay vì kết thúc không có chữ nào.
+#[test]
+fn a_model_that_only_calls_tools_is_asked_once_more_without_them() {
+    const CALL: MockReply = ("200 OK", "text/event-stream", OPENAI_TOOL_CALL);
+    let (base, server) = mock_server(&[CALL, CALL, CALL, CALL, CALL, CALL, CALL, CALL, ("200 OK", "text/event-stream", OPENAI_REPLY)]);
+    let config = config_for("custom", &base);
+    let events = send_with_tools(&config.0, &Chats::default(), "one");
+    let done = events.as_array().unwrap().last().unwrap();
+    assert_eq!((&done["kind"], done.get("notes")), (&json!("done"), None));
+    assert_eq!(kinds(&events).iter().filter(|k| **k == "tool").count(), 14);
+    let requests = server.join().unwrap();
+    assert_eq!(requests[7].body["tool_choice"], "none");
+    assert!(requests[8].body.get("tools").is_none());
+    assert_eq!(requests[8].body["messages"][1]["content"].as_str().unwrap().matches("RESULT services").count(), 7);
+}
+
 /// HTTPS dùng kho chứng chỉ của Windows: thiếu tính năng `platform-verifier` của ureq là app tắt ngay ở yêu cầu đầu tiên.
 #[test]
 fn https_does_not_crash_the_app() {

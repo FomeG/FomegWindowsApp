@@ -128,6 +128,9 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Lỗi kết nối của trợ lý nói rõ nguyên nhân.** Không tìm thấy máy chủ, máy chủ chưa chạy, chứng chỉ không được tin, proxy chặn, không trả lời quá lâu hay mất kết nối giữa chừng: mỗi trường hợp một câu riêng, thay cho "Không kết nối được" chung chung.
 - **Trợ lý không còn bỏ cuộc sớm với model chạy trên máy.** Model chạy bằng CPU có thể mất vài phút mới có chữ đầu tiên; trợ lý giờ chờ tới 10 phút thay vì 2 phút.
 - **Biết khi Ollama chỉ đọc một phần câu hỏi.** Mặc định Ollama cắt bớt câu hỏi dài mà không báo, nên câu trả lời sai lệch. Cài đặt trợ lý giờ có gợi ý tăng độ dài ngữ cảnh, và câu trả lời bị ảnh hưởng có ghi chú bên dưới.
+- **Trợ lý nhớ câu hỏi bị dừng hoặc mất kết nối, và có nút "Thử lại".** Trước đây bấm Dừng hoặc gặp lỗi mạng là trợ lý quên câu đó dù nó vẫn trên màn hình. Giờ hỏi tiếp được từ phần đã trả lời, câu hỏi chưa có chữ trả lời nào thì quay lại ô nhập, và "Thử lại" gửi lại kèm đúng dữ liệu của trang.
+- **Câu trả lời bị cắt có ghi chú và nút "Viết tiếp".** Trước đây câu trả lời hết độ dài tối đa trông như đã xong. Bước tra cứu bị dừng cũng không còn quay mãi.
+- **Rời cuộc trò chuyện lúc trợ lý đang trả lời thì hỏi trước.** Mở cuộc mới hoặc cuộc đã lưu không còn âm thầm bỏ câu trả lời dở.
 
 ### Bảo mật
 

@@ -275,7 +275,9 @@ Each provider keeps its own settings; only one is active.
   Invalid input (bad URL, unknown provider/effort) rejects with a Vietnamese error string.
 - `ai_list_models({ provider })` → `["model-a", "model-b", ...]` sorted; uses that provider's saved base URL + key
   (`GET {base}/models`). Also used as "Kiểm tra kết nối": rejects with a Vietnamese error (401 → key sai, connection refused → ...).
-- `ai_send({ chat_id, text, disk?, ports?, cleanup? })` → `null` immediately; the reply streams as `ai` events. Uses the ACTIVE provider at send time.
+- `ai_send({ chat_id, text, disk?, ports?, cleanup?, replaces? })` → `null` immediately; the reply streams as `ai` events. Uses the ACTIVE provider at send time.
+  `replaces` ("Thử lại"): the text of the last question, when it got no finished answer (stopped, failed, refused). The backend forgets that turn
+  first; when it does not remember one with this text, nothing is forgotten.
   `disk: { focus: path | null }` attaches a `<disk_scan>` summary of the current disk scan (see "Disk usage → AI") to this
   user turn, independent of `include_context`; omit / `null` = none. The UI sends it only from the Disk page or "Hỏi trợ lý AI
   về thư mục này", and not again in the same chat unless the scan changed, a new folder is asked about, or items were deleted.
@@ -303,7 +305,9 @@ it is `null` when the server sent no token counts. `done` and `error` carry `sav
 written to the saved conversation (full drive, blocked folder); the turn itself is fine. `done` carries `notes: [code]` only when there is
 something to say about the answer (an unknown code shows nothing): `no_lookups` = the server rejected requests with tools, so this answer was
 finished without (further) look-ups; `short_context` = the token count of a Custom server says that it read only part of what was sent (its
-context length is too small). The state shown for `retry` ends with the next event of the
+context length is too small). `stop_reason` is the server's own code or `cancelled`. The UI says why an answer ended for `cancelled`,
+`max_tokens` / `length` (with "Viết tiếp"), `model_context_window_exceeded` and `content_filter`; any other code shows nothing.
+The state shown for `retry` ends with the next event of the
 chat, whatever it is. A turn may finish without any text: the UI says that there is no answer. A refusal is an `error` whose text ends with the
 server's explanation, when it gave one.
 
@@ -316,7 +320,10 @@ must be a real folder (a junction / symlink there is an error: the elevated app 
 held open without delete sharing during each operation; `.chat` files are opened without following links and must be plain files,
 and only our own file names (`<valid id>.chat`, `.chat.bad`, `.chat.<pid>.<n>.tmp`) are ever deleted.
 The backend writes the file after every completed turn (a `done` turn, or a refusal), on the `ai_send` background thread, BEFORE
-the terminal `ai` event, atomically (temp file + rename). Cancelled or failed turns are never saved. The saved copy contains NO
+the terminal `ai` event, atomically (temp file + rename). Cancelled or failed turns are never saved. While the app runs, the chat still
+remembers a cancelled turn, and one that failed because of the connection or the server (no reply, 408, 409, 429, 5xx): the question without
+its page blocks and the text shown so far, with a note for the model where the answer ended. A turn that failed for another reason (400, 401…)
+is forgotten, since its content would be rejected again. The saved copy contains NO
 `thinking` / `redacted_thinking` blocks (Anthropic binds them to the exact model and conversation) and no reasoning or signature fields of
 OpenAI-compatible servers. Tool exchanges, `<system_snapshot>` /
 page blocks and Anthropic raw blocks are kept only for the last 4 turns; older turns replay as plain question + full answer text.
@@ -335,7 +342,7 @@ in earlier turns may be stale. Reopening a chat this run already saved (switchin
   `chat_id`, so the next `ai_send` with that id continues the conversation. `Msg` = `{ role: "user", text, disk, ports, cleanup }` |
   `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }], at, notes? }` (tool ids unique per
   message; `at` = when the reply was finished, ms, 0 = unknown; `text` may be empty) |
-  `{ role: "error", text }` (a refused turn). Rejects: bad id (`ai.err.chat_id`), a turn of that chat is running (`ai.err.busy`),
+  `{ role: "error", text }` (a refused turn; from memory also a failed one; `stop: "cancelled"` = stopped). Rejects: bad id (`ai.err.chat_id`), a turn of that chat is running (`ai.err.busy`),
   unreadable file (`ai.err.chat_unreadable`; the file is set aside), no key to decrypt it (`ai.err.chat_locked`; the file stays), I/O error
   (`ai.err.chat_read`).
 - `ai_chat_save({ chat_id })` → bool: saves the chat's in-memory history now (the UI calls it when the option is turned on).

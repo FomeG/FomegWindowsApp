@@ -355,6 +355,7 @@ button.exp:hover { background: var(--panel-3); color: var(--text); }
 .thinking { display: flex; align-items: center; gap: 8px; }
 .msg-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .msg-note { margin: 6px 0 0; }
+.msg-again { align-self: flex-start; margin-top: 8px; }
 .md { user-select: text; }
 .md p { margin: 0 0 8px; }
 .md h3, .md h4, .md h5, .md h6 { margin: 10px 0 6px; font-size: 13.5px; }

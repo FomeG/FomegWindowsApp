@@ -121,7 +121,8 @@ export function aiSetConfig({ provider, include_context, tools, keep_chats, targ
 export const aiListModels = (provider) => call('ai_list_models', { provider });
 /** disk: null = không gửi; { focus: đường dẫn | null } = kèm tóm tắt lần quét ổ cứng hiện tại.
  *  ports: true = kèm danh sách cổng đang nghe (backend tự đọc, khối <ports>). */
-export const aiSend = (chat_id, text, disk = null, ports = false, cleanup = false) => call('ai_send', { chat_id, text, disk, ports, cleanup });
+export const aiSend = (chat_id, text, disk = null, ports = false, cleanup = false, replaces = null) =>
+  call('ai_send', { chat_id, text, disk, ports, cleanup, replaces });
 export const aiCancel = (chat_id) => call('ai_cancel', { chat_id });
 /** Chỉ quên cuộc trò chuyện trong RAM; bản đã lưu vẫn ở danh sách "Cuộc trò chuyện đã lưu". */
 export const aiReset = (chat_id) => call('ai_reset', { chat_id });

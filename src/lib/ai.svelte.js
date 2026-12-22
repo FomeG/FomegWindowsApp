@@ -40,11 +40,20 @@ class Ai {
   saveStatus = $state(null);
   modelLists = $state({});
   chatId = $state(newChatId());
-  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, retrying?, stop?, notes?, at? } – at = lúc trả lời xong
-   *  (ms, 0 = không rõ); retrying = máy chủ báo lỗi tạm thời, đang chờ gửi lại; notes = mã các ghi chú dưới câu trả lời */
+  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, retrying?, stop?, notes?, at?, ask? } – at = lúc trả lời
+   *  xong (ms, 0 = không rõ); retrying = máy chủ báo lỗi tạm thời, đang chờ gửi lại; notes = mã các ghi chú dưới câu trả lời;
+   *  ask = dữ liệu trang đã xin kèm câu hỏi này, để "Thử lại" xin lại đúng như vậy */
   msgs = $state([]);
   busy = $state(false); // đang chờ / đang stream
-  draft = $state('');
+  #draft = $state('');
+  #returned = false; // ô nhập đang giữ câu hỏi chưa được trả lời (lỗi, hoặc dừng khi chưa có chữ nào); xoá trống thì thôi
+  get draft() {
+    return this.#draft;
+  }
+  set draft(v) {
+    this.#draft = v;
+    if (!v.trim()) this.#returned = false;
+  }
   showSettings = $state(false);
   focusTick = $state(0); // tăng để yêu cầu focus ô nhập
   // Vị trí cuộn của khung chat (AiPanel), giữ ở đây vì khung bị gỡ khi mở Cài đặt / danh sách cuộc đã lưu.
@@ -147,6 +156,8 @@ class Ai {
   }
 
   #show(v) {
+    this.#focus = null;
+    this.#returned = false;
     this.chatId = v.id;
     this.msgs = v.msgs.map((m) => ({ ...m, id: ++seq, streaming: false, thinking: false }));
     this.dropped = v.dropped || 0;
@@ -254,9 +265,9 @@ class Ai {
     this.focusTick++;
   }
 
-  /** Có kết quả quét ổ cứng để gửi kèm câu hỏi này không (null = không). */
-  #diskFor(focus) {
-    if (!du.scan || (!focus && store.page !== 'disk')) return null;
+  /** Có kết quả quét ổ cứng để gửi kèm câu hỏi này không (null = không). `again` = câu hỏi gửi lại, lần trước có kèm. */
+  #diskFor(focus, again) {
+    if (!du.scan || (!focus && !again && store.page !== 'disk')) return null;
     const scan = `${du.scan}|${du.progress?.done ? 1 : 0}`;
     const f = focus ? focus.toLowerCase() : '';
     if (scan === this.#diskScan && (!f || this.#diskFocus.has(f))) return null;
@@ -289,9 +300,9 @@ class Ai {
     this.#portsForce = true;
     this.askNow(q);
   }
-  #portsFor() {
-    if (store.page !== 'ports') return false;
-    const force = this.#portsForce;
+  #portsFor(again) {
+    if (!again && store.page !== 'ports') return false;
+    const force = again || this.#portsForce;
     this.#portsForce = false;
     return force || Date.now() - this.#portsAt > PORTS_TTL;
   }
@@ -320,35 +331,69 @@ class Ai {
     this.#cleanupForce = true;
     this.askNow(q);
   }
-  #cleanupFor() {
-    const force = this.#cleanupForce;
+  #cleanupFor(again) {
+    const force = again || this.#cleanupForce;
     this.#cleanupForce = false;
-    if (store.page !== 'cleanup' || !cleanup.scanId) return false;
+    if ((!again && store.page !== 'cleanup') || !cleanup.scanId) return false;
     const key = `${cleanup.scanId}|${cleanup.pendingCount}`;
     if (!force && key === this.#cleanupSent) return false;
     this.#cleanupPending = key;
     return true;
   }
 
-  async send(text = this.draft) {
+  /** Vị trí câu hỏi cuối nếu nó chưa được trả lời xong (lỗi hoặc đã dừng) nên hỏi lại được; -1 = không. */
+  get unanswered() {
+    const end = this.msgs[this.msgs.length - 1];
+    if (this.busy || !(end?.role === 'error' || end?.stop === 'cancelled')) return -1;
+    return this.msgs.findLastIndex((m) => m.role === 'user');
+  }
+
+  /** "Thử lại": hỏi lại đúng câu đó, kèm lại dữ liệu trang của nó; phần trả lời dở và dòng lỗi được thay bằng lượt mới. */
+  retry() {
+    const i = this.unanswered;
+    if (i >= 0) return this.send(this.msgs[i].text, i);
+  }
+
+  async send(text = this.draft, again = -1) {
     text = (text || '').trim();
     if (!text || this.busy || !this.ready || this.saving || this.restoring) return;
-    const disk = this.#diskFor(this.#focus);
-    const ports = this.#portsFor();
+    const fromBox = text === this.draft.trim();
+    // câu hỏi được trả lại ô nhập (có thể vừa sửa) rồi gửi: cũng là hỏi lại câu đó
+    if (again < 0 && fromBox && this.#returned) again = this.unanswered;
+    const old = again < 0 ? null : this.msgs[again];
+    const disk = this.#diskFor(this.#focus || old?.ask?.disk?.focus, !!old?.ask?.disk);
+    const ports = this.#portsFor(!!old?.ask?.ports);
     this.#portsPending = ports;
-    const clean = this.#cleanupFor();
+    const clean = this.#cleanupFor(!!old?.ask?.cleanup);
     this.#focus = null;
-    if (text === this.draft.trim()) this.draft = ''; // câu hỏi từ nút của trang: giữ chữ đang gõ dở
+    if (fromBox) this.draft = ''; // câu hỏi từ nút của trang: giữ chữ đang gõ dở
     this.stick = true; // luôn thấy câu vừa hỏi
-    this.msgs.push({ id: ++seq, role: 'user', text, disk: !!disk, ports, cleanup: clean });
+    const replaces = old ? old.text : null;
+    if (old) this.msgs.splice(again);
+    this.msgs.push({ id: ++seq, role: 'user', text, disk: !!disk, ports, cleanup: clean, ask: { disk, ports, cleanup: clean } });
     this.msgs.push({ id: ++seq, role: 'assistant', text: '', streaming: true, thinking: false });
     this.#cur = this.msgs[this.msgs.length - 1];
     this.busy = true;
     try {
-      await api.aiSend(this.chatId, text, disk, ports, clean);
+      await api.aiSend(this.chatId, text, disk, ports, clean, replaces);
     } catch (e) {
       this.#fail(errText(e));
     }
+  }
+
+  /** Câu hỏi cuối không có câu trả lời: đưa lại vào ô nhập (nếu đang trống) để sửa hoặc gửi lại. */
+  #giveBack() {
+    const text = this.msgs.findLast((m) => m.role === 'user')?.text;
+    if (!text || this.draft.trim()) return;
+    this.draft = text;
+    this.#returned = true;
+  }
+
+  /** Dữ liệu trang của lượt vừa hỏng / dừng chưa tới model: lần hỏi sau vẫn phải gửi. */
+  #dropPending() {
+    this.#diskPending = null;
+    this.#portsPending = false;
+    this.#cleanupPending = '';
   }
 
   onEvent(e) {
@@ -393,18 +438,15 @@ class Ai {
           m.stop = e.stop_reason;
           m.usage = e.usage || null;
           m.notes = e.notes || [];
-          if (!m.text && e.stop_reason === 'cancelled') m.text = t('ai.stopped');
         }
         if (e.stop_reason !== 'cancelled' && this.#diskPending) {
           const { scan, focus } = this.#diskPending;
           if (scan !== this.#diskScan) { this.#diskScan = scan; this.#diskFocus.clear(); }
           if (focus) this.#diskFocus.add(focus);
         }
-        this.#diskPending = null;
         if (e.stop_reason !== 'cancelled' && this.#portsPending) this.#portsAt = Date.now();
-        this.#portsPending = false;
         if (e.stop_reason !== 'cancelled' && this.#cleanupPending) this.#cleanupSent = this.#cleanupPending;
-        this.#cleanupPending = '';
+        this.#dropPending();
         this.#cur = null;
         this.busy = false;
         if (e.stop_reason !== 'cancelled') {
@@ -437,13 +479,12 @@ class Ai {
     m.thinking = false;
     m.retrying = false;
     m.at = Date.now();
+    for (const s of m.tools || []) if (!s.done) s.stopped = true;
   }
 
   #fail(msg) {
     this.#flush();
-    this.#diskPending = null;
-    this.#portsPending = false;
-    this.#cleanupPending = '';
+    this.#dropPending();
     const m = this.#cur;
     if (m) {
       this.#end(m);
@@ -452,6 +493,7 @@ class Ai {
     this.msgs.push({ id: ++seq, role: 'error', text: msg });
     this.#cur = null;
     this.busy = false;
+    if (!m?.text) this.#giveBack(); // đã có phần trả lời: để trống cho câu hỏi tiếp, "Thử lại" vẫn hỏi lại được
     this.#savedChanged(); // lượt bị từ chối vẫn được lưu; lỗi khác thì không có gì đổi
   }
 
@@ -481,15 +523,17 @@ class Ai {
     this.busy = false;
   }
 
-  async cancel() {
+  /** Dừng câu trả lời. `leaving` = để sang cuộc khác: câu hỏi không quay lại ô nhập. */
+  async cancel(leaving = false) {
     const id = this.chatId;
     this.#flush(); // giữ phần chữ đã nhận tới lúc bấm Dừng
+    this.#dropPending();
     // kết thúc phía giao diện ngay, không phụ thuộc backend có gửi `done` hay không
     const m = this.#cur;
     if (m) {
       this.#end(m);
       m.stop = 'cancelled';
-      if (!m.text) m.text = t('ai.stopped');
+      if (!m.text && !leaving) this.#giveBack();
     }
     this.#cur = null;
     // Giữ busy cho tới khi backend báo kết thúc lượt (tối đa 15 s phòng khi mất sự kiện).
@@ -499,16 +543,30 @@ class Ai {
     try { await api.aiCancel(id); } catch { this.#endCancel(); }
   }
 
+  /** Đang trả lời mà rời cuộc này thì câu trả lời dở bị mất: hỏi trước. */
+  async #mayLeave() {
+    if (!this.busy || this.#cancelling) return true;
+    return store.confirm({ title: t('ai.leave.title'), message: t('ai.leave.msg'), okLabel: t('ai.leave.ok') });
+  }
+
+  /** Nút "Cuộc trò chuyện mới". */
+  async startNew() {
+    if (!(await this.#mayLeave())) return;
+    this.showChats = false;
+    await this.newChat();
+  }
+
   /** Cuộc trò chuyện mới. Cuộc cũ chỉ bị quên trong RAM: bản đã lưu vẫn ở danh sách "Cuộc trò chuyện đã lưu". */
   async newChat() {
     const old = this.chatId;
-    if (this.busy) await this.cancel();
+    if (this.busy) await this.cancel(true);
     this.#endCancel(); // cuộc trò chuyện mới dùng chat_id mới, không cần chờ lượt cũ
     api.aiReset(old).catch(() => {});
     this.chatId = newChatId();
     this.msgs = [];
     this.dropped = 0;
     this.#resetSent();
+    this.#focus = null;
     this.draft = '';
     this.focusTick++;
     savePref(CHAT_PREF, this.chatId); // khởi động lại thì mở cuộc mới (trống) này, không phải cuộc cũ
@@ -518,11 +576,9 @@ class Ai {
   #resetSent() {
     this.#diskScan = '';
     this.#diskFocus.clear();
-    this.#diskPending = null;
     this.#portsAt = 0;
-    this.#portsPending = false;
     this.#cleanupSent = '';
-    this.#cleanupPending = '';
+    this.#dropPending();
   }
 
   /** Đọc danh sách "Cuộc trò chuyện đã lưu" (backend trả từ bộ nhớ đệm, chỉ giải mã tệp lần đầu mỗi lần chạy). */
@@ -561,8 +617,9 @@ class Ai {
       this.focusTick++;
       return;
     }
+    if (!(await this.#mayLeave())) return;
     const old = this.chatId;
-    if (this.busy) await this.cancel();
+    if (this.busy) await this.cancel(true);
     this.#endCancel();
     this.restoring = true;
     try {

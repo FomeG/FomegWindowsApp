@@ -889,6 +889,7 @@ fn end_turn(st: &AppState, chat_id: &str) {
 }
 
 #[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)] // mỗi đối số là một trường của contract
 pub async fn ai_send(
     app: AppHandle,
     state: St<'_>,
@@ -897,6 +898,7 @@ pub async fn ai_send(
     disk: Option<DiskAsk>,
     ports: Option<bool>,
     cleanup: Option<bool>,
+    replaces: Option<String>,
 ) -> Result<(), String> {
     let st = state.inner().clone();
     // giữ lượt TRƯỚC khi đọc cấu hình: bấm Dừng ngay sau khi gửi vẫn tìm thấy lượt này
@@ -956,6 +958,9 @@ pub async fn ai_send(
         let defs = toolbox.tools();
         let mut run = |name: &str, args: &serde_json::Value| toolbox.run(name, args);
         let kit = ai::ToolKit { defs, run: &mut run, label: crate::core::agent_tools::label };
+        if let Some(question) = &replaces {
+            st.chats.forget_unanswered(&chat_id, question);
+        }
         st.chats.send(config, &chat_id, &text, context, &blocks, Some(kit), &stop, &emit);
         end_turn(&st, &chat_id);
         if let Some(e) = terminal.into_inner().ok().flatten() {

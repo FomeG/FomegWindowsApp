@@ -83,6 +83,22 @@
     return '';
   }
 
+  /** Vì sao câu trả lời dừng ở đó; dừng bình thường hoặc mã lạ -> không hiện gì. */
+  function stopText(stop) {
+    if (stop === 'cancelled') return t('ai.stopped');
+    if (stop === 'max_tokens' || stop === 'length') return t('ai.cut.length');
+    if (stop === 'model_context_window_exceeded') return t('ai.cut.context');
+    if (stop === 'content_filter') return t('ai.cut.filter');
+    return '';
+  }
+  const canContinue = (m) => (m.stop === 'max_tokens' || m.stop === 'length') && m.text.trim();
+  /** Nhãn một bước tra cứu: đang xem / đã xem / đã dừng. */
+  const toolText = (s) => {
+    const label = toolLabel(s);
+    if (s.stopped) return t('ai.tools.stopped', { label });
+    return s.done ? t('ai.tools.done', { label }) : t('ai.tools.running', { label });
+  };
+
   // "pid: 42, name: chrome" – tham số gọn của một lần tra cứu
   const argText = (a) => Object.entries(a || {}).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ');
 
@@ -122,6 +138,12 @@
   }
 </script>
 
+{#snippet again()}
+  {#if ai.unanswered >= 0}
+    <button type="button" class="btn sm msg-again" disabled={!ai.ready || ai.saving} onclick={() => ai.retry()}><Glyph name="refresh" size={12} /> {t('ai.retry')}</button>
+  {/if}
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside class="ai" style="width:{prefs.aiWidth}px" aria-label={t('ai.title')} onkeydown={panelKey}>
   <button type="button" class="ai-resizer" aria-label={t('ai.panel.resize_aria')} title={t('ai.panel.resize_tip')} onpointerdown={startResize} onkeydown={resizeKey}></button>
@@ -131,7 +153,7 @@
       <h2>{t('ai.title')}</h2>
       {#if ai.subtitle}<p class="muted small" title={ai.subtitle}>{ai.subtitle}</p>{/if}
     </div>
-    <button type="button" class="icon-btn" title={t('ai.panel.new_chat')} aria-label={t('ai.panel.new_chat')} onclick={() => { ai.showChats = false; ai.newChat(); }}><Glyph name="add" size={14} /></button>
+    <button type="button" class="icon-btn" title={t('ai.panel.new_chat')} aria-label={t('ai.panel.new_chat')} onclick={() => ai.startNew()}><Glyph name="add" size={14} /></button>
     {#if ai.cfg?.keep_chats}
       <button type="button" class="icon-btn" class:on={ai.showChats} title={t('ai.panel.chats')} aria-label={t('ai.panel.chats')} aria-pressed={ai.showChats} onclick={() => ai.toggleChats()}><Glyph name="history" size={14} /></button>
     {/if}
@@ -176,19 +198,20 @@
       {:else if ai.dropped}
         <p class="faint small ai-dropped">{t('ai.chats.dropped', { count: ai.dropped })}</p>
       {/if}
-      {#each ai.msgs as m (m.id)}
+      {#each ai.msgs as m, i (m.id)}
         {#if m.role === 'user'}
           <div class="msg user">{m.text}{#if m.disk}<span class="msg-tag"><Glyph name="disk" size={10} /> {t('ai.msg.with_disk')}</span>{/if}{#if m.ports}<span class="msg-tag"><Glyph name="network" size={10} /> {t('ai.msg.with_ports')}</span>{/if}{#if m.cleanup}<span class="msg-tag"><Glyph name="delete" size={10} /> {t('ai.msg.with_cleanup')}</span>{/if}</div>
         {:else if m.role === 'error'}
           <div class="msg err" role="alert"><Glyph name="warning" size={13} /> <span>{m.text}</span></div>
+          {#if i === ai.msgs.length - 1}{@render again()}{/if}
         {:else}
           <div class="msg bot" data-msg={m.id}>
             {#if m.tools?.length}
               <div class="ai-tools" aria-label={t('ai.tools.aria')}>
                 {#each m.tools as s (s.id)}
                   <div class="ai-tool" class:fail={s.done && !s.ok} title={argText(s.args)}>
-                    {#if !s.done}<span class="spin xs"></span>{:else if s.ok}<Glyph name="check" size={10} />{:else}<Glyph name="warning" size={10} />{/if}
-                    <span>{t(s.done ? 'ai.tools.done' : 'ai.tools.running', { label: toolLabel(s) })}</span>
+                    {#if s.stopped}<Glyph name="stop" size={10} />{:else if !s.done}<span class="spin xs"></span>{:else if s.ok}<Glyph name="check" size={10} />{:else}<Glyph name="warning" size={10} />{/if}
+                    <span>{toolText(s)}</span>
                     {#if argText(s.args)}<span class="faint ellipsis">· {argText(s.args)}</span>{/if}
                   </div>
                 {/each}
@@ -204,6 +227,8 @@
               <div class="thinking muted small"><span class="spin sm"></span> {t('ai.thinking')}</div>
             {:else if m.streaming && !m.text}
               <div class="thinking muted small"><span class="spin sm"></span> {t('ai.connecting')}</div>
+            {:else if !m.streaming && stopText(m.stop)}
+              <p class="msg-note muted small"><Glyph name="info" size={12} /> {stopText(m.stop)}</p>
             {:else if !m.streaming && !m.text.trim()}
               <p class="msg-note muted small">{t('ai.no_answer')}</p>
             {/if}
@@ -216,6 +241,13 @@
                 <button type="button" class="icon-btn xs" title={t('ai.copy')} aria-label={t('ai.copy_aria')} onclick={() => copy(m)}><Glyph name="copy" size={12} /></button>
                 {#if m.usage?.input_tokens != null && m.usage.output_tokens != null}<span class="faint small">{t('ai.usage', { input: m.usage.input_tokens, output: m.usage.output_tokens })}</span>{/if}
               </div>
+            {/if}
+            {#if i === ai.msgs.length - 1 && !ai.busy}
+              {#if canContinue(m)}
+                <button type="button" class="btn sm msg-again" disabled={!ai.ready || ai.saving} onclick={() => ai.send(t('ai.continue_msg'))}>{t('ai.continue')}</button>
+              {:else if m.stop === 'cancelled'}
+                {@render again()}
+              {/if}
             {/if}
           </div>
         {/if}
