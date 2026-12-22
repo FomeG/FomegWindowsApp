@@ -679,6 +679,10 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       return null;
     },
     async ui_prefs_save() { return null; },
+    async set_zoom({ percent }) {
+      if (!(percent >= 50 && percent <= 200)) throw 'Cỡ giao diện không hợp lệ';
+      return null; // trình duyệt tự có Ctrl + / Ctrl −
+    },
     async relaunch_admin() { await sleep(200); throw 'Bản xem thử không mở lại được bằng quyền Admin.'; },
     async set_watch({ procs: on }) {
       if (on && !watch) needReset = true;

@@ -19,6 +19,9 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Giữ cuộc trò chuyện với trợ lý AI khi đóng app (mặc định bật).** Mở lại app rồi mở panel trợ lý là thấy cuộc trò chuyện đang dở, và trợ lý vẫn nhớ những gì đã trao đổi. Nút "Cuộc trò chuyện đã lưu" trên đầu panel liệt kê 20 cuộc gần nhất để mở lại hoặc xoá. Cuộc trò chuyện được lưu mã hoá trên máy này (DPAPI), không lưu được thì app báo ngay; tắt ở Cài đặt → Trợ lý AI → "Giữ cuộc trò chuyện khi đóng app", tắt là xoá các cuộc đã lưu.
 - **Đo lại riêng một thư mục ở trang Ổ cứng.** Bấm chuột phải vào thư mục → "Đo lại thư mục này" để cập nhật số liệu của nó mà không phải quét lại cả ổ, hoặc để đo tiếp phần còn dở sau khi bấm Dừng.
 - **Chọn có gửi dòng lệnh cho trợ lý hay không.** Cài đặt → Trợ lý AI có công tắc mới "Gửi dòng lệnh": tắt thì trợ lý và máy chủ MCP chỉ gửi đường dẫn tệp chạy của tiến trình, mục khởi động và dịch vụ. Phần mô tả ở đó cũng nói rõ từng loại dữ liệu được gửi đi.
+- **Chỉnh cỡ chữ.** Cài đặt → Giao diện → **Cỡ chữ và giao diện** phóng to hoặc thu nhỏ mọi thứ trong app, từ 90 % đến 150 %. App nhớ lựa chọn này cho lần mở sau.
+- **Hỗ trợ chủ đề tương phản của Windows.** Hàng đang chọn, công tắc, thẻ đang mở, các thanh dung lượng và vị trí bàn phím giờ hiện rõ khi bật chủ đề tương phản. Trước đây chúng biến mất.
+- **Bảng đọc được bằng trình đọc màn hình.** Bấm phím mũi tên thì hàng đang trỏ được báo cho trình đọc màn hình, và app cũng báo khi trợ lý trả lời xong. Shift+F10 mở menu chuột phải của hàng, ở các bảng có menu này.
 
 ### Thay đổi
 
@@ -41,6 +44,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Quét thư mục Users bằng bảng tệp khi có quyền quản trị.** Quét `C:\Users`, hồ sơ của bạn hoặc một thư mục rất nhiều tệp ở trang Ổ cứng cũng đọc thẳng bảng tệp như khi quét cả ổ, có thanh tiến độ.
 - **Hỏi Claude tốn ít tiền hơn.** Trợ lý bật bộ đệm cho cả cuộc trò chuyện: phần đã gửi ở câu trước và ở các bước tra cứu được tính theo giá bộ đệm, rẻ hơn nhiều so với gửi lại từ đầu. Số token dưới câu trả lời ghi tổng và phần đọc từ bộ đệm.
 - **Ứng dụng AI biết các công cụ MCP chỉ đọc.** Máy chủ MCP giờ ghi rõ điều đó cho từng công cụ, nên những ứng dụng hỏi xin phép theo thông tin này có thể bớt hỏi.
+- **Chữ mờ và công tắc đang tắt dễ nhìn hơn** ở cả theme tối và sáng.
 
 ### Sửa lỗi
 
@@ -144,6 +148,9 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **F5 và Ctrl+R làm mới mọi trang có nút làm mới.** Trước đây không có tác dụng ở Cổng, Ổ cứng, Dọn dẹp, và ở tab "Còn sót lại" thì đọc lại nhầm danh sách.
 - **"Để sau" ở popup cập nhật không còn giấu luôn các bản mới hơn.** App nhắc lại sau một ngày, hoặc ngay khi có bản mới hơn. "Bỏ qua bản này" cũng chỉ bỏ qua đúng bản đó.
 - **Ctrl+F và F3 không còn mở thanh tìm của trình duyệt ở các trang dạng bảng.** Thanh đó chỉ thấy các hàng đang hiện nên hay báo không tìm thấy. App cũng thôi lưu và gợi ý lại những gì đã gõ vào ô cài đặt.
+- **Đóng menu chuột phải xong là dùng tiếp được bàn phím.** Trước đây ở Ứng dụng, Dọn dẹp, Biến môi trường và Cổng, phím mũi tên, Space và Enter không còn tác dụng cho tới khi bấm lại vào bảng.
+- **Esc đóng ngăn chi tiết đang nằm đè lên bảng.** Nút đóng của ngăn ghi "Đóng (Esc)" nhưng phím này không có tác dụng ở Dọn dẹp, Ứng dụng và Biến môi trường. Mục đang gõ dở ở ô thêm của Biến môi trường cũng không còn mất khi đóng ngăn.
+- **Enter và Delete trên tiêu đề cột không còn tác động tới hàng đang chọn.** Ở Tiến trình và Ổ cứng, Enter mở chi tiết thay vì sắp xếp, còn Delete mở câu hỏi kết thúc hoặc xoá.
 
 ### Bảo mật
 

@@ -160,6 +160,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::autostart_set,
             commands::relaunch_admin,
             commands::ui_prefs_save,
+            commands::set_zoom,
             commands::set_visible,
             commands::set_watch,
             commands::proc_kill,

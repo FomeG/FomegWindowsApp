@@ -4,7 +4,7 @@
   // Nhãn đều qua t(): bảng tab / phím tắt / lựa chọn là $derived để đổi ngôn ngữ là đổi ngay.
   import { onMount, untrack } from 'svelte';
   import { store, DEFAULT_KINDS } from './store.svelte.js';
-  import { prefs, loadPref, savePref } from './prefs.svelte.js';
+  import { prefs, loadPref, savePref, ZOOMS } from './prefs.svelte.js';
   import { ai, PROVIDERS, MAX_SAVED_CHATS } from './ai.svelte.js';
   import { sys, historyLen, historyPoints, historyPointBytes } from './sys.svelte.js';
   import * as api from './api.js';
@@ -111,6 +111,14 @@
   function setTheme(v) {
     if (prefs.theme !== v) prefs.toggleTheme();
   }
+  async function setZoom(v) {
+    try {
+      await api.setZoom(v);
+      prefs.set('zoom', v);
+    } catch (e) {
+      toasts.error(t('settings.look.zoom_err'), [errText(e)]);
+    }
+  }
   function setAskKill(v) {
     askKill = v;
     savePref('proc:noAskKill', !v);
@@ -201,7 +209,11 @@
     const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
     return d ? t('common.dur.dh', { d, h }) : h ? t('common.dur.hm', { h, m: m % 60 }) : t('common.dur.m', { m });
   }
-  const screenText = () => t('settings.m.screen_val', { w: Math.round(screen.width * devicePixelRatio), h: Math.round(screen.height * devicePixelRatio), zoom: Math.round(devicePixelRatio * 100) });
+  // devicePixelRatio gồm cả cỡ giao diện của app; screen.width thì không
+  const screenText = () => {
+    const scale = devicePixelRatio / (prefs.zoom / 100);
+    return t('settings.m.screen_val', { w: Math.round(screen.width * scale), h: Math.round(screen.height * scale), zoom: Math.round(scale * 100) });
+  };
   const memText = (i) => `${fmtGB(i.mem_total)}${i.mem_slots ? ` · ${t('settings.m.slots', { used: i.mem_modules.length, total: i.mem_slots })}` : ''}`;
   const ghz = (mhz) => (mhz / 1000).toLocaleString(i18n.intl, { maximumFractionDigits: 2 });
 
@@ -244,6 +256,11 @@
             <button type="button" role="radio" aria-checked={prefs.theme === 'dark'} class:active={prefs.theme === 'dark'} onclick={() => setTheme('dark')}><Glyph name="moon" size={12} /> {t('settings.look.dark')}</button>
             <button type="button" role="radio" aria-checked={prefs.theme === 'light'} class:active={prefs.theme === 'light'} onclick={() => setTheme('light')}><Glyph name="sun" size={12} /> {t('settings.look.light')}</button>
           </div>
+        </OptionRow>
+        <OptionRow glyph="fontSize" title={t('settings.look.zoom')} desc={t('settings.look.zoom_desc')}>
+          <select class="inp" aria-label={t('settings.look.zoom')} value={prefs.zoom} onchange={(e) => setZoom(Number(e.currentTarget.value))}>
+            {#each ZOOMS as z (z)}<option value={z}>{z} %</option>{/each}
+          </select>
         </OptionRow>
         <OptionRow glyph="chat" title={t('settings.look.lang')} desc={t('settings.look.lang_desc')}>
           <select class="inp" aria-label={t('settings.look.lang')} value={i18n.locale} onchange={(e) => i18n.set(e.currentTarget.value)}>

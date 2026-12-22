@@ -1,6 +1,6 @@
 <script>
   // Panel trợ lý AI bên phải: luồng trò chuyện, cài đặt và kéo để đổi độ rộng.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { ai, PROVIDERS } from './ai.svelte.js';
   import { prefs } from './prefs.svelte.js';
   import { renderMarkdown, parseActionBlocks } from './markdown.js';
@@ -31,6 +31,17 @@
     ai.focusTick;
     const composer = input;
     tick().then(() => composer?.focus());
+  });
+
+  // Báo cho trình đọc màn hình khi một câu trả lời vừa xong (chữ đang chạy ra thì không đọc). Không báo khi mở lại cuộc cũ hay bấm Dừng;
+  // lỗi đã có role="alert".
+  let answered = $state(false);
+  let asked = false;
+  $effect(() => {
+    const busy = ai.busy;
+    const last = untrack(() => ai.msgs.at(-1));
+    answered = !busy && asked && last?.role === 'assistant' && last.stop !== 'cancelled';
+    asked = busy;
   });
 
   // tự cuộn khi có nội dung mới
@@ -173,6 +184,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside class="ai" style="width:{prefs.aiWidth}px" aria-label={t('ai.title')} onkeydown={panelKey}>
   <button type="button" class="ai-resizer" aria-label={t('ai.panel.resize_aria')} title={t('ai.panel.resize_tip')} onpointerdown={startResize} onkeydown={resizeKey}></button>
+  <div class="sr-only" role="status">{answered && ai.msgs.length ? t('ai.answered') : ''}</div>
   <header class="ai-head">
     <span class="ai-logo"><Glyph name="chat" size={15} /></span>
     <div class="ai-title grow">

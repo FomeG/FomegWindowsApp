@@ -91,6 +91,9 @@ The app runs with normal rights (`asInvoker`). This starts its own exe with `She
 
 `prefs` = every UI preference as `{ key: string }` (`storage.js` `snapshot()`). The elevated window runs in private mode, so its localStorage starts empty and is lost when it closes: the backend keeps `prefs` in `<data_dir>\ui_prefs.json` and the next instance reads it once, deletes it and fills localStorage before the page runs (without the "don't ask again" choices when that window is elevated). `ui_prefs_save` does the same from the elevated window after each change, for the next normal start; a normal instance ignores it.
 
+### Command `set_zoom({ percent })`
+Zooms the whole window content (WebView2 zoom factor, clamped to 50–200 %): "Cỡ chữ và giao diện" in Settings → Giao diện (`ui:zoom`, one of `ZOOMS` in `prefs.svelte.js`). The backend does not keep it: `main.js` sends the saved value before mounting the UI (only when it is not 100). The smallest window size grows and shrinks with it (never larger than the screen's work area). `devicePixelRatio` includes this zoom, `screen.width` / `screen.height` do not.
+
 "Needs admin rights" errors of every command start with the invisible character U+2063 (`errors.need_admin` and the like in `src-tauri/locales`), also when they are part of a longer message. `needsAdmin(text)` in `format.js` finds it, so the UI can offer the restart in both languages.
 
 ### Command `set_locale({ locale })`

@@ -11,6 +11,22 @@
     if (insp.shown || !hasTarget) untrack(() => { insp.overlay = false; });
   });
 
+  // Ngăn phủ vừa đóng (Esc, nút X, hết chỗ phủ): nút đang có focus mất theo nên đưa focus về bảng.
+  let root = $state();
+  $effect(() => {
+    if (!insp.overlay || insp.shown) return;
+    return () => {
+      const at = document.activeElement;
+      if (!at || at === document.body) root?.querySelector('.dt-scroll, .pt-scroll')?.focus({ preventScroll: true });
+    };
+  });
+  /** Esc đóng ngăn phủ. Đặt ở khung trang nên không đụng tới trợ lý và hộp thoại; ô tìm có chữ, menu… tự nhận Esc trước. */
+  function pageKey(e) {
+    if (e.key !== 'Escape' || e.defaultPrevented || !insp.overlay || insp.shown) return;
+    e.preventDefault();
+    insp.closeOverlay();
+  }
+
   function startResize(e) {
     e.preventDefault();
     const x0 = e.clientX;
@@ -38,7 +54,8 @@
   }
 </script>
 
-<section class="page split-page {cls}" bind:clientWidth={insp.pageW}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<section class="page split-page {cls}" bind:this={root} bind:clientWidth={insp.pageW} onkeydown={pageKey}>
   <div class="pp-main">
     {@render main()}
     {#if insp.overlay && !insp.shown && hasTarget}

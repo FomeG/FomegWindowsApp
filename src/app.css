@@ -12,7 +12,7 @@
   --border-strong: #46464f;
   --text: #e7e7ea;
   --muted: #a0a0aa;
-  --faint: #6d6d78;
+  --faint: #8e8e9a;
   --accent: #4c9eff;
   --accent-fg: #0b1726;
   --accent-soft: rgba(76, 158, 255, 0.16);
@@ -25,7 +25,7 @@
   --row-hover: #26262c;
   --row-odd: #1d1d21;
   --row-sel: rgba(76, 158, 255, 0.13);
-  --switch-off: #4a4a53;
+  --switch-off: #70707b;
   --chart-grid: rgba(255, 255, 255, 0.07);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
@@ -45,7 +45,7 @@
   --border-strong: #c6c6cf;
   --text: #1b1b20;
   --muted: #5d5d68;
-  --faint: #8b8b96;
+  --faint: #696974;
   --accent: #0a64d6;
   --accent-fg: #ffffff;
   --accent-soft: rgba(10, 100, 214, 0.1);
@@ -58,7 +58,7 @@
   --row-hover: #eef2fa;
   --row-odd: #fafafc;
   --row-sel: rgba(10, 100, 214, 0.1);
-  --switch-off: #b4b4bf;
+  --switch-off: #868692;
   --chart-grid: rgba(0, 0, 0, 0.07);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
   --sk: #e7e7ec;
@@ -85,7 +85,8 @@ button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; }
 :focus { outline: none; }
-:focus-visible { box-shadow: var(--focus); border-radius: 4px; }
+/* outline trong suốt: bình thường không thấy, nhưng chủ đề tương phản của Windows bỏ box-shadow và tô rõ outline này */
+:focus-visible { box-shadow: var(--focus); border-radius: 4px; outline: 2px solid transparent; }
 ::selection { background: var(--accent-soft); }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 8px; border: 3px solid transparent; background-clip: content-box; }
@@ -93,6 +94,8 @@ button:disabled { cursor: default; }
 ::-webkit-scrollbar-corner { background: transparent; }
 input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
 
+/* chỉ dành cho trình đọc màn hình */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .grow { flex: 1; }

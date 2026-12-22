@@ -47,6 +47,7 @@ export const GLYPHS = {
   chevronDown: 0xe70d,
   chevronUp: 0xe70e,
   chevronLeft: 0xe76b,
+  fontSize: 0xe8e9,
   sun: 0xe706,
   moon: 0xe708,
   document: 0xe8a5,

@@ -11,6 +11,7 @@ export default {
   'ai.effort.max': 'Tối đa',
   'ai.saved': 'Đã lưu',
   'ai.no_model': 'Chưa chọn model',
+  'ai.answered': 'Trợ lý đã trả lời xong.',
   'ai.stopped': 'Đã dừng.',
   'ai.cut.length': 'Câu trả lời bị cắt vì đã tới độ dài tối đa.',
   'ai.cut.context': 'Cuộc trò chuyện đã quá dài với model này nên câu trả lời bị cắt. Hãy mở cuộc trò chuyện mới.',

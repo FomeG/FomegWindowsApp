@@ -608,6 +608,27 @@ pub async fn ui_prefs_save(prefs: ui_prefs::Prefs) -> Result<(), String> {
     Ok(())
 }
 
+/// Cỡ chữ và giao diện (Cài đặt → Giao diện): phóng to cả trang, tính theo phần trăm. Giao diện tự nhớ và gửi lại mỗi lần mở app.
+/// Cỡ cửa sổ nhỏ nhất (tauri.conf.json) đổi theo để bảng vẫn còn chỗ, nhưng không vượt quá màn hình cửa sổ đang đứng.
+#[tauri::command]
+pub async fn set_zoom(window: tauri::WebviewWindow, percent: u32) -> Result<(), String> {
+    let zoom = f64::from(percent.clamp(50, 200)) / 100.0;
+    window.set_zoom(zoom).map_err(|e| e.to_string())?;
+    let min = tauri::Manager::app_handle(&window).config().app.windows.first().and_then(|w| Some((w.min_width?, w.min_height?)));
+    let screen = window.current_monitor().ok().flatten().map(|m| m.work_area().size.to_logical::<f64>(m.scale_factor()));
+    if let (Some((width, height)), Some(screen)) = (min, screen) {
+        // 40: thanh tiêu đề (cỡ nhỏ nhất tính cho phần bên trong cửa sổ)
+        let size = tauri::LogicalSize::new((width * zoom).min(screen.width), (height * zoom).min(screen.height - 40.0));
+        window.set_min_size(Some(size)).map_err(|e| e.to_string())?;
+        // cửa sổ đang nhỏ hơn cỡ đó: Windows chỉ áp dụng khi người dùng kéo viền, nên nới ra ngay
+        let now = window.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
+        if !window.is_maximized().unwrap_or(true) && !window.is_minimized().unwrap_or(true) && (now.width < size.width || now.height < size.height) {
+            window.set_size(tauri::LogicalSize::new(now.width.max(size.width), now.height.max(size.height))).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_visible(state: St<'_>, visible: bool) {
     state.page_visible.store(visible, Ordering::Relaxed);

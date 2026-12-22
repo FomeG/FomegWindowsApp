@@ -76,6 +76,9 @@ export function fmtInt(n) {
   return nf0.format(n || 0);
 }
 
+/** Mã phần tử của một hàng trong bảng cho `aria-activedescendant`: khoá của hàng có thể chứa dấu cách (đường dẫn), mã thì không được. */
+export const rowDomId = (table, key) => `${table}-${String(key).replace(/\s/g, '_')}`;
+
 /** Chỉ số đầu tiên có a[i] >= x trong mảng số tăng dần (tìm nhị phân). Dùng chung: Chart.svelte, sys.svelte.js. */
 export function lowerBound(a, x) {
   let lo = 0, hi = a.length;

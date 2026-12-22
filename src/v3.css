@@ -432,7 +432,7 @@ select.inp { flex: none; width: 100%; }
 .du-drive .glyph { color: var(--muted); }
 .du-path { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--muted); }
 .du-path:focus-within { border-color: var(--accent); }
-.du-path input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 12.5px; }
+.du-path input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 12.5px; }
 .du-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; align-content: start; }
 .du-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; text-align: left; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); min-width: 0; }
 .du-card:hover:not(:disabled) { border-color: var(--border-strong); background: var(--panel-2); }
@@ -764,3 +764,30 @@ table.tools td:last-child { width: 1%; }
 .upd-actions { align-items: center; }
 .upd-prog { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 2px; }
 .upd-prog .cp-track { flex: none; width: 100%; height: 6px; border-radius: 3px; }
+
+/* ---------- Chủ đề tương phản của Windows (Settings → Accessibility → Contrast themes) ----------
+   Ở chế độ này trình duyệt bỏ màu nền và box-shadow của trang, nên những gì chỉ phân biệt bằng nền / viền bóng phải vẽ lại bằng
+   màu hệ thống: focus, hàng đang chọn, công tắc, mục đang mở, các thanh. */
+.dt-scroll, .pt-scroll, .tr, .ptr, .du-row { outline-offset: -2px; } /* khung bảng cắt phần tràn ra ngoài */
+@media (forced-colors: active) {
+  .tr.sel, .ptr.sel, .du-row.sel { outline: 1px solid Highlight; outline-offset: -1px; }
+  .tr.focus, .ptr.focus, .dt-scroll:focus .tr.focus, .pt-scroll:focus .du-row.sel { outline: 2px solid Highlight; outline-offset: -2px; }
+
+  .switch { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 1px ButtonText; }
+  .switch .knob { background: ButtonText; box-shadow: none; }
+  .switch.on { background: Highlight; box-shadow: none; }
+  .switch.on .knob { background: HighlightText; }
+  .switch:disabled { box-shadow: inset 0 0 0 1px GrayText; opacity: 1; }
+  .switch:disabled .knob { background: GrayText; }
+  .switch:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+
+  .chip.active, .seg button.active, .nav-item.on, .icon-btn.on, .btn.active { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .chip.active *, .seg button.active *, .nav-item.on *, .icon-btn.on *, .btn.active * { color: HighlightText !important; }
+  .ftab.active, .nav-item.active { color: Highlight; }
+  .ftab.active::after, .nav-item.active::before { forced-color-adjust: none; background: Highlight; }
+  .ai-chat-row.on { outline: 1px solid Highlight; }
+
+  .res-bar, .bar-track, .cp-track, .du-chip, .du-pct { border: 1px solid CanvasText; }
+  .res-bar span, .bar-fill, .cp-fill { forced-color-adjust: none; background: Highlight !important; }
+  .du-chip i, .du-pct i { forced-color-adjust: none; background: color-mix(in srgb, Highlight 45%, Canvas); } /* số nằm đè lên thanh */
+}

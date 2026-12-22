@@ -28,7 +28,7 @@
   const setRows = (rows) => env.edit(item, { rows });
   let reveal = $state(false);
   let editText = $state('');
-  let addText = $state('');
+
   let fresh = $state.raw(new Map()); // mục mới thêm: chữ đã gõ (thường) -> kết quả backend kiểm
 
   // đổi biến: che lại giá trị bí mật, bỏ ô đang gõ
@@ -37,7 +37,10 @@
     itemId;
     untrack(() => {
       reveal = false;
-      addText = '';
+      if (env.addFor !== itemId) {
+        env.addFor = itemId;
+        env.addText = '';
+      }
     });
     return () => (env.editing = '');
   });
@@ -123,11 +126,11 @@
   async function fixType() {
     try { await env.set(item.scope, item.name, item.value); } catch {}
   }
-  function addEntry(raw = addText) {
+  function addEntry(raw = env.addText) {
     const parts = splitEntries(raw);
     if (!parts.length) return;
     setRows([...draft, ...parts.map((x) => env.newRow(x))]);
-    addText = '';
+    env.addText = '';
     check(parts);
   }
   async function pickFolder() {
@@ -308,9 +311,9 @@
 
       {#if writable}
         <div class="env-add">
-          <input class="input sm mono grow" bind:value={addText} placeholder={t('env.entry.add_ph')} spellcheck="false" onkeydown={(e) => e.key === 'Enter' && addEntry()} onpaste={pasteLines} aria-label={t('env.entry.add_ph')} />
+          <input class="input sm mono grow" bind:value={env.addText} placeholder={t('env.entry.add_ph')} spellcheck="false" onkeydown={(e) => e.key === 'Enter' && addEntry()} onpaste={pasteLines} aria-label={t('env.entry.add_ph')} />
           <button type="button" class="btn sm" onclick={pickFolder} title={t('env.entry.pick_tip')}><Glyph name="folder" size={12} /> {t('env.entry.pick')}</button>
-          <button type="button" class="btn sm" disabled={!addText.trim()} onclick={() => addEntry()}><Glyph name="add" size={12} /> {t('env.entry.add')}</button>
+          <button type="button" class="btn sm" disabled={!env.addText.trim()} onclick={() => addEntry()}><Glyph name="add" size={12} /> {t('env.entry.add')}</button>
         </div>
       {/if}
     {:else}

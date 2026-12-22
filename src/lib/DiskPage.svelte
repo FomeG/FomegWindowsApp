@@ -9,7 +9,7 @@
   import { isTauri } from './api.js';
   import { toasts } from './toasts.svelte.js';
   import { ai } from './ai.svelte.js';
-  import { fmtBytes, fmtInt, fmtPct, copyText, errText } from './format.js';
+  import { fmtBytes, fmtInt, fmtPct, copyText, errText, rowDomId } from './format.js';
   import { t, i18n } from './i18n.svelte.js';
   import Glyph from './Glyph.svelte';
   import AdminHint from './AdminHint.svelte';
@@ -134,6 +134,8 @@
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN));
   const vis = $derived(rows.slice(start, end));
+  // hàng đang chọn, cho trình đọc màn hình (focus thật ở khung cuộn); chỉ khi hàng đang được vẽ
+  const activeId = $derived(selKey && vis.some((r) => r.key === selKey) ? rowDomId('du', selKey) : undefined);
 
   // ---------- định dạng ----------
   const dtf = $derived(new Intl.DateTimeFormat(i18n.intl, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
@@ -181,6 +183,7 @@
     while (rows[j]?.type === 'note' && j + Math.sign(d) >= 0 && j + Math.sign(d) < rows.length) j += Math.sign(d);
     selKey = rows[j].key;
     ensureVisible(j);
+    if (document.activeElement !== scroller) scroller?.focus({ preventScroll: true });
   }
   function toggleRow(r) {
     if (r.type === 'dir' && r.expandable) du.toggle(r.id);
@@ -188,6 +191,7 @@
   }
   function onKey(e) {
     if (menu) return;
+    if ((e.key === 'Enter' || e.key === 'Delete') && e.target.closest?.('button')) return; // đang ở nút tiêu đề cột: không phải ở hàng
     const r = selKey ? rows[idx(selKey)] : null;
     const page = Math.max(1, Math.floor((viewH - HEAD_H) / ROW_H) - 1);
     switch (e.key) {
@@ -471,8 +475,8 @@
 
     <div class="pt du-table" style="--row-h:{ROW_H}px">
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="pt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={() => (scrollTop = scroller.scrollTop)} onkeydown={onKey} tabindex="0" role="treegrid" aria-label={t('disk.tree.label')} aria-rowcount={rows.length}>
-        <div class="du-head" role="row" style="grid-template-columns:{template}">
+      <div class="pt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={() => (scrollTop = scroller.scrollTop)} onkeydown={onKey} tabindex="0" role="treegrid" aria-label={t('disk.tree.label')} aria-rowcount={rows.length + 1} aria-activedescendant={activeId}>
+        <div class="du-head" role="row" aria-rowindex="1" style="grid-template-columns:{template}">
           {#each COLS as c (c.key)}
             {@const sk = c.sortKey || c.key}
             <button type="button" class="du-th" class:r={c.r} class:sorted={du.sort.key === sk && c.key !== 'pct'} role="columnheader" aria-sort={du.sort.key === sk ? (du.sort.desc ? 'descending' : 'ascending') : 'none'} onclick={() => du.setSort(sk)}>
@@ -482,9 +486,9 @@
         </div>
         <div class="pt-body" style="height:{rows.length * ROW_H}px">
           <div class="dt-window" style="transform:translateY({start * ROW_H}px)">
-            {#each vis as r (r.key)}
+            {#each vis as r, i (r.key)}
               {#if r.type === 'note'}
-                <div class="du-row note" role="row" style="grid-template-columns:{template}">
+                <div class="du-row note" role="row" aria-rowindex={start + i + 2} style="grid-template-columns:{template}">
                   <div class="pc" style="padding-left:{8 + r.depth * 18 + 18}px">{#if r.busy}<span class="spin sm"></span>&nbsp;{/if}<span class:warn-text={r.warn} class="muted">{r.text}</span></div>
                 </div>
               {:else}
@@ -496,8 +500,10 @@
                   class="du-row"
                   class:sel={selKey === r.key}
                   class:root={r.depth === 0}
+                  id={rowDomId('du', r.key)}
                   role="row"
                   tabindex="-1"
+                  aria-rowindex={start + i + 2}
                   aria-selected={selKey === r.key}
                   aria-expanded={r.expandable ? r.open : undefined}
                   aria-level={r.depth + 1}
@@ -508,7 +514,7 @@
                 >
                   <div class="pc name" role="gridcell" style="padding-left:{4 + r.depth * 18}px">
                     {#if r.expandable}
-                      <button type="button" class="exp" tabindex="-1" aria-label={r.open ? t('disk.tree.collapse') : t('disk.tree.expand')} onclick={(e) => { e.stopPropagation(); toggleRow(r); }}><Glyph name={r.open ? 'chevronDown' : 'chevronRight'} size={9} /></button>
+                      <button type="button" class="exp" tabindex="-1" aria-label={r.open ? t('disk.tree.collapse') : t('disk.tree.expand')} onclick={(e) => { e.stopPropagation(); toggleRow(r); scroller?.focus({ preventScroll: true }); }}><Glyph name={r.open ? 'chevronDown' : 'chevronRight'} size={9} /></button>
                     {:else}<span class="exp"></span>{/if}
                     <span class="du-chip" title={t('disk.tree.pct_tip', { pct: fmtPct(pct, 1) })}><i style="width:{pct}%"></i><b>{fmtBytes(size)}</b></span>
                     {#if r.type === 'dir'}
@@ -550,5 +556,5 @@
 </section>
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menuItems} label={t('disk.menu.label')} onpick={pick} onclose={() => { menu = null; scroller?.focus({ preventScroll: true }); }} />
+  <ContextMenu x={menu.x} y={menu.y} items={menuItems} label={t('disk.menu.label')} onpick={pick} onclose={() => (menu = null)} />
 {/if}

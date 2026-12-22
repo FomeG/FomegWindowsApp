@@ -6,6 +6,14 @@
 
   let { x, y, items, onpick, onclose, label = 'Menu' } = $props();
 
+  // Nơi đang có focus lúc mở menu (bảng, nút "…"): đóng menu thì trả focus về đó để bàn phím dùng tiếp được.
+  const opener = document.activeElement;
+  const giveBack = () => opener?.isConnected && opener.focus({ preventScroll: true });
+  // Esc, bấm ra ngoài: chỉ khi chưa ai nhận focus (mục của menu vừa bị gỡ nên focus rơi về body)
+  $effect(() => () => {
+    if (!document.activeElement || document.activeElement === document.body) giveBack();
+  });
+
   let el = $state();
   let subEl = $state();
   let pos = $state({ x: 0, y: 0 });
@@ -47,6 +55,7 @@
 
   function pick(it) {
     if (it.disabled || it.sub) return;
+    giveBack(); // trước khi chạy: hộp hỏi mở từ menu nhớ đúng chỗ quay lại, lệnh nào tự chuyển focus thì vẫn được
     onpick(it.id);
     onclose();
   }
@@ -87,7 +96,8 @@
   }
 </script>
 
-<div class="cm-backdrop" role="presentation" onpointerdown={onclose} oncontextmenu={(e) => { e.preventDefault(); onclose(); }}></div>
+<!-- mousedown + preventDefault: bấm ra ngoài chỉ đóng menu, không kéo focus khỏi bảng -->
+<div class="cm-backdrop" role="presentation" onmousedown={(e) => { e.preventDefault(); onclose(); }} oncontextmenu={(e) => { e.preventDefault(); onclose(); }}></div>
 <div class="cmenu" bind:this={el} role="menu" aria-label={label} tabindex="-1" style="left:{pos.x}px; top:{pos.y}px" onkeydown={(e) => key(e, false)}>
   {#each items as it, i (i)}
     {#if it.sep}

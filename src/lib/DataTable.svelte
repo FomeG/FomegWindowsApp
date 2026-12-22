@@ -12,6 +12,8 @@
   import { untrack } from 'svelte';
   import { setItem } from './storage.js';
   import { t } from './i18n.svelte.js';
+  import { rowDomId } from './format.js';
+  const uid = $props.id();
   let {
     columns,
     rows,
@@ -74,6 +76,8 @@
   const start = $derived(Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN));
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / rowHeight) + OVERSCAN));
   const visible = $derived(rows.slice(start, end));
+  // hàng đang trỏ, cho trình đọc màn hình (focus thật luôn ở khung cuộn); chỉ khi hàng đang được vẽ
+  const activeId = $derived(focusId != null && visible.some((r) => r.id === focusId) ? rowDomId(uid, focusId) : undefined);
   const template = $derived(
     (checks ? `${CHECK_W}px ` : '') +
       columns.map((c, i) => (i === columns.length - 1 ? `minmax(${widths[c.key]}px, 1fr)` : `${widths[c.key]}px`)).join(' ')
@@ -174,9 +178,12 @@
     const j = Math.max(0, Math.min(n - 1, i + delta));
     selectOnly(j);
     ensureVisible(j);
+    if (document.activeElement !== scroller) scroller?.focus({ preventScroll: true });
   }
+  const MOVE_KEYS = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'];
   function tableKey(e) {
-    if (isControl(e.target) && e.target !== scroller) return;
+    // ô, nút trong bảng tự xử lý phím của nó; riêng nút tiêu đề cột thì phím di chuyển đi vào bảng
+    if (isControl(e.target) && !(MOVE_KEYS.includes(e.key) && e.target.closest('.th-btn'))) return;
     const page = Math.max(1, Math.floor((viewH - HEAD_H) / rowHeight) - 1);
     switch (e.key) {
       case 'ArrowDown': e.preventDefault(); move(1); break;
@@ -206,10 +213,12 @@
         }
         break;
       }
-      case 'ContextMenu': {
+      case 'ContextMenu': case 'F10': {
+        if (e.key === 'F10' && !e.shiftKey) break;
         const i = focusId != null ? indexOf(focusId) : -1;
         if (i >= 0 && onmenu && scroller) {
           e.preventDefault();
+          ensureVisible(i);
           const r = scroller.getBoundingClientRect();
           onmenu({ clientX: r.left + 80, clientY: r.top + HEAD_H + i * rowHeight - scroller.scrollTop + rowHeight }, rows[i]);
         }
@@ -271,8 +280,8 @@
 
 <div class="dt" style="--cols:{template}; --row-h:{rowHeight}px; --head-h:{HEAD_H}px">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="dt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={onScroll} onkeydown={tableKey} tabindex="0" role="grid" aria-label={label ?? t('shell.table.label')} aria-rowcount={rows.length + 1} aria-multiselectable={!!selection}>
-    <div class="dt-head" role="row" style="min-width:{minW}px">
+  <div class="dt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={onScroll} onkeydown={tableKey} tabindex="0" role="grid" aria-label={label ?? t('shell.table.label')} aria-rowcount={rows.length + 1} aria-multiselectable={!!selection} aria-activedescendant={activeId}>
+    <div class="dt-head" role="row" aria-rowindex="1" style="min-width:{minW}px">
       {#if checks}
         <div class="th th-check" role="columnheader">
           <input type="checkbox" checked={allSel} indeterminate={someSel} onchange={toggleAll} disabled={!boxRows.length} aria-label={checkLabel ?? t('shell.table.check_all')} title={checkLabel ?? t('shell.table.check_all')} />
@@ -318,9 +327,10 @@
               class="tr"
               class:sel
               class:focus={focusId === row.id}
+              id={rowDomId(uid, row.id)}
               role="row"
               aria-rowindex={idx + 2}
-              aria-selected={selection ? sel : undefined}
+              aria-selected={selection ? sel : focusId === row.id}
               onclick={(e) => rowClick(e, row, idx)}
               ondblclick={(e) => rowDbl(e, row)}
               oncontextmenu={(e) => rowMenu(e, row, idx)}

@@ -95,5 +95,6 @@ async function waitUntilShown() {
   } catch {} // lỗi bất kỳ: vẽ ngay như cũ
 }
 await waitUntilShown();
+if (prefs.zoom !== 100) await api.setZoom(prefs.zoom).catch(() => {}); // trước khi vẽ: không thấy trang đổi cỡ
 const app = mount(App, { target: document.getElementById('app'), props: { startPage } });
 export default app;

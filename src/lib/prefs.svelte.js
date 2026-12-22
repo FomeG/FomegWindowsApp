@@ -30,8 +30,13 @@ function savedTheme() {
   return theme;
 }
 
+/** Cỡ chữ và giao diện (%), cả trang phóng to cùng nhau; gửi cho backend lúc mở app và khi đổi (api.setZoom). */
+export const ZOOMS = [90, 100, 110, 125, 150];
+const savedZoom = () => { const z = load('ui:zoom', 100); return ZOOMS.includes(z) ? z : 100; };
+
 class Prefs {
   theme = $state(savedTheme());
+  zoom = $state(savedZoom());
   collapsed = $state(load('ui:collapsed', false));
   aiOpen = $state(load('ui:aiOpen', false));
   aiWidth = $state(load('ui:aiWidth', 380));

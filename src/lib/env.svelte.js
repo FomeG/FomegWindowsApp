@@ -94,6 +94,9 @@ class EnvStore {
   form = $state({ name: '', scope: 'user', value: '' });
   /** id mục đang gõ dở trong ngăn chi tiết (đừng tải lại danh sách lúc này) */
   editing = $state('');
+  /** ô "Thêm mục" đang gõ dở và biến của nó: đóng ngăn hay chuyển trang không mất */
+  addText = $state('');
+  addFor = '';
   canSystem = $state(true);
   loaded = $state(false);
   loading = $state(false);

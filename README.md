@@ -41,7 +41,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 **Dùng chung ở mọi trang dạng bảng:**
 
 - Ô tìm kiếm (Ctrl+F), tab lọc có số đếm. Cột kéo đổi được độ rộng, bấm tiêu đề cột để sắp xếp.
-- Bấm một dòng để xem chi tiết ở ngăn bên phải. Ctrl / Shift + bấm để chọn nhiều dòng. Chuột phải (hoặc phím Menu) mở menu thao tác.
+- Bấm một dòng để xem chi tiết ở ngăn bên phải. Ctrl / Shift + bấm để chọn nhiều dòng. Chuột phải (hoặc phím Menu, Shift+F10) mở menu thao tác.
 - Không chọn dòng nào thì ngăn bên phải hiện phần tổng quan của trang: con số chính, phân loại, mục nặng nhất.
 - F5 (hoặc Ctrl+R) để làm mới trang đang mở. Thanh trạng thái ở đáy cho chọn chu kỳ cập nhật 0,5 / 1 / 2 / 5 giây hoặc Tạm dừng.
 
@@ -182,7 +182,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 
 Các nhóm cài đặt:
 
-- **Giao diện**: chủ đề Tối / Sáng, ngôn ngữ, thu gọn thanh bên, độ rộng panel trợ lý.
+- **Giao diện**: chủ đề Tối / Sáng, cỡ chữ và giao diện (90–150 %), ngôn ngữ, thu gọn thanh bên, độ rộng panel trợ lý.
 - **Cập nhật & hiệu năng**: chu kỳ cập nhật số liệu, app làm gì khi cửa sổ ẩn, giữ lịch sử hiệu năng bao lâu (15 phút – 6 giờ, kèm RAM ước tính), có tự đo dung lượng thật ở trang Ứng dụng hay không.
 - **Các trang**: nguồn hiện mặc định ở trang Khởi động, hỏi lại trước khi kết thúc tiến trình, ngưỡng "Lâu không dùng", cách dọn thư mục liên quan sau khi gỡ (Chuyển vào Thùng rác hoặc Xoá vĩnh viễn).
 - **Trợ lý AI**: nhà cung cấp, khoá, model, mức suy nghĩ, những gì trợ lý được xem.

@@ -95,6 +95,8 @@ export const updateCancel = () => call('update_cancel');
 export const relaunchAdmin = (page, prefs) => call('relaunch_admin', { page, prefs });
 /** Cửa sổ có quyền Admin: giữ tuỳ chọn giao diện { khoá: chuỗi } cho lần mở sau (bản thường: không làm gì). */
 export const uiPrefsSave = (prefs) => call('ui_prefs_save', { prefs });
+/** Phóng to / thu nhỏ cả giao diện (%, xem ZOOMS trong prefs.svelte.js). Backend không nhớ: main.js gửi lại lúc mở app. */
+export const setZoom = (percent) => call('set_zoom', { percent });
 export const setWatch = (procs) => call('set_watch', { procs });
 
 /** targets = [{ pid, start_ms }] (procRef trong procEnd.js). -> [{ pid, ok, code?, error?, left? }], đọc bằng killOutcome.

@@ -14,7 +14,7 @@
   import { buildRows, heat } from './procview.js';
   import { procRef, isServiceHost, killOutcome } from './procEnd.js';
   import { loadPref, savePref } from './prefs.svelte.js';
-  import { fmtPct, fmtBytes, fmtRate, fmtInt, fmtDuration, copyText, errText } from './format.js';
+  import { fmtPct, fmtBytes, fmtRate, fmtInt, fmtDuration, copyText, errText, rowDomId } from './format.js';
   import Glyph from './Glyph.svelte';
   import SearchBox from './SearchBox.svelte';
   import PausedNote from './PausedNote.svelte';
@@ -136,6 +136,8 @@
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN));
   const vis = $derived(rows.slice(start, end));
+  // hàng đang trỏ, cho trình đọc màn hình (focus thật ở khung cuộn); chỉ khi hàng đang được vẽ
+  const activeId = $derived(focusKey && vis.some((r) => r.key === focusKey) ? rowDomId('pr', focusKey) : undefined);
 
   // icon cho các hàng đang thấy (gộp + debounce trong store)
   $effect(() => {
@@ -319,6 +321,7 @@
     if (j < 0 || j >= n) return;
     selectOnly(rows[j].key);
     ensureVisible(j);
+    if (document.activeElement !== scroller) scroller?.focus({ preventScroll: true });
   }
   function focusedRow() {
     const i = focusKey ? indexOfKey(focusKey) : -1;
@@ -326,6 +329,7 @@
   }
   function tableKey(e) {
     if (menu) return;
+    if ((e.key === 'Enter' || e.key === 'Delete') && e.target.closest?.('button')) return; // đang ở nút tiêu đề cột: không phải ở hàng
     const pageRows = Math.max(1, Math.floor((viewH - HEAD_H) / ROW_H) - 1);
     switch (e.key) {
       case 'ArrowDown': e.preventDefault(); moveFocus(1); break;
@@ -344,7 +348,8 @@
         break;
       }
       case 'Enter': { const r = focusedRow(); if (r) { e.preventDefault(); openDetails(r); } break; }
-      case 'Escape': if (insp.overlay) { e.preventDefault(); insp.closeOverlay(); } else if (sel.size) { e.preventDefault(); sel.clear(); focusKey = null; anchorKey = null; } break;
+      // ngăn phủ đang mở: SplitView đóng ngăn, giữ hàng đang chọn
+      case 'Escape': if (!insp.overlay && sel.size) { e.preventDefault(); sel.clear(); focusKey = null; anchorKey = null; } break;
       case 'Delete': { const tg = selectedRows(); if (tg.length) { e.preventDefault(); killRows(tg, false, e.shiftKey); } break; }
       case 'ContextMenu': case 'F10':
         if (e.key === 'F10' && !e.shiftKey) break;
@@ -380,6 +385,7 @@
     e.preventDefault();
     if (!sel.has(r.key)) selectOnly(r.key);
     else focusKey = r.key;
+    scroller?.focus({ preventScroll: true });
     menu = { x: e.clientX, y: e.clientY, targets: selectedRows() };
   }
   function openMenuAtFocus() {
@@ -389,10 +395,7 @@
     const rect = scroller.getBoundingClientRect();
     menu = { x: rect.left + 60, y: rect.top + HEAD_H + (i * ROW_H - scroller.scrollTop) + ROW_H, targets: selectedRows() };
   }
-  function closeMenu() {
-    menu = null;
-    scroller?.focus({ preventScroll: true });
-  }
+
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const tg = menu.targets;
@@ -587,10 +590,8 @@
     insp.open();
   }
   function closeInsp(overlay) {
-    if (overlay) {
-      insp.closeOverlay();
-      scroller?.focus({ preventScroll: true });
-    } else insp.toggle();
+    if (overlay) insp.closeOverlay();
+    else insp.toggle();
   }
 
   function togglePause() {
@@ -642,7 +643,7 @@
       <button type="button" class="btn sm" aria-haspopup="true" aria-expanded={colMenu} onclick={() => (colMenu = !colMenu)}><Glyph name="list" size={12} /> {t('procs.cols.btn')}</button>
       {#if colMenu}
         <div class="cm-backdrop" role="presentation" onpointerdown={() => (colMenu = false)}></div>
-        <div class="col-pop" role="dialog" aria-label={t('procs.cols.pick')} tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (colMenu = false)}>
+        <div class="col-pop" role="dialog" aria-label={t('procs.cols.pick')} tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') { e.preventDefault(); colMenu = false; } }}>
           {#each COLS as c (c.key)}
             <label class="check"><input type="checkbox" checked={c.key === 'name' || colOn[c.key]} disabled={c.key === 'name'} onchange={() => toggleCol(c.key)} /> {COL_LABELS[c.key]}</label>
           {/each}
@@ -660,8 +661,8 @@
 
   <div class="pt" style="--cols:{template}; --row-h:{ROW_H}px; --head-h:{HEAD_H}px">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="pt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={onScroll} onkeydown={tableKey} tabindex="0" role="treegrid" aria-label={t('procs.table.label')} aria-rowcount={rows.length + 1} aria-multiselectable="true">
-      <div class="pt-head" role="row" style="min-width:{minW}px">
+    <div class="pt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={onScroll} onkeydown={tableKey} tabindex="0" role="treegrid" aria-label={t('procs.table.label')} aria-rowcount={rows.length + 1} aria-multiselectable="true" aria-activedescendant={activeId}>
+      <div class="pt-head" role="row" aria-rowindex="1" style="min-width:{minW}px">
         {#each cols as c (c.key)}
           <div class="pth" class:r={c.align === 'r'} class:sorted={sort.key === c.key} role="columnheader" aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : 'none'}>
             <button type="button" class="pth-btn" onclick={() => onsort(c.key)} title={t('procs.col.sort_by', { col: COL_LABELS[c.key] })}>
@@ -684,9 +685,9 @@
       {:else}
         <div class="pt-body" style="height:{rows.length * ROW_H}px; min-width:{minW}px">
           <div class="dt-window" style="transform:translateY({start * ROW_H}px)">
-            {#each vis as r (r.key)}
+            {#each vis as r, i (r.key)}
               {#if r.type === 'section'}
-                <div class="ptr sec" role="row"><div class="sec-label" role="gridcell">{r.label}</div></div>
+                <div class="ptr sec" role="row" aria-rowindex={start + i + 2}><div class="sec-label" role="gridcell">{r.label}</div></div>
               {:else}
                 {@const icon = (procs.iconV, r.exe ? procs.icons.get(r.exe) : null)}
                 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -696,8 +697,10 @@
                   class:focus={focusKey === r.key}
                   class:dim={r.dim}
                   class:grp={r.type === 'group'}
+                  id={rowDomId('pr', r.key)}
                   role="row"
                   tabindex="-1"
+                  aria-rowindex={start + i + 2}
                   aria-selected={sel.has(r.key)}
                   aria-expanded={r.expandable ? r.expanded : undefined}
                   aria-level={r.depth + 1}
@@ -709,7 +712,7 @@
                     {#if c.key === 'name'}
                       <div class="pc name" role="gridcell" style="padding-left:{6 + (mode === 'tree' ? r.depth * 16 : Math.max(0, r.depth - 1) * 22)}px">
                         {#if r.expandable}
-                          <button type="button" class="exp" tabindex="-1" aria-label={r.expanded ? t('procs.collapse') : t('procs.expand')} onclick={(e) => { e.stopPropagation(); toggleExpand(r); }}>
+                          <button type="button" class="exp" tabindex="-1" aria-label={r.expanded ? t('procs.collapse') : t('procs.expand')} onclick={(e) => { e.stopPropagation(); toggleExpand(r); scroller?.focus({ preventScroll: true }); }}>
                             <Glyph name={r.expanded ? 'chevronDown' : 'chevronRight'} size={9} />
                           </button>
                         {:else}
@@ -741,5 +744,5 @@
 </SplitView>
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menuItems} label={t('procs.menu.label')} onpick={pickMenu} onclose={closeMenu} />
+  <ContextMenu x={menu.x} y={menu.y} items={menuItems} label={t('procs.menu.label')} onpick={pickMenu} onclose={() => (menu = null)} />
 {/if}

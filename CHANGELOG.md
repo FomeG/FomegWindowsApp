@@ -19,6 +19,9 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **AI assistant conversations survive closing the app (on by default).** Reopen the app and the assistant panel, and the conversation you were in is back, with the assistant still remembering what was said. The "Saved conversations" button at the top of the panel lists the 20 most recent to reopen or delete. Conversations are stored encrypted on this PC (DPAPI), and the app tells you right away if one cannot be saved; turn this off in Settings → AI assistant → "Keep conversations when the app closes", which also deletes the saved ones.
 - **Measure a single folder again on the Disk page.** Right-click a folder → "Measure this folder again" to update its numbers without rescanning the drive, or to finish what was left when you pressed Stop.
 - **Choose whether command lines go to the assistant.** Settings → AI assistant has a new switch, "Send command lines": when it is off, the assistant and the MCP server only send the program path of processes, startup items and services. The descriptions there also name each kind of data that is sent.
+- **Text size.** Settings → Appearance → **Text and interface size** makes everything in the app larger or smaller, from 90 % to 150 %. The app remembers it for the next start.
+- **Support for Windows contrast themes.** The selected row, switches, the open tab, size bars and the keyboard position now stay visible when a contrast theme is on. They used to disappear.
+- **Tables work with screen readers.** The current row is reported to the screen reader as you press the arrow keys, and the app also says when the assistant has answered. Shift+F10 opens the row’s right-click menu, in tables that have one.
 
 ### Changed
 
@@ -41,6 +44,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The Users folder is scanned through the file table with administrator rights.** Scanning `C:\Users`, your own profile or a folder with very many files on the Disk page now also reads the file table directly, as for a whole drive, with a progress bar.
 - **Questions to Claude cost less.** The assistant turns on caching for the whole conversation: what was already sent in earlier questions and look-up steps is billed at the cache price, much lower than sending it again. The token count below an answer shows the total and how much came from the cache.
 - **AI apps know that the MCP tools are read-only.** The MCP server now says so for each tool, so apps that ask for permission based on it may ask less often.
+- **Faint text and switches that are off are easier to see** in both the dark and the light theme.
 
 ### Fixed
 
@@ -144,6 +148,9 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **F5 and Ctrl+R refresh every page that has a refresh button.** They did nothing on Ports, Disk and Cleanup, and re-read the wrong list on the Leftovers tab.
 - **"Later" in the update popup no longer hides newer versions too.** The app reminds you after a day, or at once when an even newer version is out. "Skip this version" also skips only that version.
 - **Ctrl+F and F3 no longer open the browser’s find bar on pages with tables.** It saw only the rows currently on screen, so it often found nothing. The app also stopped saving and suggesting what was typed into settings fields.
+- **The keyboard keeps working after a right-click menu closes.** On Apps, Cleanup, Environment variables and Ports, the arrow keys, Space and Enter did nothing until you clicked the table again.
+- **Esc closes the details pane that lies over the table.** Its button said "Close (Esc)", but the key did nothing on Cleanup, Apps and Environment variables. An entry half typed into the add box of Environment variables is no longer lost when the pane closes.
+- **Enter and Delete on a column header no longer act on the selected row.** On Processes and Disk, Enter opened the details instead of sorting and Delete opened the question to end or delete.
 
 ### Security
 

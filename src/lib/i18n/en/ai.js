@@ -11,6 +11,7 @@ export default {
   'ai.effort.max': 'Max',
   'ai.saved': 'Saved',
   'ai.no_model': 'No model selected',
+  'ai.answered': 'The assistant has answered.',
   'ai.stopped': 'Stopped.',
   'ai.cut.length': 'The answer was cut off at the maximum length.',
   'ai.cut.context': 'The conversation is too long for this model, so the answer was cut off. Start a new conversation.',
