@@ -270,7 +270,7 @@ fn uninstall_command(k: &RegKey, key: &str) -> (String, bool) {
     }
     if msi {
         // "MsiExec.exe /I{…}" (mở trình sửa) -> /X (gỡ)
-        if let Some(i) = raw.to_lowercase().find("/i{") {
+        if let Some(i) = raw.to_ascii_lowercase().find("/i{") {
             let mut c = raw.clone();
             c.replace_range(i..i + 2, "/X");
             return (c, true);
@@ -383,7 +383,7 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Some(Ok(v)) = s.get(i + 1..i + 3).map(|h| u8::from_str_radix(h, 16)) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -886,7 +886,7 @@ fn split_command(cmd: &str) -> (String, String) {
             return (rest[..e].to_owned(), rest[e + 1..].trim().to_owned());
         }
     }
-    if let Some(i) = c.to_lowercase().find(".exe") {
+    if let Some(i) = c.to_ascii_lowercase().find(".exe") {
         return (c[..i + 4].to_owned(), c[i + 4..].trim().to_owned());
     }
     match c.split_once(' ') {
@@ -1065,6 +1065,10 @@ mod tests {
         assert_eq!(split_command(r#""C:\a b\u.exe" /S"#), (r"C:\a b\u.exe".to_owned(), "/S".to_owned()));
         assert_eq!(split_command(r"C:\a b\u.exe /S"), (r"C:\a b\u.exe".to_owned(), "/S".to_owned()));
         assert_eq!(percent_decode("C:/Program%20Files/x"), "C:/Program Files/x");
+        // İ dài thêm một byte khi viết thường: vị trí tìm được phải đúng trên chuỗi gốc
+        assert_eq!(split_command(r"C:\İİ\u.exe"), (r"C:\İİ\u.exe".to_owned(), String::new()));
+        assert_eq!(split_command(r"C:\İİ\u.exe /S"), (r"C:\İİ\u.exe".to_owned(), "/S".to_owned()));
+        assert_eq!(percent_decode("C:/%ệ/%C4%90/%"), "C:/%ệ/Đ/%");
     }
 
     /// Danh sách thật trên máy này (chỉ đọc) + đo vài thư mục.

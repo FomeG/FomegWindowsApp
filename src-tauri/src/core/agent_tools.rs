@@ -19,6 +19,7 @@ use super::du::{self, sz};
 use super::gpu::{GpuMetrics, GpuSampler};
 use super::metrics::{Metrics, MetricsSampler};
 use super::procs::{ProcRow, ProcSampler, ProcStatic};
+use super::util::ellipsis;
 use super::{ports, scan, Item, ScanResult};
 
 /// Trần độ dài một kết quả (ký tự).
@@ -500,7 +501,7 @@ impl<'a> Toolbox<'a> {
         let u = crate::core::usage::get();
         let mut s = format!("{} mục khởi động ({on} đang bật){}. Cột: tên · bật/tắt · nguồn · nhà phát hành · lệnh · chạy lần cuối (Windows ghi nhận)\n", list.len(), if ms { "" } else { ", không tính mục của Microsoft" });
         for x in list.iter().take(120) {
-            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}", x.name, if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), if cmd { redact(&x.command) } else { x.file_path.clone() }, last_run(&u, &x.file_path));
+            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), ellipsis(&if cmd { redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
         }
         Ok(s)
     }

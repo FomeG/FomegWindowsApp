@@ -1,0 +1,4 @@
+disallowed-methods = [
+  # winreg ghi tràn bộ đệm khi tên giá trị dài hơn 2.047 ký tự
+  { path = "winreg::RegKey::enum_values", reason = "dùng core::util::reg_values / reg_values_full" },
+]
