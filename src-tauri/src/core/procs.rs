@@ -442,7 +442,7 @@ impl Details {
     }
 }
 
-fn account_name(sid: PSID) -> String {
+pub(super) fn account_name(sid: PSID) -> String {
     let mut name = [0u16; 256];
     let mut domain = [0u16; 256];
     let mut name_len = name.len() as u32;

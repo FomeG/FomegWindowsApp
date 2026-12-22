@@ -460,10 +460,11 @@ export function createMockBackend() {
   let scans = 0;
   const settings = {
     restart_apps: true,
-    // ?noadmin = mở bằng quyền thường, ?portable = app nằm ngoài Program Files
+    // ?noadmin = mở bằng quyền thường, ?portable = app nằm ngoài Program Files, ?otheruser = UAC nhập mật khẩu của Admin khác
     is_admin: !/[?&]noadmin\b/.test(location.search),
     admin_session: !/[?&]noadmin\b/.test(location.search),
     exe_protected: !/[?&]portable\b/.test(location.search),
+    other_user: /[?&]otheruser\b/.test(location.search) ? { running: 'QuanTri', signed_in: 'Lan' } : null,
     log_path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\log.txt',
     log_dir: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app',
     log_dir_custom: false,
@@ -848,7 +849,8 @@ export function createMockBackend() {
     found('C:\\LDPlayer\\LDPlayer9', 'Thư mục cài đặt cũ', 'LDPlayer 9', 'Thư mục cài đặt vẫn còn sau khi gỡ (đã gỡ 02/11/2026)', 3.1 * GB),
     found(`${LA}\\XuanZhi9`, 'AppData\\Local', 'LDPlayer 9', 'Trong thư mục của nhà phát hành XUANZHI (đã gỡ 02/11/2026)', 240 * MB, { sure: false }),
     found(`${LA}\\Packages\\Clipchamp.Clipchamp_yxz26nhyzhsrt`, 'Dữ liệu app Store', 'Clipchamp.Clipchamp', 'Dữ liệu của app Store không còn cài cho tài khoản này', 310 * MB),
-    { ...found(`${PF}\\WindowsApps\\Microsoft.MinecraftUWP_1.21.4401.0_x64__8wekyb3d8bbwe`, 'WindowsApps', 'Microsoft.MinecraftUWP', 'Chỉ còn cài cho tài khoản khác (hoặc tài khoản đã xoá) – gỡ sẽ gỡ cho mọi tài khoản', 1.1 * GB, { sure: false }), kind: 'package', package: 'Microsoft.MinecraftUWP_1.21.4401.0_x64__8wekyb3d8bbwe' },
+    { ...found(`${PF}\\WindowsApps\\Microsoft.MinecraftUWP_1.21.4401.0_x64__8wekyb3d8bbwe`, 'WindowsApps', 'Microsoft.MinecraftUWP', 'Không còn tài khoản nào dùng (ví dụ tài khoản đã xoá) – gỡ sẽ gỡ cho mọi tài khoản', 1.1 * GB, { sure: false }), kind: 'package', package: 'Microsoft.MinecraftUWP_1.21.4401.0_x64__8wekyb3d8bbwe' },
+    { ...found(`${PF}\\WindowsApps\\SpotifyAB.SpotifyMusic_1.248.483.0_x64__zpdnekdrzrea0`, 'WindowsApps', 'SpotifyAB.SpotifyMusic', 'Vẫn đang cài cho Lan – muốn gỡ thì đăng nhập tài khoản đó', 320 * MB, { sure: false }), kind: 'info' },
     { ...found(`${PF}\\WindowsApps\\Microsoft.GamingApp_2409.1001.6.0_x64__8wekyb3d8bbwe`, 'WindowsApps', 'Microsoft.GamingApp', 'Bản cũ của app đang dùng – Windows tự dọn sau khi app khởi động lại', 180 * MB, { sure: false }), kind: 'info' },
   ];
   handlers.leftovers_scan = async () => { await sleep(1400); return { items: clone(leftList), took_ms: 1380, removed_known: 4, windowsapps_error: null, incomplete: false }; };

@@ -169,9 +169,9 @@ impl<'a> Toolbox<'a> {
                 }
             })),
             tool("app_folders", "Folders that belong to ONE installed app (install folder + data folders in AppData, ProgramData, Program Files, profile dot-folders found by the app's name / exe / publisher), measured, with folders also used by another installed app marked shared. Use it before advising to uninstall, or to say what stays after uninstalling.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Part of the app name as listed by installed_apps" } }, "required": ["name"] })),
-            tool("leftovers", "What uninstalled apps left behind: folders of apps that were removed (the app remembers apps it saw before), data of Store apps that are no longer installed, and WindowsApps folders no longer used by this account (packages of other accounts, old versions, orphans – those are only reported). Measured sizes. Folders can be proposed for deletion in an `xoa` block. Takes up to ~15 s.", none()),
+            tool("leftovers", "What uninstalled apps left behind: folders of apps that were removed (the app remembers apps it saw before), data of Store apps that are no longer installed, and WindowsApps folders no longer used by this account (packages other accounts still use, packages no account uses any more, old versions, orphans – those are only reported). Measured sizes. Folders can be proposed for deletion in an `xoa` block. Takes up to ~15 s.", none()),
             tool("environment_variables", "Windows environment variables of the user and of the system, read from the registry like the Environment Variables dialog: raw value (with %VAR% unexpanded) and its expansion, REG_EXPAND_SZ, list variables (Path, PSModulePath, PATHEXT…) split into entries marked missing folder / duplicate / already in the system variable, effective PATH length. Only values that are clearly harmless (paths, numbers, a few well-known variables) are shown; every other value is hidden as •••• because it may be a secret – hidden does not mean broken, and never ask for it. Changes are proposed in a `bien_moi_truong` block, never made by you.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Only variables whose name contains this (e.g. path)" } } })),
-            tool("app_info", "This app: version, running as administrator or not, update interval, performance history length, and whether it starts with Windows (its entry in the Run registry key).", none()),
+            tool("app_info", "This app: version, running as administrator or not, update interval, performance history length, whether it runs under another account than the one signed in to Windows (then per-user data is that account's), and whether it starts with Windows (its entry in the Run registry key).", none()),
         ]
     }
 
@@ -224,7 +224,10 @@ impl<'a> Toolbox<'a> {
             "app_info" => {
                 let base = self.app.map(|a| a.app_info()).unwrap_or_else(|| format!("Vietnamese's Ultimate W App {} (MCP, app chưa mở) · Admin: {}", env!("CARGO_PKG_VERSION"), yes(crate::is_elevated())));
                 // một chỗ cho trợ lý trong app, MCP qua pipe và MCP chạy riêng (AppData::app_info còn trả lời `ping`, phải rẻ)
-                Ok(format!("{base} · chạy cùng Windows: {}", crate::core::autostart::summary()))
+                let other = crate::core::elevate::other_user()
+                    .map(|o| format!(" · app chạy bằng tài khoản {}, người đang đăng nhập Windows là {}: mục khởi động, biến người dùng, ứng dụng và thư mục người dùng mà app đọc được là của {}", o.running, o.signed_in, o.running))
+                    .unwrap_or_default();
+                Ok(format!("{base} · chạy cùng Windows: {}{other}", crate::core::autostart::summary()))
             }
             _ => Err(format!("Không có tool `{name}`.")),
         }?;

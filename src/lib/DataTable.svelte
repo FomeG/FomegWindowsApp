@@ -28,6 +28,7 @@
     checked = null, // Set id đang tích – cột tích riêng (chỉ khi không có `selection`)
     oncheck, // (ids, on) – tích / bỏ tích các hàng (đã lọc theo canCheck)
     canCheck = () => true, // (row) -> hàng này tích được không
+    canCheckAll = canCheck, // (row) -> ô đầu bảng có tích hàng này không (bỏ tích thì luôn bỏ hết)
     checkLabel,
     rowHeight = 32,
     label,
@@ -80,7 +81,7 @@
   const minW = $derived((checks ? CHECK_W : 0) + columns.reduce((a, c) => a + widths[c.key], 0));
 
   // ô "chọn tất cả" (các hàng đang hiện theo bộ lọc)
-  const boxRows = $derived(selection ? rows : rows.filter(checkable));
+  const boxRows = $derived(selection ? rows : rows.filter((r) => checkable(r) && canCheckAll(r)));
   const selCount = $derived.by(() => {
     if (!(selection ?? checked)?.size) return 0;
     let n = 0;
@@ -91,7 +92,7 @@
   const someSel = $derived(selCount > 0 && !allSel);
 
   function toggleAll() {
-    setBoxes(boxRows, !allSel);
+    setBoxes(allSel ? rows : boxRows, !allSel);
   }
   function setRange(idx, on) {
     const [a, b] = anchor < idx ? [anchor, idx] : [idx, anchor];

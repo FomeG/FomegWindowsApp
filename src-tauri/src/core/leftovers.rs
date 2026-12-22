@@ -8,7 +8,7 @@
 //! - `related(app)`: cho popup gỡ cài đặt và ngăn chi tiết.
 //! - `scan()`: phần còn sót của các app ĐÃ GỠ (app tự nhớ danh sách app thấy lần trước, `apps_seen.json`; app biến mất
 //!   -> ghi vào `apps_removed.json`), dữ liệu app Store mồ côi (`AppData\Local\Packages\<family>` không còn gói), và các
-//!   thư mục trong WindowsApps không còn thuộc tài khoản này (gói của tài khoản khác: gỡ qua PackageManager; mồ côi /
+//!   thư mục trong WindowsApps không còn thuộc tài khoản này (gói không còn ai dùng: gỡ qua PackageManager; gói tài khoản khác đang dùng, mồ côi /
 //!   bản cũ: chỉ báo, Windows tự dọn – không xoá tay thư mục do TrustedInstaller giữ).
 //!
 //! Chỉ đọc. Xoá thư mục đi qua `du_delete_paths` (Thùng rác hoặc vĩnh viễn theo lựa chọn của người dùng, chặn thư mục
@@ -865,6 +865,42 @@ fn all_packages() -> Result<(HashSet<String>, HashSet<String>), String> {
     Ok((full, prov))
 }
 
+/// Tài khoản còn dùng một gói (cần quyền Admin): đang cài cho họ và hồ sơ của họ còn trên máy. Gói chỉ nằm sẵn (staged)
+/// thuộc về SYSTEM nên không tính.
+fn package_users(full: &str) -> Result<Vec<String>, String> {
+    use windows::core::HSTRING;
+    use windows::Management::Deployment::{PackageInstallState, PackageManager};
+    let read = || {
+        let mut sids = Vec::new();
+        for u in PackageManager::new()?.FindUsers(&HSTRING::from(full))? {
+            if !matches!(u.InstallState()?, PackageInstallState::NotInstalled | PackageInstallState::Staged) {
+                sids.push(u.UserSecurityId()?.to_string());
+            }
+        }
+        Ok(sids)
+    };
+    let sids: Vec<String> = read().map_err(|e: windows::core::Error| util::win_err(&e))?;
+    Ok(sids.iter().filter(|s| has_profile(s)).map(|s| util::sid_account(s)).collect())
+}
+
+/// Tài khoản người dùng (không phải SYSTEM / dịch vụ) còn hồ sơ trên máy. Không đọc được danh sách hồ sơ thì coi như còn.
+fn has_profile(sid: &str) -> bool {
+    if !sid.starts_with("S-1-5-21-") && !sid.starts_with("S-1-12-1-") {
+        return false;
+    }
+    let list = RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList", KEY_READ);
+    list.map_or(true, |k| !matches!(k.open_subkey_with_flags(sid, KEY_READ), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+}
+
+/// Loại dòng và lý do của một gói còn trên máy mà tài khoản này không cài. Chỉ gói không còn ai dùng mới gỡ được.
+fn package_row(users: Result<Vec<String>, String>) -> (&'static str, String) {
+    match users {
+        Ok(u) if u.is_empty() => ("package", tr!("leftovers.reason.wa_no_user")),
+        Ok(u) => ("info", tr!("leftovers.reason.wa_used_by", users = u.join(", "))),
+        Err(e) => ("info", tr!("leftovers.reason.wa_unknown_users", e = e)),
+    }
+}
+
 /// Thư mục cài đặt cũ của một app đã gỡ, nếu còn và không app đang cài nào ở trong đó. Thư mục chung (Documents,
 /// AppData, Programs…) không bao giờ liệt kê.
 fn old_install(id: &Ident, owners: &Owners) -> Option<Found> {
@@ -941,16 +977,16 @@ pub fn scan() -> ScanOut {
                         }
                         let owner = name.split('_').next().unwrap_or(&name).to_owned();
                         let (kind, reason) = if all.contains(&l) {
-                            ("package", "leftovers.reason.wa_other_users")
+                            package_row(package_users(&name))
                         } else if prov.contains(&fam) {
-                            ("info", "leftovers.reason.wa_provisioned")
+                            ("info", tr!("leftovers.reason.wa_provisioned"))
                         } else if mine_fam.contains(&fam) {
-                            ("info", "leftovers.reason.wa_old_version")
+                            ("info", tr!("leftovers.reason.wa_old_version"))
                         } else {
-                            ("info", "leftovers.reason.wa_orphan")
+                            ("info", tr!("leftovers.reason.wa_orphan"))
                         };
                         let package = (kind == "package").then(|| name.clone());
-                        out.push(Found { path, package, kind, area: "WindowsApps".into(), owner, reason: tr!(reason), ..Default::default() });
+                        out.push(Found { path, package, kind, area: "WindowsApps".into(), owner, reason, ..Default::default() });
                     });
                 }
                 Err(e) => wa_error = Some(e),
@@ -1058,7 +1094,8 @@ fn date(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).map(|t| t.format("%d/%m/%Y").to_string()).unwrap_or_else(|| "?".into())
 }
 
-/// Gỡ gói chỉ còn ở tài khoản khác (cho mọi tài khoản). Chỉ nhận gói KHÔNG cài cho tài khoản này.
+/// Gỡ gói không còn tài khoản nào dùng (cho mọi tài khoản). Xem lại ngay trước khi gỡ: không nhận gói đang cài cho tài khoản
+/// này hay tài khoản khác, và gói không xem được ai đang dùng.
 pub fn remove_packages(names: &[String]) -> Vec<(String, Result<(), String>)> {
     use windows::core::HSTRING;
     use windows::Management::Deployment::{PackageManager, RemovalOptions};
@@ -1076,6 +1113,8 @@ pub fn remove_packages(names: &[String]) -> Vec<(String, Result<(), String>)> {
                 Err(tr!("leftovers.err.package_mine"))
             } else if !all.contains(&l) {
                 Err(tr!("leftovers.err.package_gone"))
+            } else if let ("info", why) = package_row(package_users(n)) {
+                Err(why)
             } else {
                 PackageManager::new()
                     .and_then(|pm| pm.RemovePackageWithOptionsAsync(&HSTRING::from(n.as_str()), RemovalOptions::RemoveForAllUsers))
@@ -1126,6 +1165,16 @@ pub fn ai_report(scan: &ScanOut) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packages_in_use_are_report_only() {
+        assert_eq!(package_row(Ok(vec![])).0, "package");
+        let (kind, why) = package_row(Ok(vec!["Lan".into(), "Minh".into()]));
+        assert!(kind == "info" && why.contains("Lan, Minh"), "{why}");
+        assert_eq!(package_row(Err("x".into())).0, "info", "không xem được thì không cho gỡ");
+        assert!(has_profile(&util::current_user_sid().unwrap()) || util::current_user_sid().unwrap() == "S-1-5-18");
+        assert!(!has_profile("S-1-5-18") && !has_profile("S-1-5-21-1-2-3-4"), "SYSTEM, tài khoản đã xoá");
+    }
 
     #[test]
     fn keys_and_matching() {

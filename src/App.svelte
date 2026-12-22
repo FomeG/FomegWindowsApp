@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { store } from './lib/store.svelte.js';
+  import Glyph from './lib/Glyph.svelte';
   import { sys } from './lib/sys.svelte.js';
   import { prefs } from './lib/prefs.svelte.js';
   import { ai } from './lib/ai.svelte.js';
@@ -103,6 +104,9 @@
   <main class="main">
     {#if !isTauri}
       <div class="banner info">{t('shell.banner.mock')}</div>
+    {/if}
+    {#if store.settings.other_user}
+      <div class="banner warn" role="status"><Glyph name="warning" size={13} /> <span>{t('shell.banner.other_user', store.settings.other_user)}</span></div>
     {/if}
     <div class="content">
       {#if shown === 'dashboard'}

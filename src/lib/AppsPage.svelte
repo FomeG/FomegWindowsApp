@@ -347,6 +347,7 @@
         checked={apps.leftChosen}
         oncheck={(ids, on) => { for (const id of ids) on ? apps.leftChosen.add(id) : apps.leftChosen.delete(id); }}
         canCheck={(f) => !apps.leftBusy && f.kind !== 'info'}
+        canCheckAll={(f) => f.kind === 'folder'}
         checkLabel={t('apps.left.check_all')}
         onopen={() => insp.open()}
         onmenu={leftMenu}

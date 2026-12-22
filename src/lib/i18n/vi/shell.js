@@ -12,6 +12,8 @@ export default {
   // App
   'shell.banner.mock': 'Chế độ xem thử trong trình duyệt – dữ liệu giả lập, không thay đổi gì trên máy.',
 
+  'shell.banner.other_user': 'App đang chạy bằng tài khoản {running}, không phải tài khoản đang đăng nhập Windows ({signed_in}). Mục khởi động, biến môi trường, ứng dụng và thư mục riêng của người dùng trong app đều là của {running}.',
+
   // Sidebar
   'shell.nav.label': 'Điều hướng',
   'shell.brand.sub': 'GIÁM SÁT HỆ THỐNG',

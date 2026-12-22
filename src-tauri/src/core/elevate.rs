@@ -161,11 +161,28 @@ pub fn exe_protected() -> bool {
 /// App đang chạy bằng tài khoản khác với chủ của Explorer (UAC nhập mật khẩu của một Admin khác). Không đọc được thì coi
 /// như cùng tài khoản (shell khác Explorer / chưa có Explorer).
 pub fn shell_user_differs() -> bool {
-    let Some(pid) = super::proc_actions::shell_pid() else { return false };
-    match (util::process_user_sid(pid), util::current_user_sid()) {
-        (Some(shell), Ok(me)) => !shell.eq_ignore_ascii_case(&me),
-        _ => false,
-    }
+    differing_sids().is_some()
+}
+
+/// (SID của app, SID của chủ Explorer) khi hai tài khoản khác nhau.
+fn differing_sids() -> Option<(String, String)> {
+    let shell = util::process_user_sid(super::proc_actions::shell_pid()?)?;
+    let me = util::current_user_sid().ok()?;
+    (!shell.eq_ignore_ascii_case(&me)).then_some((me, shell))
+}
+
+/// Hai tài khoản khi app chạy bằng tài khoản khác với người đang đăng nhập: giao diện báo dữ liệu đang hiện là của ai.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct OtherUser {
+    /// tài khoản app đang chạy: mục khởi động, biến người dùng, ứng dụng, thư mục dọn dẹp là của tài khoản này
+    pub running: String,
+    /// tài khoản đang đăng nhập Windows
+    pub signed_in: String,
+}
+
+/// Tra tên tài khoản có thể hỏi máy chủ miền: gọi trên luồng nền.
+pub fn other_user() -> Option<OtherUser> {
+    differing_sids().map(|(me, shell)| OtherUser { running: util::sid_account(&me), signed_in: util::sid_account(&shell) })
 }
 
 #[cfg(test)]
@@ -173,6 +190,14 @@ mod tests {
     use super::*;
 
     const EXE: &str = r"C:\Program Files\Vietnamese’s Ultimate W App\fomeg-windows-app.exe";
+
+    #[test]
+    fn account_names_come_from_the_sid() {
+        assert_eq!(util::sid_account("không phải SID"), "không phải SID");
+        assert_eq!(util::sid_account("S-1-5-21-1-2-3-4"), "S-1-5-21-1-2-3-4", "tài khoản đã xoá: còn mỗi SID");
+        let me = util::current_user_sid().unwrap();
+        assert_ne!(util::sid_account(&me), me);
+    }
 
     #[test]
     fn page_names_are_short_lowercase_words() {

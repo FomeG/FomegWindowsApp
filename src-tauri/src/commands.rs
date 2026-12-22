@@ -327,6 +327,8 @@ pub struct Settings {
     admin_session: bool,
     /// exe nằm trong Program Files (chỉ Admin thay được); không thì giao diện nhắc trước khi mở lại bằng quyền Admin
     exe_protected: bool,
+    /// app chạy bằng tài khoản khác với người đang đăng nhập Windows (UAC nhập mật khẩu của Admin khác)
+    other_user: Option<elevate::OtherUser>,
     log_path: String,
     /// thư mục chứa log.txt
     log_dir: String,
@@ -348,6 +350,7 @@ fn read_settings() -> Settings {
         is_admin: crate::is_elevated(),
         admin_session: elevate::is_session(),
         exe_protected: elevate::exe_protected(),
+        other_user: elevate::other_user(),
         log_path: s(util::log_path()),
         log_dir: s(util::log_dir()),
         log_dir_custom: util::log_dir_is_custom(),

@@ -102,9 +102,15 @@ leftovers.reason.orphan_store_data:
 leftovers.reason.wa_deleted:
   vi: 'Gói đã gỡ, đang chờ Windows xoá (thường sau khi khởi động lại)'
   en: 'Removed package waiting for Windows to delete it (usually after a restart)'
-leftovers.reason.wa_other_users:
-  vi: 'Chỉ còn cài cho tài khoản khác (hoặc tài khoản đã xoá) – gỡ sẽ gỡ cho mọi tài khoản'
-  en: 'Installed only for other (or deleted) accounts – removing it removes it for all accounts'
+leftovers.reason.wa_no_user:
+  vi: 'Không còn tài khoản nào dùng (ví dụ tài khoản đã xoá) – gỡ sẽ gỡ cho mọi tài khoản'
+  en: 'No account uses it any more (for example, the account was deleted) – removing it removes it for all accounts'
+leftovers.reason.wa_used_by:
+  vi: 'Vẫn đang cài cho %{users} – muốn gỡ thì đăng nhập tài khoản đó'
+  en: 'Still installed for %{users} – sign in to that account to uninstall it'
+leftovers.reason.wa_unknown_users:
+  vi: 'Không xem được tài khoản nào đang dùng gói này nên app không gỡ (%{e})'
+  en: 'Could not check which accounts use this package, so the app does not remove it (%{e})'
 leftovers.reason.wa_provisioned:
   vi: 'Cài sẵn cho tài khoản mới (provisioned) – để Windows quản lý'
   en: 'Preinstalled for new accounts (provisioned) – leave it to Windows'

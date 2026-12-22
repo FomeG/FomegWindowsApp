@@ -91,7 +91,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
   - App chạy đúng trình gỡ của ứng dụng (gói MSI thì dùng `MsiExec /X`) và theo dõi tới khi gỡ xong thật.
   - Popup gỡ liệt kê thư mục liên quan (AppData, ProgramData…) để bạn tích chọn. Các thư mục này chỉ được dọn khi ứng dụng đã gỡ xong: mặc định vào Thùng rác, hoặc xoá vĩnh viễn nếu bạn tích ô "Xoá vĩnh viễn (không qua Thùng rác)". Ô này lấy giá trị đầu từ **Cài đặt → Các trang → Dọn thư mục liên quan sau khi gỡ** và đổi được cho từng lần.
   - Thư mục mà ứng dụng khác cũng dùng không bao giờ được chọn sẵn. Thư mục cài đặt mà ứng dụng khai là thư mục chung (AppData, Program Files, Documents…) hoặc có ứng dụng khác cài bên trong (vd. thư viện game) không tích được.
-- Tab **Còn sót lại** cho thấy thư mục của ứng dụng đã gỡ, dữ liệu app Store không còn app đi kèm, và gói Store của tài khoản khác. Nút **Dọn** hỏi lại trước, với cùng ô "Xoá vĩnh viễn" như popup gỡ (gói Store luôn do Windows gỡ).
+- Tab **Còn sót lại** cho thấy thư mục của ứng dụng đã gỡ, dữ liệu app Store không còn app đi kèm, và gói Store không còn tài khoản nào dùng (gói tài khoản khác đang dùng thì chỉ hiện để biết). Nút **Dọn** hỏi lại trước, với cùng ô "Xoá vĩnh viễn" như popup gỡ (gói Store luôn do Windows gỡ).
 
 <!-- ảnh: screenshots/ung-dung.png – trang Ứng dụng với cột Dung lượng / Dùng lần cuối, menu "…" đang mở -->
 <!-- ảnh: screenshots/go-cai-dat.png – popup Gỡ cài đặt với danh sách thư mục liên quan -->

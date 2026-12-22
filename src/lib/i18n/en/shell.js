@@ -9,6 +9,7 @@ export default {
   'shell.chart': 'Chart',
 
   'shell.banner.mock': 'Browser preview – simulated data, nothing on this PC is changed.',
+  'shell.banner.other_user': 'The app runs as {running}, not as the account signed in to Windows ({signed_in}). Startup items, environment variables, apps and personal folders shown here belong to {running}.',
 
   'shell.nav.label': 'Navigation',
   'shell.brand.sub': 'SYSTEM MONITOR',

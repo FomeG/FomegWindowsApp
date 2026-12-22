@@ -96,7 +96,7 @@ The app runs with normal rights (`asInvoker`). This starts its own exe with `She
 Sync command (reads flags and the command line). `main.js` subscribes to `tray` first, then calls it before mounting the UI. While `hidden`, it only re-sends `set_idle_interval` (when not 5000), `set_history_len` (when not 1 h) and `set_close_to_tray`, then mounts on the first `tray` `{ hidden: false }` (tray icon, tray menu, or the app started again). An app started with Windows therefore draws and scans nothing until it is opened. A second start with `--autostart` while the app already runs exits quietly and never shows the running window.
 
 ### Command `get_settings()` → `Settings`
-`{ restart_apps, is_admin, admin_session, exe_protected, log_path, log_dir, log_dir_custom, data_dir }`. `is_admin`: the app has admin rights now. `admin_session`: it has them because the user agreed at the UAC prompt (closing the window then quits); false when `is_admin` comes from UAC being off or the built-in Administrator account. `exe_protected`: the exe is in Program Files, where only admins can replace it; when false the UI warns before restarting as administrator. `log_dir` is the folder holding `log.txt`
+`{ restart_apps, is_admin, admin_session, exe_protected, other_user, log_path, log_dir, log_dir_custom, data_dir }`. `is_admin`: the app has admin rights now. `admin_session`: it has them because the user agreed at the UAC prompt (closing the window then quits); false when `is_admin` comes from UAC being off or the built-in Administrator account. `exe_protected`: the exe is in Program Files, where only admins can replace it; when false the UI warns before restarting as administrator. `other_user`: null, or `{ running, signed_in }` (account names) when the app runs under another account than the one signed in to Windows (another admin's password was typed at the UAC prompt); per-user data is then that of `running` and the UI shows a banner on every page. `log_dir` is the folder holding `log.txt`
 (the user's choice, else `data_dir` = `%LOCALAPPDATA%\fomeg-windows-app`).
 
 ### Commands `set_restart_apps({ on })`, `open_log()`
@@ -475,7 +475,7 @@ leftovers_scan() -> { items: [Found], took_ms, removed_known, windowsapps_error:
 Found = { path, package: string|null, kind: 'folder'|'package'|'info', area, owner, reason, sure /* pre-check */,
           shared: string|null /* another installed app also matches */, bytes, files, newest, partial }
 leftovers_delete({ items: [{ path, owner, shared }], permanent }) -> [{ path, ok, error?, inexact? }]   // like du_delete_paths
-leftovers_remove_packages({ names }) -> [{ name, ok, error }]   // only packages NOT installed for this user; removed for all users
+leftovers_remove_packages({ names }) -> [{ name, ok, error }]   // only packages no account uses any more (checked again here); removed for all users
 leftovers_forget({ name }) -> ()          // drop a removed app from the history
 ```
 

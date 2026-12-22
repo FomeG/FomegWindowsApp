@@ -63,6 +63,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Có quyền quản trị thì chỉ xoá đúng thư mục thật.** Khi app chạy với quyền quản trị, một mục nằm sau liên kết thư mục hoặc ổ ánh xạ không bị xoá nữa; app nói rõ lý do và cách xoá từ cửa sổ quyền thường (trang Ổ cứng, popup xoá của trợ lý AI, gỡ cài đặt, tab Còn sót lại).
 - **Trình gỡ của ứng dụng luôn mở bằng quyền thường.** Khi app đang chạy với quyền quản trị, Gỡ cài đặt và Sửa đổi ở trang Ứng dụng không trao quyền đó cho trình gỡ nữa; trình gỡ nào cần thì Windows hỏi, giống Cài đặt của Windows. Steam hay trình khởi chạy game mở lên khi gỡ cũng không còn chạy bằng quyền quản trị.
 - **Bộ cài bản mới được khoá từ lúc kiểm tra tới lúc chạy.** Chương trình khác không thay được tệp bộ cài sau khi app đã kiểm chữ ký.
+- **Báo rõ khi app chạy bằng tài khoản khác.** Nếu ở câu hỏi quyền của Windows bạn nhập mật khẩu của một tài khoản quản trị khác, đầu mỗi trang có dòng ghi dữ liệu đang hiện là của tài khoản nào.
+- **Không gỡ nhầm app Store của tài khoản khác.** Tab Còn sót lại chỉ cho gỡ gói mà không còn tài khoản nào dùng; gói đang cài cho người khác thì ghi rõ tên họ và không tích được. Ô "chọn tất cả" chỉ tích thư mục, gói phải tích từng cái.
 - **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
 
 ## [0.3.1] - 2026-11-27

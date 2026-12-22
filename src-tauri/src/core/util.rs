@@ -8,7 +8,7 @@ use crate::tr;
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_INVALID_DRIVE, ERROR_NOT_READY, GENERIC_WRITE, HANDLE, HLOCAL};
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 use windows::Win32::Security::{GetTokenInformation, IsValidSid, TokenUser, PSID, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
@@ -650,6 +650,18 @@ pub fn process_user_sid(pid: u32) -> Option<String> {
     let s = token_user_sid(token).ok();
     let _ = unsafe { CloseHandle(token) };
     s
+}
+
+/// Tên tài khoản của một SID dạng chuỗi; không tra được thì trả chính SID.
+pub fn sid_account(sid: &str) -> String {
+    let w = wide(sid);
+    let mut p = PSID::default();
+    if unsafe { ConvertStringSidToSidW(PCWSTR(w.as_ptr()), &mut p) }.is_err() {
+        return sid.to_owned();
+    }
+    let name = super::procs::account_name(p);
+    let _ = unsafe { LocalFree(Some(HLOCAL(p.0))) };
+    if name.is_empty() { sid.to_owned() } else { name }
 }
 
 /// Thông báo lỗi Windows dễ hiểu bằng tiếng Việt cho các mã hay gặp.

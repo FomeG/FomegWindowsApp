@@ -63,6 +63,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **With administrator rights, only the real folder is deleted.** While the app runs as administrator, an item behind a folder link or a mapped drive is no longer deleted; the app says why and how to delete it from a normal-rights window (Disk page, the AI assistant's delete popup, uninstall, Leftovers tab).
 - **App uninstallers always open with normal rights.** When the app runs as administrator, Uninstall and Modify on the Apps page no longer hand those rights to the uninstaller; if one needs them, Windows asks, like Windows Settings. Steam and other game launchers that open during an uninstall no longer run as administrator either.
 - **An update's installer is locked from the check until it runs.** Other programs can't replace the installer file after the app has verified its signature.
+- **Clear notice when the app runs under another account.** If you type another administrator's password at the Windows prompt, a line at the top of every page says whose data is shown.
+- **Store apps of other accounts can't be removed by mistake.** The Leftovers tab only offers to remove packages no account uses any more; a package installed for someone else shows their name and can't be ticked. "Select all" ticks folders only, packages are ticked one by one.
 - **The app uses only Windows' own components.** System libraries and the MSI uninstaller are always opened from the Windows folder, and the app's window uses the app's own WebView2 settings.
 
 ## [0.3.1] - 2026-11-27
