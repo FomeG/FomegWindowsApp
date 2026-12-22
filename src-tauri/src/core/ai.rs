@@ -936,29 +936,30 @@ impl Chats {
     /// không xoá được thì model vẫn còn nhớ cuộc trò chuyện mà giao diện đang hiện.
     pub fn delete_saved(&self, chat_id: &str) -> Result<(), String> {
         store::check_id(chat_id)?;
-        if let Some(reset) = lock(&self.chats)
-            .get(chat_id)
-            .and_then(|chat| chat.reset_in_flight.as_ref())
-        {
-            reset.store(true, Ordering::Relaxed);
-        }
-        if let Some(store) = &self.store {
-            store.delete(chat_id)?;
-        }
+        let running = lock(&self.chats).get(chat_id).and_then(|chat| chat.reset_in_flight.clone());
+        self.cancelling(running.into_iter().collect(), |store| store.delete(chat_id))?;
         self.reset(chat_id);
         Ok(())
+    }
+
+    /// Huỷ các lượt đang chạy (để chúng không ghi lại tệp) rồi xoá. Không xoá được thì cuộc trò chuyện vẫn còn: bỏ lệnh huỷ, để lượt đó
+    /// không mang theo cả lịch sử trong RAM.
+    fn cancelling<T: Default>(&self, running: Vec<Arc<AtomicBool>>, delete: impl FnOnce(&ChatStore) -> Result<T, String>) -> Result<T, String> {
+        let mark = |on: bool| running.iter().for_each(|r| r.store(on, Ordering::Relaxed));
+        mark(true);
+        let done = self.store.as_ref().map_or(Ok(T::default()), delete);
+        if done.is_err() {
+            mark(false);
+        }
+        done
     }
 
     /// Xoá mọi cuộc đã lưu, trả số cuộc đã xoá. `stop_running` ("Xoá tất cả"): huỷ mọi lượt đang chạy và bỏ mọi cuộc khỏi
     /// RAM (khi đã xoá hết tệp). Tắt tuỳ chọn thì không: cuộc đang mở vẫn chạy trong RAM, store không ghi nữa vì ai.json
     /// đã tắt.
     pub fn delete_all_saved(&self, stop_running: bool) -> Result<usize, String> {
-        if stop_running {
-            for reset in lock(&self.chats).values().filter_map(|chat| chat.reset_in_flight.as_ref()) {
-                reset.store(true, Ordering::Relaxed);
-            }
-        }
-        let count = self.store.as_ref().map_or(Ok(0), ChatStore::delete_all)?;
+        let running = lock(&self.chats).values().filter(|_| stop_running).filter_map(|chat| chat.reset_in_flight.clone()).collect();
+        let count = self.cancelling(running, ChatStore::delete_all)?;
         if stop_running {
             lock(&self.chats).retain(|_, chat| chat.reset_in_flight.is_some());
         }
@@ -2058,6 +2059,8 @@ struct StreamState {
     stop_reason: Option<String>,
     refusal: String,
     thinking_emitted: bool,
+    /// có lời gọi tool mà đối số không phải JSON trọn vẹn: chỉ đúng khi câu bị cắt vì hết độ dài, `finish` xét
+    cut_call: bool,
 }
 
 struct ContentBlock {
@@ -2135,13 +2138,17 @@ impl StreamState {
             }
             "content_block_stop" => {
                 let block = self.open_block(data)?;
+                let mut cut = false;
                 if !block.input_json.is_empty() {
-                    let input =
-                        serde_json::from_str(&block.input_json).map_err(|_| invalid_stream())?;
+                    let input = serde_json::from_str(&block.input_json).unwrap_or_else(|_| {
+                        cut = true;
+                        json!({})
+                    });
                     block.fields.insert("input".into(), input);
                     block.input_json.clear();
                 }
                 block.stopped = true;
+                self.cut_call |= cut;
             }
             "message_delta" => {
                 if let Some(reason) = data["delta"]["stop_reason"].as_str() {
@@ -2165,7 +2172,7 @@ impl StreamState {
                 };
                 let message = with_detail(message, error_detail(data));
                 return Err(match kind {
-                    Some("overloaded_error" | "api_error") => Failure::temporary(message),
+                    Some("overloaded_error" | "api_error" | "rate_limit_error") => Failure::temporary(message),
                     _ => message.into(),
                 });
             }
@@ -2189,6 +2196,9 @@ impl StreamState {
 
     fn finish(self) -> Result<Reply, String> {
         let stop_reason = self.stop_reason.ok_or_else(invalid_stream)?;
+        if self.cut_call && !matches!(stop_reason.as_str(), "max_tokens" | "model_context_window_exceeded") {
+            return Err(invalid_stream());
+        }
         let mut content = Vec::with_capacity(self.blocks.len());
         for (index, block) in self.blocks {
             if !block.stopped || index != content.len() as u64 {
@@ -2478,6 +2488,16 @@ impl OpenaiState {
     }
 }
 
+/// Lỗi báo giữa câu trả lời có phải tạm thời (quá tải, giới hạn tốc độ) không: mã số, hoặc tên lỗi trong `code` / `type`.
+fn temporary_error(error: &Value) -> bool {
+    let code = &error["code"];
+    let number = code.as_u64().or_else(|| code.as_str()?.parse().ok());
+    number.is_some_and(|n| n == 429 || (500..600).contains(&n))
+        || [code, &error["type"]].iter().filter_map(|v| v.as_str()).any(|k| {
+            matches!(k, "rate_limit_exceeded" | "rate_limit_error" | "server_error" | "overloaded_error" | "service_unavailable" | "engine_overloaded")
+        })
+}
+
 fn read_openai_stream(
     reader: &mut impl BufRead,
     site: &Site<'_>,
@@ -2514,8 +2534,7 @@ fn read_openai_stream(
         let detail = error_detail(&data);
         if data["error"].is_object() || (detail.is_some() && !data["choices"].is_array()) {
             let message = with_detail(tr!("ai.err.server_failed"), detail);
-            let temporary = data["error"]["code"].as_u64().is_some_and(|code| code == 429 || code >= 500);
-            return Err(if temporary { Failure::temporary(message) } else { message.into() });
+            return Err(if temporary_error(&data["error"]) { Failure::temporary(message) } else { message.into() });
         }
         let choice = &data["choices"][0];
         let delta = &choice["delta"];
@@ -2911,6 +2930,43 @@ mod tests {
         ] {
             assert_eq!(openai_stream(&[error]).err().as_deref(), Some("Máy chủ AI báo lỗi khi trả lời. model failed"), "{error}");
         }
+    }
+
+    /// Quá tải hay giới hạn tốc độ báo giữa câu thì gửi lại được; hết tiền hay yêu cầu sai thì không.
+    #[test]
+    fn a_rate_limit_inside_the_stream_is_retried() {
+        let openai = |error: Value| temporary_error(&error);
+        assert!(openai(json!({"code": 429})) && openai(json!({"code": "503"})) && openai(json!({"code": "rate_limit_exceeded", "type": "requests"})));
+        assert!(openai(json!({"code": null, "type": "server_error"})));
+        for error in [json!({"code": "insufficient_quota", "type": "insufficient_quota"}), json!({"code": 400}), json!({"message": "x"}), json!("x"), json!({"code": 1234})] {
+            assert!(!openai(error.clone()), "{error}");
+        }
+        for (kind, again) in [("rate_limit_error", true), ("overloaded_error", true), ("invalid_request_error", false)] {
+            let line = format!("event: error\ndata: {{\"error\":{{\"type\":\"{kind}\",\"message\":\"x\"}}}}\n\n");
+            let failure = read_anthropic_stream(&mut line.as_bytes(), &SITE, &|| false, &|_| {}).err().unwrap();
+            assert_eq!(!matches!(failure.again, failure::Again::No), again, "{kind}");
+        }
+    }
+
+    /// Hết độ dài giữa lúc đang viết đối số của lời gọi tool: vẫn là câu trả lời bị cắt (có "Viết tiếp"), không phải dữ liệu hỏng.
+    #[test]
+    fn a_tool_call_cut_by_the_length_limit_is_not_invalid_data() {
+        let read = |stop: &str| {
+            let stream = [
+                ("content_block_start", json!({"index": 0, "content_block": {"type": "text", "text": "Đang xem"}})),
+                ("content_block_stop", json!({"index": 0})),
+                ("content_block_start", json!({"index": 1, "content_block": {"type": "tool_use", "id": "t", "name": "ports", "input": {}}})),
+                ("content_block_delta", json!({"index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"port\": 80"}})),
+                ("content_block_stop", json!({"index": 1})),
+                ("message_delta", json!({"delta": {"stop_reason": stop}, "usage": {}})),
+                ("message_stop", json!({})),
+            ];
+            let text: String = stream.iter().map(|(name, data)| format!("event: {name}\ndata: {data}\n\n")).collect();
+            read_anthropic_stream(&mut text.as_bytes(), &SITE, &|| false, &|_| {}).map(Option::unwrap)
+        };
+        let cut = read("max_tokens").unwrap();
+        assert!(cut.text == "Đang xem" && !cut.may_call_tools() && cut.stop_reason == "max_tokens");
+        assert!(read("tool_use").is_err());
     }
 
     /// Đọc các dòng `data:` này rồi hết kết nối.
@@ -3613,10 +3669,18 @@ mod tests {
         assert!(chats.delete_saved("cstuck001").is_err());
         assert!(chats.delete_all_saved(true).is_err());
         assert_eq!(chats.saved_list().unwrap().chats.len(), 1); // danh sách đọc lại từ đĩa: vẫn còn
+        // đang trả lời thì cũng vậy: xoá không được thì câu trả lời và cả lịch sử vẫn còn
+        let stopped = RefCell::new(true);
+        chats.send_with("cstuck001", UserMessage::new("Q1b", None), &AtomicBool::new(false), &|_| {}, |_, _, cancelled, _| {
+            assert!(chats.delete_saved("cstuck001").is_err() && chats.delete_all_saved(true).is_err());
+            *stopped.borrow_mut() = cancelled();
+            Ok(Some(reply("A1b")))
+        });
+        assert!(!stopped.into_inner());
         drop(held);
         // cuộc đang mở vẫn còn trong RAM: lượt sau nối tiếp, không ghi đè bằng một cuộc chỉ có lượt mới
         complete(&chats, "cstuck001", "Q2", "A2");
-        assert_eq!(chats.saved_list().unwrap().chats[0].turns, 2);
+        assert_eq!(chats.saved_list().unwrap().chats[0].turns, 3);
         chats.delete_saved("cstuck001").unwrap();
         assert!(chats.saved_list().unwrap().chats.is_empty() && chats.open_saved("cstuck001").unwrap().is_none());
     }

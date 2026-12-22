@@ -696,6 +696,7 @@ class Ai {
     } catch (e) {
       toasts.error(t('ai.chats.delete_failed'), [errText(e)]);
       this.loadChats();
+      if (this.chatId) api.aiChatOpen(this.chatId).catch(() => {}); // như deleteChat
     }
   }
 
