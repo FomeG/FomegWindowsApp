@@ -273,7 +273,7 @@ Mọi thay đổi trên máy đều phải qua một bước xác nhận: hộp 
   - Thư mục dùng chung với ứng dụng khác không được chọn sẵn. Thư mục cài đặt khai là thư mục chung (AppData, Program Files, Documents…) hoặc có ứng dụng khác cài bên trong không tích được.
   - Thư mục trong WindowsApps chỉ được báo cáo, app không xoá tay.
 - **Biến môi trường:**
-  - Biến Windows cần không xoá được, Path không để trống được.
+  - Biến Windows cần không xoá được, Path không để trống được, Path hệ thống không được mất System32.
   - Mỗi thay đổi đều có giá trị cũ được lưu lại để hoàn tác (100 thay đổi gần nhất).
 - **Thư mục log:** vì app chạy bằng quyền Admin, bạn không chọn được thư mục hệ thống, Program Files hay gốc ổ làm nơi lưu log.
 - **Trợ lý AI và MCP** chỉ đọc. Mọi thay đổi đi qua popup xem lại ở trên.

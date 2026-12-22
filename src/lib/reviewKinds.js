@@ -3,7 +3,8 @@
 // Giao diện một bộ xử lý:
 //   title, hint                 – tiêu đề + dòng giải thích của popup
 //   async load(items)           – kiểm tra lại từng mục với backend -> hàng
-//                                 [{ key, label, reason, sub?, side?, icon, blocked, checked }]
+//                                 [{ key, label, reason, sub?, warn?, side?, icon, blocked, checked }]
+//                                 sub = kết quả kiểm tra lại, hiện dưới lý do; warn = nên xem kỹ: chữ cảnh báo, không tích sẵn
 //                                 exe? = đường dẫn exe -> icon thật của ứng dụng thay cho Glyph `icon`
 //                                 details? = [{ text, side?, warn? }] -> nút mở / thu gọn danh sách con (vd. từng PID)
 //   options?                    – ô tích thêm: [{ id, label, warn?, init?(), danger?, when?(review, rows) }] (vd. "Xoá vĩnh viễn";
@@ -32,7 +33,7 @@ import { OP_LABELS } from './aiActions.js';
 import { apps } from './apps.svelte.js';
 import { prefs } from './prefs.svelte.js';
 import { i18n, t } from './i18n.svelte.js';
-import { env, entryKey } from './env.svelte.js';
+import { env, sameEntries, keepsFirst, applyOps } from './env.svelte.js';
 
 // chữ đổi theo ngôn ngữ: title / hint / doneText / emptyText / options là getter (đọc lúc vẽ popup)
 /** tham số số nhiều: count chọn dạng, n là số đã định dạng */
@@ -48,20 +49,31 @@ const del = {
   get options() { return [{ id: 'permanent', label: t('ai.review.del.opt_permanent'), warn: t('ai.review.del.opt_permanent_warn'), danger: true }]; },
   async load(items) {
     const info = await api.duLookup(items.map((x) => x.path));
-    return items.map((x, i) => {
+    const rows = new Map();
+    items.forEach((x, i) => {
       const d = info[i] || {};
       const size = d.size ?? null;
-      return {
-        key: (d.path || x.path).toLowerCase(),
+      const key = (d.path || x.path).toLowerCase();
+      // cùng một thư mục viết hai cách ("C:/a", "C:\\a\\") -> một hàng, gộp lý do
+      const old = rows.get(key);
+      if (old) {
+        if (x.reason && !old.reason.includes(x.reason)) old.reason = old.reason ? `${old.reason} · ${x.reason}` : x.reason;
+        return;
+      }
+      rows.set(key, {
+        key,
         label: d.path || x.path,
-        reason: x.reason,
+        reason: x.reason || '',
+        sub: d.warn || '',
+        warn: !!d.warn,
         icon: d.is_dir === false ? 'document' : 'folder',
         blocked: d.blocked || '',
-        checked: !d.blocked,
+        checked: !d.blocked && !d.warn,
         size,
         side: size != null ? (d.files != null ? t('ai.review.size_files', cnt(d.files, { size: fmtBytes(size) })) : fmtBytes(size)) : d.exists ? t('ai.review.unknown') : '',
-      };
+      });
     });
+    return [...rows.values()];
   },
   confirmLabel: (o, n) => t(o.permanent ? 'ai.review.del.confirm_permanent' : 'ai.review.del.confirm_bin') + (n ? ` (${fmtInt(n)})` : ''),
   summary: (chosen) => {
@@ -270,10 +282,7 @@ const startup = {
 // ---------------- bien_moi_truong: sửa biến môi trường ----------------
 // Mỗi hàng là một thao tác; khi thực hiện, các thao tác đã tích của CÙNG một biến được gộp và ghi một lần
 // (giá trị đọc lại ngay trước khi ghi, nên sửa tay ở trang trong lúc popup mở vẫn được giữ).
-const envMatch = (v, value) => {
-  const k = entryKey(value);
-  return v.entries.findIndex((e) => e.raw.toLowerCase() === value.toLowerCase() || entryKey(e.expanded) === k || entryKey(e.raw) === k);
-};
+const envNow = (v) => t('ai.review.env.was', { value: v.value.length > 80 ? `${v.value.slice(0, 80)}…` : v.value || '–' });
 const envVars = {
   get title() { return t('ai.review.env.title'); },
   plainLabel: true,
@@ -285,26 +294,29 @@ const envVars = {
       const v = env.find(x.scope, x.name);
       let blocked = '';
       let sub = '';
+      let warn = false;
       if (x.scope === 'system' && !env.canSystem) blocked = t('env.need_admin');
       else if (x.op === 'del') blocked = !v ? t('ai.review.env.not_found') : v.protected ? t('env.protected_tip') : '';
       else if (x.op === 'remove') {
-        const i = v ? envMatch(v, x.value) : -1;
+        const same = sameEntries(v, x.value);
+        const [e] = same;
         if (!v) blocked = t('ai.review.env.not_found');
-        else if (i < 0) blocked = t('ai.review.env.no_entry');
+        else if (!e) blocked = t('ai.review.env.no_entry');
+        else if (keepsFirst(same)) sub = t('ai.review.env.dup_keep', cnt(same.length - 1));
         else {
-          const e = v.entries[i];
-          sub = e.dup ? t('env.entry.dup') : e.other ? t('env.entry.other') : e.exists === false ? t('env.entry.missing') : e.exists ? t('env.entry.ok') : '';
+          sub = e.exists === false ? t('env.entry.missing') : e.other ? t('env.entry.other') : e.exists ? t('env.entry.ok') : '';
+          warn = !!e.exists && !e.other; // thư mục vẫn dùng được, chỉ có một bản
         }
       } else if (x.op === 'add') {
         if (v && !v.list && v.value.trim()) blocked = t('ai.review.env.not_list');
-        else if (v && envMatch(v, x.value) >= 0) blocked = t('ai.review.env.already');
+        else if (sameEntries(v, x.value).length) blocked = t('ai.review.env.already');
       } else if (x.op === 'set') {
         if (v && v.value === x.value) blocked = t('ai.review.env.already');
-        else if (v?.secret) sub = t('ai.review.env.secret_set');
-        else if (v) sub = t('ai.review.env.was', { value: v.value.length > 80 ? `${v.value.slice(0, 80)}…` : v.value || '–' });
+        else if (v?.secret) { sub = t('ai.review.env.secret_set'); warn = true; }
+        else if (v && x.name.toLowerCase() === 'path') { sub = t('ai.review.env.path_set', cnt(v.entries.length)); warn = true; }
+        else if (v) sub = envNow(v);
       }
-      if (!blocked && x.op === 'set' && x.name.toLowerCase() === 'path') sub = t('ai.review.env.path_set');
-      return { key: x.key, label: x.label, reason: x.reason, sub, icon: x.op === 'del' ? 'delete' : 'bullets', blocked, checked: !blocked, side: t(`env.scope.${x.scope}`), x };
+      return { key: x.key, label: x.label, reason: x.reason, sub, warn, icon: x.op === 'del' ? 'delete' : 'bullets', blocked, checked: !blocked && !warn, side: t(`env.scope.${x.scope}`), x };
     });
   },
   confirmLabel: (o, n) => t('ai.review.env.confirm') + (n ? ` (${fmtInt(n)})` : ''),
@@ -321,23 +333,8 @@ const envVars = {
     for (const rows of groups.values()) {
       const { scope, name } = rows[0].x;
       const v = env.find(scope, name);
-      let entries = v ? (v.list ? v.entries.map((e) => e.raw) : v.value ? [v.value] : []) : [];
-      let value = v ? v.value : null;
-      let listy = !v || v.list;
-      for (const { x } of rows) {
-        if (x.op === 'del') { value = null; listy = false; }
-        else if (x.op === 'set') { value = x.value; listy = false; }
-        else if (x.op === 'add') { entries = [...entries, x.value]; listy = true; }
-        else if (x.op === 'remove') {
-          const k = entryKey(x.value);
-          const exp = new Map((v?.entries || []).map((e) => [e.raw, e.expanded]));
-          entries = entries.filter((raw) => raw.toLowerCase() !== x.value.toLowerCase() && entryKey(raw) !== k && entryKey(exp.get(raw) || '') !== k);
-          listy = true;
-        }
-      }
-      const final = listy && !rows.some((r) => r.x.op === 'set' || r.x.op === 'del') ? entries.join(';') : value;
       try {
-        await env.set(scope, v?.name || name, final, { quiet: true });
+        await env.set(scope, v?.name || name, applyOps(v, rows.map((r) => r.x)), { quiet: true });
         for (const r of rows) out.set(r.key, { ok: true });
       } catch (e) {
         for (const r of rows) out.set(r.key, { ok: false, error: errText(e) });

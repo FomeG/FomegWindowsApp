@@ -11,6 +11,34 @@ export const varId = (scope, name) => `${scope}:${name.toLowerCase()}`;
 export const entryKey = (s) => (s || '').trim().replace(/[\\/]+$/, '').toLowerCase();
 /** Mục có vấn đề: thư mục không còn, trùng mục trước, hay đã có trong biến hệ thống. */
 export const badEntry = (e) => e.exists === false || e.dup || e.other;
+/** Các mục của biến danh sách trỏ tới cùng thư mục với `value` (so cả bản gốc lẫn bản mở rộng). */
+export const sameEntries = (v, value) => {
+  const k = entryKey(value);
+  return (v?.entries || []).filter((e) => e.raw.toLowerCase() === value.toLowerCase() || entryKey(e.raw) === k || entryKey(e.expanded) === k);
+};
+/** Bỏ một mục có nhiều bản: giữ bản đầu (như nút "Bỏ mục lỗi" của trang), trừ khi thư mục không còn hoặc đã có trong
+ *  biến hệ thống – lúc đó bỏ hết các bản. */
+export const keepsFirst = (same) => same.length > 1 && same[0].exists !== false && !same[0].other;
+/** Áp lần lượt các thao tác { op: 'set'|'add'|'remove'|'del', value } lên biến `v` (null = chưa có) -> giá trị mới, null = xoá. */
+export function applyOps(v, ops) {
+  let list = !v ? [] : v.list ? v.entries.map((e) => e.raw) : v.value ? [v.value] : [];
+  let value = v ? v.value : null;
+  for (const { op, value: x } of ops) {
+    if (op === 'del') { list = []; value = null; continue; }
+    if (op === 'set') { list = x.split(';'); value = x; continue; }
+    if (op === 'add') list = [...list, x];
+    else {
+      const same = sameEntries(v, x);
+      const raws = new Set([...same.map((e) => e.raw.toLowerCase()), x.toLowerCase()]);
+      const hit = (r) => raws.has(r.toLowerCase()) || entryKey(r) === entryKey(x);
+      // xét theo giá trị đang có trên máy: hai dòng cùng bỏ một thư mục bị trùng vẫn để lại bản đầu
+      const first = keepsFirst(same) ? list.findIndex(hit) : -1;
+      list = list.filter((r, i) => i === first || !hit(r));
+    }
+    value = list.join(';');
+  }
+  return value;
+}
 
 class EnvStore {
   vars = $state.raw([]);

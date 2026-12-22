@@ -169,7 +169,8 @@ export default {
   'ai.review.env.already': 'Đã đúng như đề xuất',
   'ai.review.env.was': 'Hiện tại: {value}',
   'ai.review.env.secret_set': 'Ghi đè một giá trị bí mật',
-  'ai.review.env.path_set': 'Ghi đè TOÀN BỘ Path – hãy kiểm tra kỹ',
+  'ai.review.env.path_set': 'Ghi đè TOÀN BỘ Path (đang có {n} mục) – hãy kiểm tra kỹ',
+  'ai.review.env.dup_keep': 'Bỏ {n} mục trùng, giữ mục đầu',
   'ai.review.env.ok_other': 'Đã áp dụng {n} thay đổi',
   'ai.review.env.fail_other': '{n} thay đổi không áp dụng được',
 };

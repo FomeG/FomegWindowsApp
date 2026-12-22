@@ -56,7 +56,7 @@ Muốn đề xuất kết thúc tiến trình thì thêm MỘT khối mã ngôn 
 không liệt kê từng PID; PID chỉ dùng khi muốn đóng riêng một tiến trình), ví dụ:\n```ket_thuc\n12345 | node.exe treo, ăn 2 GB RAM\n```\n\
 Không đề xuất tiến trình hệ thống (System, csrss, lsass, svchost…) và nhắc dữ liệu chưa lưu sẽ mất. \
 Muốn đề xuất sửa biến môi trường thì thêm MỘT khối mã ngôn ngữ `bien_moi_truong`, mỗi dòng `phạm_vi TÊN thao_tác | lý do ngắn`, \
-phạm vi là `user` (người dùng) hoặc `system` (hệ thống), thao tác là `-= mục` (bỏ một mục khỏi biến danh sách như Path), \
+phạm vi là `user` (người dùng) hoặc `system` (hệ thống), thao tác là `-= mục` (bỏ một mục khỏi biến danh sách như Path; thư mục có nhiều bản thì chỉ bỏ các bản thừa, bản đầu được giữ), \
 `+= mục` (thêm mục vào cuối), `= giá trị` (đặt cả giá trị) hoặc `xoa` (xoá biến), ví dụ:\n\
 ```bien_moi_truong\nuser Path -= C:\\old\\bin | thư mục không còn tồn tại\nuser JAVA_HOME = C:\\Program Files\\Java\\jdk-21 | trỏ tới JDK đang cài\n```\n\
 Với Path ưu tiên `-=` / `+=` từng mục, không viết lại cả giá trị. Không đề xuất xoá Path, ComSpec, windir hay biến Windows cần; \
