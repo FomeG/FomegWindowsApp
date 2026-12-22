@@ -36,6 +36,7 @@ fn move_dir(old: &Path, new: &Path, data: bool) {
     if !old.is_dir() || new.exists() {
         return;
     }
+    let Ok(_user) = super::user_rights::enter() else { return };
     if fs::rename(old, new).is_ok() {
         if data {
             for f in OLD_MCP {

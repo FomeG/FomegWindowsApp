@@ -355,7 +355,7 @@ fn read_history(dir: &Path) -> std::io::Result<Vec<Change>> {
     }
     // hỏng, hoặc của tài khoản khác: không giải mã được nữa. Giữ lại bản .bad và bắt đầu lịch sử mới, đừng chặn việc sửa biến.
     util::log_line(&format!("Không giải mã được lịch sử biến môi trường, giữ lại bản .bad: {}", p.display()));
-    std::fs::rename(&p, dir.join("env_history.dat.bad"))?;
+    super::user_rights::rename(&p, dir.join("env_history.dat.bad"))?;
     Ok(Vec::new())
 }
 
@@ -369,7 +369,7 @@ fn write_history(dir: &Path, h: &[Change]) -> Result<(), String> {
 
 fn remove_all(dir: &Path, names: &[&str]) -> std::io::Result<()> {
     for n in names {
-        match std::fs::remove_file(dir.join(n)) {
+        match super::user_rights::remove_file(dir.join(n)) {
             Err(e) if !util::absent(&e) => return Err(e),
             _ => {}
         }

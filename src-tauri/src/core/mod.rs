@@ -32,6 +32,7 @@ pub mod smbios;
 pub mod tasks;
 pub mod trust;
 pub mod usage;
+pub mod user_rights;
 pub mod util;
 
 use serde::{Deserialize, Serialize};

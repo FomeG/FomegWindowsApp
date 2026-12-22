@@ -103,7 +103,7 @@ in Notepad (creates it when missing).
 ### Command `set_log_dir({ dir })` → `Settings`
 `dir` = an absolute folder (from `du_pick_folder`), or `null` = back to the default. Refused: drive roots, UNC paths,
 `du::protected` folders, anything under Windows / Program Files (the app runs elevated). The folder is created and
-write-tested before it is saved to `<data_dir>\log_dir.txt`; an existing `log.txt` is moved over when the new folder has none.
+write-tested (with the user's normal rights, also when the app is elevated) before it is saved to `<data_dir>\log_dir.txt`; an existing `log.txt` is moved over when the new folder has none.
 
 ## Startup items and services — `core/scan.rs`, `core/actions.rs`
 

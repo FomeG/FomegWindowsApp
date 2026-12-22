@@ -58,6 +58,7 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 - Send codes, not labels: `start_type` auto|delayed|demand|disabled|boot|system, `state` running|stopped|starting|stopping|paused|pending. The UI translates them.
 - `CRITICAL` (`core/mod.rs`) services are never set to Manual/Disabled or stopped; critical system processes are never killed.
 - Caching: cheap change detection + explicit invalidation after our own actions, never a long blind TTL (the Apps cache in `docs/architecture.md` is the model).
+- Every write, rename or delete in the data folder or the log folder goes through `core/user_rights.rs` (`enter` / `as_user`, or `util::write_atomic`), so an elevated app writes there with the user's normal rights. If that fails, skip the write.
 
 ### AI, agent tools, MCP
 - `core/agent_tools.rs` is ONE read-only `Toolbox` shared by the in-app assistant and the MCP server. **No tool may change the machine.** A feature with new data gets its tool in the same change (description + schema + a case in `real_tools_run`).

@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
+use super::user_rights;
 use crate::tr;
 
 use windows::core::{PCWSTR, PWSTR};
@@ -258,11 +259,7 @@ pub fn save_publisher_cache() {
         return;
     }
     if let (Some(d), Ok(json)) = (data_dir(), serde_json::to_vec(&c.map)) {
-        let _ = std::fs::create_dir_all(&d);
-        let tmp = d.join("pubcache.json.tmp");
-        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, d.join("pubcache.json")).is_ok() {
-            c.dirty = false;
-        }
+        c.dirty = write_atomic(&d.join("pubcache.json"), &json).is_err();
     }
 }
 
@@ -358,7 +355,7 @@ pub fn read_json<T: serde::de::DeserializeOwned + Default>(p: &Path) -> std::io:
         Ok(v) => Ok(v),
         Err(e) => {
             log_line(&format!("Tệp hỏng, giữ lại bản .bad: {} ({e})", p.display()));
-            std::fs::rename(p, p.with_extension("json.bad"))?;
+            user_rights::rename(p, p.with_extension("json.bad"))?;
             Ok(T::default())
         }
     }
@@ -415,6 +412,7 @@ pub fn dpapi(bytes: &mut [u8], protect: bool) -> windows::core::Result<Vec<u8>> 
 /// chừng thì tệp cũ còn nguyên.
 pub fn write_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
+    let _user = user_rights::enter()?;
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -516,6 +514,8 @@ pub fn log_dir_is_custom() -> bool {
 /// Đổi thư mục log (None = về mặc định). Chuyển log.txt cũ sang chỗ mới nếu chỗ mới chưa có.
 pub fn set_log_dir(dir: Option<&str>) -> Result<(), String> {
     let old = log_path();
+    // cả hàm bằng quyền thường, kể cả lần ghi thử: thư mục chỉ Admin ghi được thì báo ngay ở đây (log_line cũng ghi bằng quyền thường)
+    let _user = user_rights::enter().map_err(log_dir_io_error)?;
     let new_dir = match dir.map(str::trim).filter(|s| !s.is_empty()) {
         Some(d) => {
             let requested = Path::new(d);
@@ -568,13 +568,13 @@ pub fn log_path() -> Option<PathBuf> {
 }
 
 pub fn log_line(msg: &str) {
-    // Mỗi lần ghi mở theo tên; junction bị đổi sau khi xác minh sẽ không được kiểm tra lại.
     // thư mục người dùng chọn không ghi được (ổ rời đã rút…) -> ghi ở thư mục mặc định để không mất dòng nào
     let _ = log_dir().is_some_and(|d| append_log(&d, msg)) || data_dir().is_some_and(|d| append_log(&d, msg));
 }
 
 pub(super) fn append_log(dir: &Path, msg: &str) -> bool {
     use std::io::Write;
+    let Ok(_user) = user_rights::enter() else { return false };
     let _ = std::fs::create_dir_all(dir);
     std::fs::OpenOptions::new()
         .create(true)

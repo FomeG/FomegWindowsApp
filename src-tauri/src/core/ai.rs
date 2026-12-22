@@ -363,6 +363,7 @@ impl AiConfig {
     fn save(&self, path: &Path) -> Result<(), String> {
         let data = serde_json::to_vec_pretty(self).map_err(|_| tr!("ai.err.make_config"))?;
         let directory = path.parent().ok_or_else(|| tr!("ai.err.no_config_dir"))?;
+        let _user = super::user_rights::enter().map_err(|_| tr!("ai.err.save_config"))?;
         fs::create_dir_all(directory).map_err(|_| tr!("ai.err.make_config_dir"))?;
         let file_id = TEMP_FILE_ID.fetch_add(1, Ordering::Relaxed);
         let tmp = directory.join(format!("ai.json.{}.{file_id}.tmp", std::process::id()));

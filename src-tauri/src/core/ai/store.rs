@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{HistoryTurn, ToolStep, UserMessage};
+use crate::core::user_rights;
 use crate::tr;
 
 const MAGIC: &[u8] = b"FWCHAT1\n";
@@ -391,11 +392,11 @@ impl ChatStore {
             let Some(name) = name.to_str() else { continue };
             if is_our_tmp(name) {
                 if older_than(&entry, now, TMP_STALE) {
-                    let _ = fs::remove_file(entry.path());
+                    let _ = user_rights::remove_file(entry.path());
                 }
             } else if name.strip_suffix(".chat.bad").is_some_and(valid_id) {
                 if older_than(&entry, now, BAD_KEEP) {
-                    let _ = fs::remove_file(entry.path());
+                    let _ = user_rights::remove_file(entry.path());
                 }
             } else if let Some(id) = name.strip_suffix(".chat").filter(|id| valid_id(id)) {
                 match read_capped(&entry.path()) {
@@ -437,7 +438,7 @@ impl ChatStore {
         };
         let mut ok = true;
         for path in [chat_file(dir, id), bad_file(dir, id)] {
-            match fs::remove_file(path) {
+            match user_rights::remove_file(path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(_) => ok = false,
@@ -483,14 +484,14 @@ impl ChatStore {
             if !ours || !entry.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
             }
-            match fs::remove_file(entry.path()) {
+            match user_rights::remove_file(entry.path()) {
                 Ok(()) => count += usize::from(chat),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(_) => failed = true,
             }
         }
         drop(pin); // giữ thư mục tới đây; RemoveDirectory cần quyền xoá chính nó (gặp junction thì chỉ xoá junction)
-        let _ = fs::remove_dir(dir); // chỉ xoá được khi đã rỗng
+        let _ = user_rights::as_user(|| fs::remove_dir(dir)); // chỉ xoá được khi đã rỗng
         if failed {
             state.list = None; // còn tệp: lần sau đọc lại
             Err(tr!("ai.err.chat_delete"))
@@ -503,9 +504,9 @@ impl ChatStore {
     /// (không ghi nội dung). Bị xoá sau BAD_KEEP, bởi "Xoá tất cả" hoặc khi tắt tuỳ chọn.
     fn set_aside(&self, dir: &Path, id: &str) {
         let bad = bad_file(dir, id);
-        let _ = fs::remove_file(&bad);
+        let _ = user_rights::remove_file(&bad);
         // rename / remove_file tác động lên chính liên kết (nếu có), không phải đích của nó
-        if fs::rename(chat_file(dir, id), &bad).is_ok() {
+        if user_rights::rename(chat_file(dir, id), &bad).is_ok() {
             // tính thời gian giữ từ lúc để riêng, không phải từ lần lưu cuối (chỉ với tệp thường, không đi theo liên kết)
             if let Ok(file) = open_plain(&bad, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES) {
                 let _ = file.set_modified(SystemTime::now());
@@ -577,7 +578,7 @@ fn pin_dir(dir: &Path) -> io::Result<Option<File>> {
 
 /// Tạo (nếu chưa có) rồi giữ thư mục `chats` như `pin_dir`.
 fn make_dir(dir: &Path) -> io::Result<File> {
-    fs::create_dir_all(dir)?;
+    user_rights::as_user(|| fs::create_dir_all(dir))?;
     pin_dir(dir)?.ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
@@ -606,14 +607,15 @@ fn forget(state: &mut State, id: &str) {
 /// Tệp tạm (create_new) + sync + rename, như AiConfig::save: tệp cũ còn nguyên nếu ghi hỏng giữa chừng.
 /// Gọi khi đang giữ thư mục (`make_dir`).
 fn write_atomic(dir: &Path, id: &str, bytes: &[u8]) -> io::Result<()> {
+    let _user = user_rights::enter()?;
     let n = TMP_ID.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!("{id}.chat.{}.{n}.tmp", std::process::id()));
     let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| fs::rename(&tmp, chat_file(dir, id)));
+    let result = written.and_then(|()| user_rights::rename(&tmp, chat_file(dir, id)));
     if result.is_err() {
-        let _ = fs::remove_file(&tmp);
+        let _ = user_rights::remove_file(&tmp);
     }
     result
 }
@@ -645,8 +647,8 @@ fn prune(dir: &Path, keep_id: &str, state: &mut State) {
         }
     };
     for id in victims {
-        let _ = fs::remove_file(chat_file(dir, &id));
-        let _ = fs::remove_file(bad_file(dir, &id));
+        let _ = user_rights::remove_file(chat_file(dir, &id));
+        let _ = user_rights::remove_file(bad_file(dir, &id));
         forget(state, &id);
     }
 }

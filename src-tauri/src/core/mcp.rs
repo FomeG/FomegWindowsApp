@@ -113,16 +113,20 @@ pub fn install(bytes: &[u8]) -> Result<PathBuf, String> {
         return Ok(dest);
     }
     let dir = dest.parent().ok_or("đường dẫn lạ")?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join("fomeg-windows-app-mcp.new");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    let old = dir.join("fomeg-windows-app-mcp.old");
-    let _ = std::fs::remove_file(&old);
-    if dest.exists() {
-        std::fs::rename(&dest, &old).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&old); // còn chạy thì để lần sau xoá
+    super::user_rights::as_user(|| {
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join("fomeg-windows-app-mcp.new");
+        std::fs::write(&tmp, bytes)?;
+        let old = dir.join("fomeg-windows-app-mcp.old");
+        let _ = std::fs::remove_file(&old);
+        if dest.exists() {
+            std::fs::rename(&dest, &old)?;
+        }
+        std::fs::rename(&tmp, &dest)?;
+        let _ = std::fs::remove_file(&old); // còn chạy thì để lần sau xoá
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
     super::util::log_line("[MCP] Đã giải fomeg-windows-app-mcp.exe");
     Ok(dest)
 }
