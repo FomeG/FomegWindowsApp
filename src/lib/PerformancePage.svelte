@@ -4,7 +4,7 @@
   import { sys, historyLen } from './sys.svelte.js';
   import { prefs } from './prefs.svelte.js';
   import { C } from './colors.js';
-  import { fmtPct, fmtRate, fmtBits, fmtGB, fmtBytes, fmtInt, fmtUptime, fmtGHz, memModuleLines, memSpec } from './format.js';
+  import { fmtPct, fmtRate, fmtBits, fmtGB, fmtBytes, fmtInt, fmtUptime, fmtGHz, memModuleLines, memSpec, diskType } from './format.js';
   import Chart from './Chart.svelte';
   import Glyph from './Glyph.svelte';
   import PausedNote from './PausedNote.svelte';
@@ -20,7 +20,7 @@
     const list = [{ id: 'cpu', kind: 'cpu', name: 'CPU', glyph: 'processor', color: C.cpu }, { id: 'mem', kind: 'mem', name: t('perf.mem'), glyph: 'memory', color: C.mem }];
     for (const d of m?.disks || []) list.push({ id: 'disk:' + d.id, kind: 'disk', dev: d.id, name: d.name, glyph: 'disk', color: C.disk });
     for (const n of m?.nets || []) list.push({ id: 'net:' + n.id, kind: 'net', dev: n.id, name: n.name, glyph: n.kind === 'wifi' ? 'wifi' : 'ethernet', color: C.net });
-    (m?.gpus || []).forEach((g, i) => list.push({ id: 'gpu:' + g.id, kind: 'gpu', dev: g.id, name: `GPU ${i}`, glyph: 'monitor', color: C.gpu }));
+    for (const g of m?.gpus || []) list.push({ id: 'gpu:' + g.id, kind: 'gpu', dev: g.id, name: `GPU ${g.id}`, glyph: 'monitor', color: C.gpu });
     if (m?.battery) list.push({ id: 'bat', kind: 'bat', name: t('perf.battery'), glyph: 'battery', color: C.bat });
     return list;
   });
@@ -53,9 +53,9 @@
     switch (r.kind) {
       case 'cpu': return `${fmtPct(m.cpu.total)} ${fmtGHz(m.cpu.mhz)}`;
       case 'mem': return `${fmtGB(m.mem.used)} / ${fmtGB(m.mem.total)} (${fmtPct((m.mem.used / m.mem.total) * 100)})`;
-      case 'disk': { const d = disk(r.dev); return d ? `${diskInfo(r.dev)?.ssd === false ? 'HDD' : 'SSD'} · ${fmtPct(d.active)}` : ''; }
+      case 'disk': { const d = disk(r.dev); return d ? [diskType(diskInfo(r.dev)), fmtPct(d.active)].filter(Boolean).join(' · ') : ''; }
       case 'net': { const n = nic(r.dev); return n ? `↓ ${fmtBits(n.rx)} ↑ ${fmtBits(n.tx)}` : ''; }
-      case 'gpu': { const g = gpuOf(r.dev); return g ? `${fmtPct(g.util)}` : ''; }
+      case 'gpu': { const g = gpuOf(r.dev); return g ? gpuPct(g.util) : ''; }
       case 'bat': return `${m.battery.percent}%${m.battery.charging ? ' · ' + t('perf.bat.charging_l') : m.battery.plugged ? ' · ' + t('perf.bat.plugged_l') : ''}`;
     }
     return '';
@@ -76,6 +76,9 @@
     return null;
   }
 
+  // số của GPU: '–' khi Windows không cho số nào
+  const gpuPct = (v) => (sys.gpuOn ? fmtPct(v) : '–');
+  const gpuBytes = (v) => (sys.gpuOn ? fmtBytes(v) : '–');
   const pctFmt = (v) => fmtPct(v, v < 10 ? 1 : 0);
   const gbFmt = (v) => fmtGB(v, 2);
   const rateFmt = (v) => fmtRate(v);
@@ -125,7 +128,7 @@
           {#if sel.kind === 'cpu'}{info?.cpu_name || ''}
           {:else if sel.kind === 'mem'}{fmtGB(m.mem.total)}
           {:else if sel.kind === 'disk'}{diskInfo(sel.dev)?.model || ''}
-          {:else if sel.kind === 'net'}{sel.dev}
+          {:else if sel.kind === 'net'}{nic(sel.dev)?.desc || ''}
           {:else if sel.kind === 'gpu'}{gpuOf(sel.dev)?.name || ''}{/if}
         </span>
         {#if prefs.interval === 0}<span class="muted small"><PausedNote bare /></span>{/if}
@@ -229,7 +232,7 @@
             </div>
             <dl class="st-static">
               <dt>{t('perf.disk.capacity')}</dt><dd>{di ? fmtBytes(di.size) : '–'}</dd>
-              <dt>{t('perf.disk.type')}</dt><dd>{di ? (di.ssd ? 'SSD' : 'HDD') : '–'}</dd>
+              <dt>{t('perf.disk.type')}</dt><dd>{diskType(di) || '–'}</dd>
               <dt>Model</dt><dd>{di?.model || '–'}</dd>
             </dl>
           </div>
@@ -263,10 +266,11 @@
         {@const gi = gpuInfo(sel.dev)}
         {@const hg = h.gpus[sel.dev]}
         {#if g && hg}
+          {#if !sys.gpuOn}<p class="note"><Glyph name="info" size={13} /> {t('perf.no_counters')}</p>{/if}
           <div class="gpu-grid">
             {#each g.engines as e (e.name)}
               <div class="gpu-cell">
-                <div class="ch-labels"><span>{e.name}</span><span>{fmtPct(e.util)}</span></div>
+                <div class="ch-labels"><span>{e.name}</span><span>{gpuPct(e.util)}</span></div>
                 <div class="eng-chart"><Chart t={h.t} version={sys.hv} range={rangeMs} max={100} series={[{ data: hg.eng[e.name], color: C.gpu, label: e.name }]} fmt={pctFmt} label="GPU {e.name}" /></div>
               </div>
             {/each}
@@ -277,10 +281,10 @@
           <div class="mem-chart"><Chart t={h.t} version={sys.hv} range={rangeMs} max={g.shared_total || gi?.shared_total || null} series={[{ data: hg.shared, color: C.shared, label: t('perf.gpu.shared_series') }]} fmt={bytesFmt} label={t('perf.gpu.shared')} /></div>
           <div class="stats">
             <div class="st-live">
-              <div><span>{t('perf.util')}</span><b>{fmtPct(g.util)}</b></div>
-              <div><span>{t('perf.gpu.ded')}</span><b>{fmtBytes(g.ded_used)} / {fmtBytes(g.ded_total)}</b></div>
-              <div><span>{t('perf.gpu.shared')}</span><b>{fmtBytes(g.shared_used)} / {fmtBytes(g.shared_total)}</b></div>
-              <div><span>{t('perf.gpu.mem')}</span><b>{fmtBytes(g.ded_used + g.shared_used)} / {fmtBytes(g.ded_total + g.shared_total)}</b></div>
+              <div><span>{t('perf.util')}</span><b>{gpuPct(g.util)}</b></div>
+              <div><span>{t('perf.gpu.ded')}</span><b>{gpuBytes(g.ded_used)} / {fmtBytes(g.ded_total)}</b></div>
+              <div><span>{t('perf.gpu.shared')}</span><b>{gpuBytes(g.shared_used)} / {fmtBytes(g.shared_total)}</b></div>
+              <div><span>{t('perf.gpu.mem')}</span><b>{gpuBytes(g.ded_used + g.shared_used)} / {fmtBytes(g.ded_total + g.shared_total)}</b></div>
             </div>
             <dl class="st-static"><dt>{t('perf.gpu.name')}</dt><dd>{g.name}</dd></dl>
           </div>

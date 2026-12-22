@@ -43,6 +43,9 @@
     store.page = 'performance';
   }
   const coreColor = (v) => (v >= 85 ? '232,83,74' : v >= 60 ? '227,163,59' : C.cpu);
+  // Bộ đếm hiệu năng của Windows hỏng / bị tắt: hiện '–' + lý do, không phải 0
+  const noGpu = $derived(!sys.gpuOn);
+  const noDisk = $derived(!!m && !m.disks?.length);
   const pctFmt = (v) => fmtPct(v);
   const rateFmt = (v) => fmtRate(v);
   const gbFmt = (v) => fmtGB(v);
@@ -71,23 +74,23 @@
     <div class="rc-spark"><Chart spark t={h.t} version={sys.hv} max={m?.mem.total || info?.mem_total || 1} series={[{ data: h.mem, color: C.mem }]} label={t('perf.spark_label', { name: t('perf.mem') })} fmt={gbFmt} /></div>
   </button>
 
-  <button type="button" class="rcard" onclick={() => go(gpu ? 'gpu:' + gpu.id : 'gpu')} title={t('perf.rc.gpu_tip')} disabled={m && !m.gpus?.length}>
+  <button type="button" class="rcard" onclick={() => go(gpu ? 'gpu:' + gpu.id : 'gpu')} title={noGpu ? t('perf.no_counters') : t('perf.rc.gpu_tip')} disabled={m && !m.gpus?.length}>
     <div class="rc-head"><span class="dot" style="background:rgb({C.gpu})"></span><span class="rc-title" style="color:rgb({C.gpu})">GPU</span></div>
     <div class="rc-main">
-      <div class="rc-val"><span class="big">{gpu ? fmtPct(gpu.util) : '–'}</span><span class="muted small ellipsis">{busiestEngine ? t('perf.rc.busiest_engine', { name: busiestEngine.name }) : t('perf.rc.no_gpu')}</span></div>
-      <Ring value={gpu?.util} color={C.gpu} />
+      <div class="rc-val"><span class="big">{gpu && !noGpu ? fmtPct(gpu.util) : '–'}</span><span class="muted small ellipsis">{noGpu ? t('perf.rc.unreadable') : busiestEngine ? t('perf.rc.busiest_engine', { name: busiestEngine.name }) : t('perf.rc.no_gpu')}</span></div>
+      <Ring value={noGpu ? 0 : gpu?.util} color={C.gpu} />
     </div>
     <div class="eng-mini">
-      {#each (gpu?.engines || []).slice(0, 2) as e (e.name)}
+      {#each noGpu ? [] : (gpu?.engines || []).slice(0, 2) as e (e.name)}
         <div><span class="small muted">{e.name}</span><span class="small">{fmtPct(e.util)}</span><i><b style="width:{e.util}%"></b></i></div>
       {/each}
     </div>
     <div class="rc-spark">{#if gpu && h.gpus[gpu.id]}<Chart spark t={h.t} version={sys.hv} max={100} series={[{ data: h.gpus[gpu.id].util, color: C.gpu }]} label={t('perf.spark_label', { name: 'GPU' })} fmt={pctFmt} />{/if}</div>
   </button>
 
-  <button type="button" class="rcard" onclick={() => go(m?.disks?.[0] ? 'disk:' + m.disks[0].id : 'cpu')} title={t('perf.rc.disk_tip')}>
+  <button type="button" class="rcard" onclick={() => go(m?.disks?.[0] ? 'disk:' + m.disks[0].id : 'cpu')} title={noDisk ? t('perf.no_counters') : t('perf.rc.disk_tip')}>
     <div class="rc-head"><span class="dot" style="background:rgb({C.disk})"></span><span class="rc-title" style="color:rgb({C.disk})">{t('perf.rc.disk_io')}</span></div>
-    <div class="rc-val"><span class="big">{m ? fmtRate(disk.r + disk.w) : '–'}</span><span class="muted small">{t('perf.rc.disk_rw', { r: fmtRate(disk.r), w: fmtRate(disk.w) })}</span></div>
+    <div class="rc-val"><span class="big">{m && !noDisk ? fmtRate(disk.r + disk.w) : '–'}</span><span class="muted small">{noDisk ? t('perf.rc.unreadable') : t('perf.rc.disk_rw', { r: fmtRate(disk.r), w: fmtRate(disk.w) })}</span></div>
     <div class="disk-rows">
       {#each m?.disks || [] as d (d.id)}
         <div><span class="small muted ellipsis">{d.name}</span><span class="small">{fmtPct(d.active)}</span><i><b style="width:{d.active}%"></b></i></div>

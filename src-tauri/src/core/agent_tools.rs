@@ -296,8 +296,15 @@ impl<'a> Toolbox<'a> {
         let _ = writeln!(s, "CPU {:.0}% ({} luồng logic, {} MHz) · RAM {} / {} ({:.0}%), commit {} / {} · {} tiến trình, {} luồng, {} handle · bật máy {}",
             m.cpu.total, m.cpu.cores.len(), m.cpu.mhz, sz(m.mem.used), sz(m.mem.total), pct(m.mem.used, m.mem.total), sz(m.mem.committed), sz(m.mem.commit_limit),
             m.counts.processes, m.counts.threads, m.counts.handles, dur(m.uptime_s));
+        let counting = self.gpu.as_ref().is_none_or(GpuSampler::counting);
         for g in &self.gpus {
-            let _ = writeln!(s, "GPU {}: {:.0}% · VRAM {} / {}", g.name, g.util, sz(g.ded_used), sz(g.ded_total));
+            let _ = match counting {
+                true => writeln!(s, "GPU {}: {:.0}% · VRAM {} / {}", g.name, g.util, sz(g.ded_used), sz(g.ded_total)),
+                false => writeln!(s, "GPU {}: không đọc được tải (bộ đếm hiệu năng GPU của Windows hỏng hoặc bị tắt) · VRAM {}", g.name, sz(g.ded_total)),
+            };
+        }
+        if m.disks.is_empty() {
+            s.push_str("Đĩa: không đọc được (bộ đếm hiệu năng đĩa của Windows hỏng hoặc bị tắt)\n");
         }
         for d in &m.disks {
             let _ = writeln!(s, "Đĩa {} {}: bận {:.0}% · đọc {}/s · ghi {}/s", d.id, d.name, d.active, sz(d.read as u64), sz(d.write as u64));
@@ -767,7 +774,12 @@ fn hardware() -> String {
         let _ = writeln!(s, "GPU: {} · VRAM {}", g.name, sz(g.ded_total));
     }
     for d in &i.disks {
-        let _ = writeln!(s, "Ổ vật lý {}: {} · {} · {}", d.id, d.model, sz(d.size), if d.ssd { "SSD" } else { "HDD" });
+        let kind = match d.ssd {
+            Some(true) => "SSD",
+            Some(false) => "HDD",
+            None => "không rõ SSD hay HDD",
+        };
+        let _ = writeln!(s, "Ổ vật lý {}: {} · {} · {kind}", d.id, if d.model.is_empty() { &d.name } else { &d.model }, sz(d.size));
     }
     if i.boot_ms > 0 {
         let _ = writeln!(s, "Khởi động lúc: {}", time_text(i.boot_ms));

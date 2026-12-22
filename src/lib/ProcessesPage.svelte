@@ -187,7 +187,7 @@
       cpu: m ? fmtPct(m.cpu.total) : '',
       mem: m ? fmtPct((m.mem.used / m.mem.total) * 100) : '',
       disk: procs.loaded ? mbs(procs.totalDisk) : '',
-      gpu: m?.gpus?.length ? fmtPct(Math.max(...m.gpus.map((g) => g.util))) : '',
+      gpu: !m?.gpus?.length ? '' : sys.gpuOn ? fmtPct(Math.max(...m.gpus.map((g) => g.util))) : '–',
     };
   });
   const totalTip = labels({ cpu: 'procs.total_tip.cpu', mem: 'procs.total_tip.mem', disk: 'procs.total_tip.disk', gpu: 'procs.total_tip.gpu' });

@@ -15,7 +15,7 @@ use crate::core::gpu::GpuSampler;
 use crate::core::metrics::{Metrics, MetricsSampler};
 use crate::core::procs::{ProcSampler, ProcStatic};
 use crate::core::track::{self, Matcher};
-use crate::state::{AppState, HistPoint, PortProc, PORT_WATCH_MS};
+use crate::state::{AppState, DeviceNames, HistPoint, PortProc, PORT_WATCH_MS};
 
 #[derive(Serialize, Clone)]
 struct TopProc {
@@ -39,6 +39,8 @@ struct MetricsEvent<'a> {
     #[serde(flatten)]
     m: &'a Metrics,
     gpus: &'a [crate::core::gpu::GpuMetrics],
+    /// false = Windows không cho số tải GPU (bộ đếm hỏng / bị tắt): các số của `gpus` không có nghĩa
+    gpu_counters: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -127,6 +129,7 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                 let s = ps.sample();
                 let m = ms.sample();
                 let (gpus, gpu_pid) = gs.sample();
+                let gpu_counters = gs.counting();
                 let total = m.mem.total;
                 st.total_mem.store(total, Ordering::Relaxed);
 
@@ -208,8 +211,13 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                     m.mem.used,
                     m.disks.iter().map(|d| (d.id.clone(), round1(d.active), d.read, d.write)).collect(),
                     m.nets.iter().map(|n| (n.id.clone(), n.rx, n.tx)).collect(),
-                    gpus.iter().map(|g| (g.id.clone(), round1(g.util))).collect(),
+                    gpus.iter().filter(|_| gpu_counters).map(|g| (g.id.clone(), round1(g.util))).collect(),
                 );
+                if let Ok(mut names) = st.names.lock() {
+                    m.disks.iter().for_each(|d| DeviceNames::note(&mut names.disks, &d.id, &d.name));
+                    m.nets.iter().for_each(|n| DeviceNames::note(&mut names.nets, &n.id, &n.name));
+                    gpus.iter().for_each(|g| DeviceNames::note(&mut names.gpus, &g.id, &g.name));
+                }
                 let keep = st.history_ms.load(Ordering::Relaxed) as i64;
                 // lần đo đầu chưa có mốc trước nên CPU luôn là 0: không ghi vào lịch sử
                 if !first {
@@ -233,7 +241,10 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                         gb(m.mem.commit_limit)
                     ));
                     for g in &gpus {
-                        c.push_str(&format!("GPU {} ({}): {:.0}%.\n", g.id, g.name, g.util));
+                        c.push_str(&match gpu_counters {
+                            true => format!("GPU {} ({}): {:.0}%.\n", g.id, g.name, g.util),
+                            false => format!("GPU {} ({}): Windows không cho số tải.\n", g.id, g.name),
+                        });
                     }
                     for d in &m.disks {
                         c.push_str(&format!(
@@ -279,7 +290,7 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                         .map(|(name, b, n, _)| TopProc { name: name.clone(), mb: (b / 1_048_576) as u32, count: *n })
                         .collect();
                     let _ = app.emit("ram", RamTick { t: m.t, used: m.mem.used, total, items, top: top_view, reset });
-                    let _ = app.emit("metrics", MetricsEvent { m: &m, gpus: &gpus });
+                    let _ = app.emit("metrics", MetricsEvent { m: &m, gpus: &gpus, gpu_counters });
 
                     if st.watch_procs.load(Ordering::Relaxed) {
                         let reset_p = st.reset_procs.swap(false, Ordering::SeqCst);

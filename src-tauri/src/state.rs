@@ -1,5 +1,5 @@
 // Trạng thái dùng chung giữa luồng đo (monitor) và các command.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -96,6 +96,23 @@ impl ScanSummary {
 pub struct Tracked {
     pub id: String,
     pub m: Matcher,
+}
+
+/// Tên hiện cho người đọc của từng thiết bị trong lịch sử (id của card mạng là một dãy số). Giữ cả thiết bị đã rút.
+#[derive(Default)]
+pub struct DeviceNames {
+    pub disks: HashMap<String, String>,
+    pub nets: HashMap<String, String>,
+    pub gpus: HashMap<String, String>,
+}
+
+impl DeviceNames {
+    /// Mỗi nhịp đo gọi một lần cho mỗi thiết bị: chỉ cấp phát khi tên đổi.
+    pub fn note(map: &mut HashMap<String, String>, id: &str, name: &str) {
+        if map.get(id).is_none_or(|n| n != name) {
+            map.insert(id.into(), name.into());
+        }
+    }
 }
 
 /// Một điểm lịch sử hiệu năng (điểm gộp: giá trị cao nhất của ô 5 s, `t` = mẫu đầu tiên của ô).
@@ -268,7 +285,7 @@ impl History {
 
     /// Tóm tắt `minutes` phút gần nhất cho tool metrics_history (văn bản cho model, tiếng Việt, không dịch).
     /// CPU tb là trung bình thật (cpu_avg · n); RAM / đĩa / mạng / GPU của điểm gộp là giá trị cao nhất của ô 5 s.
-    pub fn summary(&self, minutes: u32, keep_ms: u64, total_mem: u64) -> Option<String> {
+    pub fn summary(&self, minutes: u32, keep_ms: u64, total_mem: u64, names: &DeviceNames) -> Option<String> {
         use std::fmt::Write;
         let newest = self.fine.back().or(self.coarse.back())?.t;
         let oldest = self.coarse.front().or(self.fine.front())?.t;
@@ -312,9 +329,9 @@ impl History {
                 writeln!(s, "Đỉnh CPU {:.0}% cách đây {} phút", peak.cpu, ago / 60)
             };
         }
-        let mut disks: HashMap<&str, (f32, f64)> = HashMap::new();
-        let mut nets: HashMap<&str, (f64, f64)> = HashMap::new();
-        let mut gpus: HashMap<&str, f32> = HashMap::new();
+        let mut disks: BTreeMap<&str, (f32, f64)> = BTreeMap::new();
+        let mut nets: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+        let mut gpus: BTreeMap<&str, f32> = BTreeMap::new();
         for p in &pts {
             for (id, active, r, w) in &p.disks {
                 let e = disks.entry(id.as_str()).or_default();
@@ -332,13 +349,16 @@ impl History {
             }
         }
         for (id, (a, io)) in disks {
-            let _ = writeln!(s, "Đĩa {id}: bận tối đa {a:.0}% · đọc+ghi tối đa {}/s", crate::core::du::sz(io as u64));
+            let name = names.disks.get(id).cloned().unwrap_or_else(|| format!("Đĩa {id}"));
+            let _ = writeln!(s, "{name}: bận tối đa {a:.0}% · đọc+ghi tối đa {}/s", crate::core::du::sz(io as u64));
         }
         for (id, (rx, tx)) in nets.into_iter().filter(|(_, (rx, tx))| rx + tx > 0.0) {
-            let _ = writeln!(s, "Mạng {id}: nhận tối đa {}/s · gửi tối đa {}/s", crate::core::du::sz(rx as u64), crate::core::du::sz(tx as u64));
+            let name = names.nets.get(id).map_or(id, String::as_str);
+            let _ = writeln!(s, "Mạng {name}: nhận tối đa {}/s · gửi tối đa {}/s", crate::core::du::sz(rx as u64), crate::core::du::sz(tx as u64));
         }
         for (id, u) in gpus {
-            let _ = writeln!(s, "GPU {id}: tối đa {u:.0}%");
+            let name = names.gpus.get(id).map(|n| format!(" ({n})")).unwrap_or_default();
+            let _ = writeln!(s, "GPU {id}{name}: tối đa {u:.0}%");
         }
         Some(s)
     }
@@ -383,6 +403,7 @@ pub struct AppState {
     /// Chu kỳ lấy mẫu khi cửa sổ ẩn / thu nhỏ / tạm dừng (giữ lịch sử hiệu năng); 0 = không lấy mẫu.
     pub idle_ms: AtomicU64,
     pub history: Mutex<History>,
+    pub names: Mutex<DeviceNames>,
     /// Độ dài lịch sử hiệu năng (ms), set_history_len; mặc định 1 giờ. Monitor cắt theo nó ở mỗi lần đo.
     pub history_ms: AtomicU64,
     pub total_mem: AtomicU64,
@@ -428,6 +449,7 @@ impl AppState {
             interval_ms: AtomicU64::new(1000),
             idle_ms: AtomicU64::new(5000),
             history: Mutex::new(History::default()),
+            names: Mutex::default(),
             history_ms: AtomicU64::new(HISTORY_DEFAULT_MS),
             total_mem: AtomicU64::new(0),
             context: Mutex::new(String::new()),
@@ -659,17 +681,24 @@ mod tests {
         for s in 0..1200 {
             h.push(pt(s, if s == 479 { 90.0 } else { 10.0 }), H);
         }
-        let s = h.summary(60, 3_600_000, 2 << 30).unwrap();
+        let mut names = DeviceNames::default();
+        DeviceNames::note(&mut names.nets, "9", "Wi-Fi");
+        DeviceNames::note(&mut names.nets, "9", "Mạng nhà");
+        DeviceNames::note(&mut names.gpus, "0", "RTX 3050");
+        let s = h.summary(60, 3_600_000, 2 << 30, &names).unwrap();
+        assert!(s.contains("Mạng Mạng nhà: nhận"), "{s}");
+        assert!(s.contains("GPU 0 (RTX 3050): tối đa"), "{s}");
+        assert!(s.contains("Đĩa 0: bận"), "{s}"); // chưa biết tên: dùng id
         assert!(s.contains("(1200 mẫu)"), "{s}");
         assert!(s.contains("Chỉ có 20 phút"), "{s}");
         assert!(s.contains("CPU min/tb/max 10/10/90%"), "{s}");
         assert!(s.contains("RAM 50/50/50%"), "{s}");
         assert!(s.contains("Đỉnh CPU 90% cách đây 12 phút"), "{s}");
         assert!(s.contains("5 giây"), "{s}");
-        let short = h.summary(5, 3_600_000, 2 << 30).unwrap();
+        let short = h.summary(5, 3_600_000, 2 << 30, &names).unwrap();
         assert!(!short.contains("Chỉ có"), "{short}");
         assert!(!short.contains("5 giây"), "{short}");
-        assert!(History::default().summary(10, 3_600_000, 1).is_none());
+        assert!(History::default().summary(10, 3_600_000, 1, &names).is_none());
     }
 
     #[test]

@@ -106,6 +106,12 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Làm mới khi đang đo không còn làm mất số đã đo.** Rời trang Ứng dụng là dừng đo hẳn, và số đo cũ hơn 10 phút được đo lại khi bạn mở lại trang.
 - **Tab "Còn sót lại" nhớ mục bạn đã bỏ tích sau mỗi lần quét.** Gỡ xong một ứng dụng trong lúc đang dọn cũng không còn làm mất thông báo kết quả.
 - **Nhắc lại các thư mục chưa dọn nếu máy khởi động lại giữa chừng.** Trình gỡ khởi động lại máy thì lần sau mở trang Ứng dụng, app nhắc và dẫn tới tab "Còn sót lại".
+- **Tốc độ CPU là tốc độ thật.** Trước đây trên nhiều máy số này đứng yên ở mức cơ bản; giờ thấy được cả lúc CPU tăng tốc (máy thử: 2,99 GHz thay vì 2,00 GHz). Tốc độ cơ bản ở trang Hiệu năng và Cài đặt → Thông tin cũng đúng số nhà sản xuất khai báo.
+- **Biểu đồ ngắt nét ở khoảng không đo.** Lúc máy ngủ, hoặc khi chọn không lấy mẫu lúc ẩn, biểu đồ để trống khoảng đó thay vì kẻ một đường thẳng như thể vẫn có số.
+- **GPU vẫn đúng sau khi cài lại driver hoặc gắn thêm card.** Trước đây tải GPU nằm ở 0 % tới khi mở lại app; giờ app tự nhận ra trong khoảng 10 giây và giữ nguyên biểu đồ của card đó.
+- **Ổ cắm vào lúc app đang mở có đủ tên và dung lượng.** Ổ USB, thẻ nhớ không cho biết loại thì ghi "–", không còn bị ghi là SSD hay HDD.
+- **Trang Hiệu năng → Mạng ghi tên card thay cho một dãy 17 chữ số.** Trợ lý AI và MCP cũng nhận tên card khi xem lịch sử, và thẻ Mạng ở Tổng quan không còn cắt mất tên kết nối.
+- **Bộ đếm hiệu năng của Windows bị hỏng thì app nói rõ.** GPU và đĩa hiện "–" kèm cách sửa thay vì 0, và app tự thử đọc lại mỗi phút.
 
 ### Bảo mật
 

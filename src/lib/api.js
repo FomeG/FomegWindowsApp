@@ -54,7 +54,7 @@ export const mcpInfo = () => call('mcp_info');
 
 // ---------- v2: hiệu năng, tiến trình, AI (xem docs/contract-v2.md) ----------
 // Sự kiện: 'metrics' (mỗi tick), 'procs' (khi set_watch procs=true), 'ai' (luồng trả lời).
-export const systemInfo = () => call('system_info');
+export const systemInfo = (refresh = false) => call('system_info', { refresh });
 /** lịch sử dạng cột (độ dài: setHistoryLen); since (ms) = chỉ các điểm t > since (lấp khoảng trống sau khi ẩn) */
 export const metricsHistory = (since = null) => call('metrics_history', { since });
 /** ms ∈ {500, 1000, 2000, 5000}, 0 = tạm dừng */

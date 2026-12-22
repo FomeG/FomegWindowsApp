@@ -10,6 +10,7 @@
 //   (từng lõi, engine GPU, VRAM) được đệm NaN cho phần lịch sử cũ (biểu đồ bỏ qua NaN).
 // - Cửa sổ ẩn / thu nhỏ / tạm dừng thì không có sự kiện `metrics`; mẫu sống đầu tiên sau khoảng trống lấy phần backend đã
 //   đo trong lúc đó bằng metrics_history({ since }) (`#fill`). Lịch sử còn trống (lần tải đầu lỗi / quá sớm) thì lấy hết.
+// - Khoảng không ai đo (máy ngủ, "không lấy mẫu khi ẩn") nhận một điểm NaN ở giữa (`#gaps`): biểu đồ ngắt nét ở đó.
 import * as api from './api.js';
 import { prefs, loadPref, savePref } from './prefs.svelte.js';
 import { toasts } from './toasts.svelte.js';
@@ -51,6 +52,9 @@ function pad(n) {
   return new Array(n).fill(NaN);
 }
 
+/** Các đĩa và GPU đang có, để biết system_info đã cũ chưa (`metrics` và `system_info` dùng chung id và tên). */
+const devices = (x) => JSON.stringify([x?.disks, x?.gpus].map((l) => (l || []).map((d) => [d.id, d.name])));
+
 class Sys {
   m = $state.raw(null); // mẫu metrics mới nhất
   info = $state.raw(null); // system_info()
@@ -67,6 +71,13 @@ class Sys {
   #pending = []; // mẫu sống nhận trước khi có metrics_history
   #coarseEnd = 0; // h.t[0..#coarseEnd) đã gộp theo ô 5 s
   #filling = false; // đang lấp khoảng trống bằng metrics_history({ since })
+  #slowest = Math.max(5000, prefs.interval || 0, prefs.idleMs || 0); // chu kỳ đo thưa nhất đã dùng trong phiên
+  #asked = ''; // danh sách thiết bị đã đọc lại system_info
+
+  /** Windows có cho số tải GPU không (false = bộ đếm hiệu năng hỏng / bị tắt: đừng hiện 0 %). */
+  get gpuOn() {
+    return this.m?.gpu_counters !== false;
+  }
 
   init() {
     if (this.#started) return;
@@ -122,6 +133,7 @@ class Sys {
   async setInterval(ms, silent = false) {
     const prev = prefs.interval;
     if (ms) this.#runMs = ms;
+    this.#slowest = Math.max(this.#slowest, ms);
     prefs.set('interval', ms);
     try {
       await api.setTickInterval(ms);
@@ -133,6 +145,7 @@ class Sys {
 
   async setIdle(ms, silent = false) {
     const prev = prefs.idleMs;
+    this.#slowest = Math.max(this.#slowest, ms);
     prefs.set('idleMs', ms);
     try {
       await api.setIdleInterval(ms);
@@ -186,7 +199,18 @@ class Sys {
     if (last) this.#dropOlder(last - historyLen()); // backend có thể còn giữ dài hơn (chưa nhận set_history_len)
     for (const m of this.#pending) if (m.t > last) this.#push(m);
     this.#pending = [];
+    this.#gaps(0);
     this.hv++;
+  }
+
+  // Ổ vừa cắm / rút, GPU đổi: thông tin tĩnh đã cũ, đọc lại một lần cho mỗi danh sách mới. Danh sách đĩa trống = bộ đếm hỏng,
+  // không phải máy hết đĩa.
+  #checkDevices(m) {
+    if (!this.info || !m.disks?.length) return;
+    const now = devices(m);
+    if (now === this.#asked || now === devices(this.info)) return;
+    this.#asked = now;
+    api.systemInfo(true).then((i) => { if (now === this.#asked) this.info = i; }).catch(() => {});
   }
 
   onMetrics(m) {
@@ -194,6 +218,7 @@ class Sys {
     this.m = m;
     this.lastT = Date.now();
     this.now = this.lastT;
+    this.#checkDevices(m);
     if (!this.#histLoaded) {
       this.#pending.push(m);
       return;
@@ -231,13 +256,14 @@ class Sys {
     for (const g of m.gpus || []) {
       let s = h.gpus[g.id];
       if (!s) s = h.gpus[g.id] = { util: this.#series(pad(n)), eng: {}, ded: this.#series(pad(n)), shared: this.#series(pad(n)) };
-      s.util.push(g.util);
-      s.ded.push(g.ded_used);
-      s.shared.push(g.shared_used);
+      const known = m.gpu_counters !== false; // không đo được: để trống, không phải 0 %
+      s.util.push(known ? g.util : NaN);
+      s.ded.push(known ? g.ded_used : NaN);
+      s.shared.push(known ? g.shared_used : NaN);
       for (const e of g.engines || []) {
         let a = s.eng[e.name];
         if (!a) a = s.eng[e.name] = this.#series(pad(n));
-        a.push(e.util);
+        a.push(known ? e.util : NaN);
       }
     }
     // chuỗi không có trong mẫu này (thiết bị biến mất) -> đệm để giữ thẳng hàng
@@ -300,6 +326,22 @@ class Sys {
       // không lấp được: giữ khoảng trống
     } finally {
       this.#filling = false;
+      this.#gaps(from ?? 0);
+      this.hv++;
+    }
+  }
+
+  // Hai điểm cách nhau quá xa (từ t = from trở đi) = khoảng không ai đo: thêm một điểm NaN ở GIỮA để biểu đồ ngắt nét. Không đặt
+  // sát mẫu cuối: #thin gộp các điểm cùng ô 5 s và bỏ NaN, dấu sẽ mất sau 15 phút. Ngưỡng theo chu kỳ thưa nhất đã dùng.
+  #gaps(from) {
+    const h = this.h, limit = Math.max(GAP_MS, 3 * this.#slowest);
+    const mark = (i) => h.cpu[i] !== h.cpu[i]; // mẫu thật luôn có số CPU
+    for (let i = Math.max(1, lowerBound(h.t, from)); i < h.t.length; i++) {
+      if (h.t[i] - h.t[i - 1] <= limit || mark(i) || mark(i - 1)) continue;
+      h.t.splice(i, 0, Math.round((h.t[i - 1] + h.t[i]) / 2));
+      for (const arr of this.#all) arr.splice(i, 0, NaN);
+      if (i < this.#coarseEnd) this.#coarseEnd++;
+      i++;
     }
   }
 

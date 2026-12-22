@@ -1,9 +1,12 @@
 // Lấy thông tin GPU từ DXGI và đo tải từng engine, VRAM qua PDH.
+use crate::core::metrics::{log_counters, PDH_RETRY};
 use crate::core::util::from_wide_buf;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::mem::size_of;
+use std::mem::{size_of, take};
 use std::slice;
+use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Graphics::Dxgi::{
@@ -23,6 +26,10 @@ const PDH_FMT_NOSCALE: u32 = 0x1000;
 const PDH_FMT_NOCAP100: u32 = 0x8000;
 const UTIL_FORMAT: PDH_FMT = PDH_FMT(PDH_FMT_DOUBLE.0 | PDH_FMT_NOCAP100);
 const BYTE_FORMAT: PDH_FMT = PDH_FMT(PDH_FMT_LARGE.0 | PDH_FMT_NOSCALE | PDH_FMT_NOCAP100);
+/// Hỏi DXGI "danh sách GPU còn đúng không" thưa thế này (cài lại driver, bật / tắt card, gắn GPU ngoài).
+const RECHECK: Duration = Duration::from_secs(10);
+/// Chưa có GPU nào: liệt kê lại thưa thế này dù DXGI nói không có gì đổi.
+const RELIST_EMPTY: Duration = Duration::from_secs(60);
 
 #[derive(Serialize, Clone)]
 pub struct Engine {
@@ -50,10 +57,31 @@ pub struct GpuInfo {
     pub shared_total: u64,
 }
 
+/// Mã Windows đặt cho GPU: đổi mỗi khi thiết bị khởi động lại, kể cả lúc cài driver mà không khởi động lại máy.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Luid {
     high: u32,
     low: u32,
+}
+
+/// Nhận ra một card qua các lần liệt kê: hãng, mẫu, bản của nhà sản xuất, thứ tự trong số các card giống hệt nhau.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Card {
+    vendor: u32,
+    device: u32,
+    subsys: u32,
+    twin: u32,
+}
+
+/// Các card đã thấy từ lúc mở app; `id` của GPU = vị trí ở đây, nên card đổi LUID (hoặc rút ra rồi cắm lại) vẫn giữ id, lịch
+/// sử và lựa chọn của nó, và system_info cùng các bộ lấy mẫu nói về cùng một card.
+static CARDS: Mutex<Vec<Card>> = Mutex::new(Vec::new());
+
+fn card_id(cards: &mut Vec<Card>, card: Card) -> usize {
+    cards.iter().position(|known| *known == card).unwrap_or_else(|| {
+        cards.push(card);
+        cards.len() - 1
+    })
 }
 
 struct EngineTotal {
@@ -160,41 +188,63 @@ struct PdhQuery {
 unsafe impl Send for PdhQuery {}
 
 impl PdhQuery {
-    fn open() -> Option<Self> {
+    /// Mở truy vấn và lấy mốc đầu; lỗi = mã PDH.
+    fn open() -> Result<Self, u32> {
         let mut handle = PDH_HQUERY::default();
         // Nguồn NULL chọn bộ đếm của máy hiện tại; PDH điền handle vào biến cục bộ.
-        if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut handle) } != 0 || handle.is_invalid() {
-            return None;
+        let status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut handle) };
+        if status != 0 {
+            return Err(status);
         }
-        Some(Self {
-            handle,
-            engine: add_counter(handle, w!(r"\GPU Engine(*)\Utilization Percentage")),
-            dedicated: add_counter(handle, w!(r"\GPU Adapter Memory(*)\Dedicated Usage")),
-            shared: add_counter(handle, w!(r"\GPU Adapter Memory(*)\Shared Usage")),
-        })
+        // từ đây truy vấn được đóng khi rời hàm, kể cả lúc lỗi
+        let mut query = Self { handle, engine: PDH_HCOUNTER::default(), dedicated: PDH_HCOUNTER::default(), shared: PDH_HCOUNTER::default() };
+        query.engine = add_counter(handle, w!(r"\GPU Engine(*)\Utilization Percentage"))?;
+        query.dedicated = add_counter(handle, w!(r"\GPU Adapter Memory(*)\Dedicated Usage")).unwrap_or_default();
+        query.shared = add_counter(handle, w!(r"\GPU Adapter Memory(*)\Shared Usage")).unwrap_or_default();
+        query.collect();
+        Ok(query)
     }
 
-    fn collect(&self) -> bool {
+    /// Mã PDH của lần thu (0 = được).
+    fn collect(&self) -> u32 {
         // Handle còn hiệu lực và chỉ được dùng tuần tự.
-        unsafe { PdhCollectQueryData(self.handle) == 0 }
+        unsafe { PdhCollectQueryData(self.handle) }
     }
 }
 
-fn add_counter(handle: PDH_HQUERY, path: PCWSTR) -> PDH_HCOUNTER {
+impl Drop for PdhQuery {
+    fn drop(&mut self) {
+        // Đóng truy vấn cũng giải phóng mọi bộ đếm của nó.
+        unsafe { PdhCloseQuery(self.handle) };
+    }
+}
+
+fn add_counter(handle: PDH_HQUERY, path: PCWSTR) -> Result<PDH_HCOUNTER, u32> {
     let mut counter = PDH_HCOUNTER::default();
     // Đường dẫn UTF-16 có ký tự kết thúc; vòng đời bộ đếm theo truy vấn.
-    if unsafe { PdhAddEnglishCounterW(handle, path, 0, &mut counter) } == 0 {
-        counter
-    } else {
-        PDH_HCOUNTER::default()
+    match unsafe { PdhAddEnglishCounterW(handle, path, 0, &mut counter) } {
+        0 => Ok(counter),
+        status => Err(status),
     }
 }
 
 type EngineInstances = HashMap<(u32, Luid, u32), f64>;
 
 pub struct GpuSampler {
+    /// giữ lại để hỏi DXGI danh sách còn đúng không (rẻ hơn liệt kê lại)
+    factory: Option<IDXGIFactory1>,
+    checked: Instant,
+    listed: Instant,
     query: Option<PdhQuery>,
+    /// lần mở `query` gần nhất; None = chưa mở lần nào (chưa có GPU)
+    opened: Option<Instant>,
+    /// nhịp đo gần nhất có số liệu tải GPU không
+    counting: bool,
     adapters: Vec<Adapter>,
+    /// LUID có trong bộ đếm nhưng không phải GPU ta hiện: card phần mềm, hoặc DXGI cũng không biết
+    ignored: Vec<Luid>,
+    /// LUID lạ của nhịp đo gần nhất: danh sách GPU có thể đã cũ
+    unknown: Vec<Luid>,
     buffer: Vec<u64>,
     process_engines: EngineInstances,
 }
@@ -202,24 +252,23 @@ pub struct GpuSampler {
 impl GpuSampler {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        let adapters: Vec<_> = enumerate_adapters()
-            .into_iter()
-            .map(|(luid, info)| Adapter::new(luid, info))
-            .collect();
-        let query = if adapters.is_empty() {
-            None
-        } else {
-            PdhQuery::open()
-        };
-        if let Some(query) = &query {
-            query.collect();
-        }
-        Self {
-            query,
-            adapters,
+        let now = Instant::now();
+        let mut this = Self {
+            factory: None,
+            checked: now,
+            listed: now,
+            query: None,
+            opened: None,
+            counting: false,
+            adapters: Vec::new(),
+            ignored: Vec::new(),
+            unknown: Vec::new(),
             buffer: Vec::new(),
             process_engines: HashMap::new(),
-        }
+        };
+        this.list();
+        this.open();
+        this
     }
 
     pub fn info(&self) -> Vec<GpuInfo> {
@@ -229,20 +278,83 @@ impl GpuSampler {
             .collect()
     }
 
+    /// Nhịp đo gần nhất đọc được tải GPU. false = các số 0 % vừa trả về chỉ là "không biết" (bộ đếm của Windows hỏng / bị tắt).
+    pub fn counting(&self) -> bool {
+        self.counting || self.adapters.is_empty()
+    }
+
+    /// Liệt kê lại GPU. Card còn nguyên LUID giữ các engine đã biết.
+    fn list(&mut self) {
+        self.listed = Instant::now();
+        self.factory = new_factory();
+        let Some(factory) = &self.factory else { return }; // giữ danh sách cũ, lần hỏi sau thử lại
+        let (found, software) = enumerate_adapters(factory);
+        let mut old = take(&mut self.adapters);
+        self.adapters = found
+            .into_iter()
+            .map(|(luid, info)| match old.iter().position(|a| a.luid == luid && a.info.id == info.id) {
+                Some(at) => Adapter { info, ..old.swap_remove(at) },
+                None => Adapter::new(luid, info),
+            })
+            .collect();
+        for luid in software.into_iter().chain(take(&mut self.unknown)) {
+            if !self.ignored.contains(&luid) {
+                self.ignored.push(luid);
+            }
+        }
+    }
+
+    fn open(&mut self) {
+        if self.adapters.is_empty() {
+            return;
+        }
+        self.opened = Some(Instant::now());
+        self.query = None; // đóng cái cũ trước
+        match PdhQuery::open() {
+            Ok(query) => self.query = Some(query),
+            Err(status) => log_gpu(status),
+        }
+    }
+
+    /// Danh sách GPU / bộ đếm có thể đã cũ thì lấy lại. true = vừa mở lại bộ đếm, nhịp này chưa có gì để tính.
+    fn refresh(&mut self) -> bool {
+        if self.checked.elapsed() >= RECHECK {
+            self.checked = Instant::now();
+            let current = self.factory.as_ref().is_some_and(|f| unsafe { f.IsCurrent() }.as_bool());
+            if !current || !self.unknown.is_empty() || (self.adapters.is_empty() && self.listed.elapsed() >= RELIST_EMPTY) {
+                self.list();
+            }
+        }
+        if !self.adapters.is_empty() && self.query.is_none() && self.opened.is_none_or(|t| t.elapsed() >= PDH_RETRY) {
+            self.open();
+            return true;
+        }
+        false
+    }
+
     /// Trả về chỉ số GPU theo thứ tự ID và mức tải engine cao nhất theo PID.
     pub fn sample(&mut self) -> (Vec<GpuMetrics>, HashMap<u32, f32>) {
         let mut processes = HashMap::new();
+        let opened = self.refresh();
+        self.counting = false;
+        self.unknown.clear();
         self.process_engines.clear();
         for adapter in &mut self.adapters {
             adapter.reset();
         }
-        if let Some(query) = &self.query {
-            if query.collect() {
+        if let Some(query) = self.query.as_ref().filter(|_| !opened) {
+            let status = query.collect();
+            if status == 0 {
+                let engines = counter_array(&mut self.buffer, query.engine, UTIL_FORMAT);
+                // cửa sổ nào cũng có dòng của nó ở đây: không có dòng nào = Windows không đếm
+                self.counting = !engines.items.is_empty();
                 collect_engines(
-                    counter_array(&mut self.buffer, query.engine, UTIL_FORMAT),
+                    engines,
                     &mut self.adapters,
                     &mut self.process_engines,
+                    &mut self.unknown,
                 );
+                self.unknown.retain(|luid| !self.ignored.contains(luid));
                 collect_memory(
                     counter_array(&mut self.buffer, query.dedicated, BYTE_FORMAT),
                     &mut self.adapters,
@@ -257,6 +369,11 @@ impl GpuSampler {
                     let process = processes.entry(pid).or_insert(0.0_f32);
                     *process = process.max(percent(util));
                 }
+            } else {
+                self.query = None; // mở lại sau PDH_RETRY
+            }
+            if !self.counting {
+                log_gpu(status);
             }
         }
         (
@@ -266,29 +383,32 @@ impl GpuSampler {
     }
 }
 
-impl Drop for GpuSampler {
-    fn drop(&mut self) {
-        if let Some(query) = self.query.take() {
-            // Đóng truy vấn do sampler sở hữu cũng giải phóng mọi bộ đếm.
-            unsafe { PdhCloseQuery(query.handle) };
-        }
-    }
+fn log_gpu(status: u32) {
+    static LOGGED: Once = Once::new();
+    log_counters(&LOGGED, "GPU", status);
 }
 
 /// Liệt kê thông tin GPU từ DXGI mà không khởi tạo truy vấn PDH.
 pub fn adapter_info() -> Vec<GpuInfo> {
-    enumerate_adapters()
+    new_factory()
+        .map(|factory| enumerate_adapters(&factory).0)
+        .unwrap_or_default()
         .into_iter()
         .map(|(_, info)| info)
         .collect()
 }
 
-fn enumerate_adapters() -> Vec<(Luid, GpuInfo)> {
-    let mut adapters = Vec::new();
-    // DXGI trả về giao diện sở hữu, được giải phóng khi rời hàm.
-    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
-        return adapters;
-    };
+fn new_factory() -> Option<IDXGIFactory1> {
+    // DXGI trả về giao diện sở hữu, được giải phóng khi không còn ai giữ.
+    unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }.ok()
+}
+
+/// (GPU theo thứ tự id, LUID của các card phần mềm bị bỏ qua).
+fn enumerate_adapters(factory: &IDXGIFactory1) -> (Vec<(Luid, GpuInfo)>, Vec<Luid>) {
+    let mut adapters: Vec<(usize, Luid, GpuInfo)> = Vec::new();
+    let mut software = Vec::new();
+    let mut seen: Vec<Card> = Vec::new();
+    let mut cards = CARDS.lock().unwrap_or_else(|e| e.into_inner());
     for index in 0..u32::MAX {
         // Chỉ số vượt danh sách khiến DXGI trả lỗi và kết thúc liệt kê.
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
@@ -298,26 +418,34 @@ fn enumerate_adapters() -> Vec<(Luid, GpuInfo)> {
         let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
             continue;
         };
-        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
-            continue;
-        }
-        let name = from_wide_buf(&desc.Description);
-        if name.eq_ignore_ascii_case("Microsoft Basic Render Driver") {
-            continue;
-        }
         let luid = Luid {
             high: desc.AdapterLuid.HighPart as u32,
             low: desc.AdapterLuid.LowPart,
         };
+        let name = from_wide_buf(&desc.Description);
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
+            || name.eq_ignore_ascii_case("Microsoft Basic Render Driver")
+        {
+            software.push(luid);
+            continue;
+        }
+        let mut card = Card { vendor: desc.VendorId, device: desc.DeviceId, subsys: desc.SubSysId, twin: 0 };
+        while seen.contains(&card) {
+            card.twin += 1;
+        }
+        seen.push(card);
+        let id = card_id(&mut cards, card);
         let info = GpuInfo {
-            id: adapters.len().to_string(),
+            id: id.to_string(),
             name,
             ded_total: desc.DedicatedVideoMemory as u64,
             shared_total: desc.SharedSystemMemory as u64,
         };
-        adapters.push((luid, info));
+        adapters.push((id, luid, info));
     }
-    adapters
+    // DXGI xếp card đang nối màn hình chính lên đầu, cắm màn hình là đổi: xếp theo id để danh sách đứng yên
+    adapters.sort_by_key(|a| a.0);
+    (adapters.into_iter().map(|(_, luid, info)| (luid, info)).collect(), software)
 }
 
 #[derive(Default)]
@@ -426,12 +554,16 @@ fn collect_engines(
     array: CounterArray<'_>,
     adapters: &mut [Adapter],
     process_engines: &mut EngineInstances,
+    unknown: &mut Vec<Luid>,
 ) {
     for item in array.items.iter().filter(|item| valid(item)) {
         let Some((pid, luid, index, kind)) = array.name(item).and_then(parse_engine) else {
             continue;
         };
         let Some(adapter) = adapters.iter_mut().find(|adapter| adapter.luid == luid) else {
+            if !unknown.contains(&luid) {
+                unknown.push(luid);
+            }
             continue;
         };
         // Mảng này được đọc với UTIL_FORMAT nên union chứa doubleValue.
@@ -527,7 +659,47 @@ fn parse_memory(name: &[u16]) -> Option<Luid> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+
+    #[test]
+    fn a_card_keeps_its_id_when_it_comes_back() {
+        let card = |device, twin| Card { vendor: 0x10DE, device, subsys: 1, twin };
+        let mut cards = Vec::new();
+        let ids = |list: &[Card], cards: &mut Vec<Card>| list.iter().map(|c| card_id(cards, *c)).collect::<Vec<_>>();
+        assert_eq!(ids(&[card(1, 0), card(2, 0)], &mut cards), [0, 1]);
+        // cài lại driver: cùng card, thứ tự khác
+        assert_eq!(ids(&[card(2, 0), card(1, 0)], &mut cards), [1, 0]);
+        // card 1 bị tắt, card mới được gắn: không lấy số của card 1
+        assert_eq!(ids(&[card(2, 0), card(3, 0)], &mut cards), [1, 2]);
+        assert_eq!(ids(&[card(1, 0), card(2, 0)], &mut cards), [0, 1]);
+        // hai card giống hệt nhau vẫn có hai số
+        assert_eq!(ids(&[card(4, 0), card(4, 1)], &mut cards), [3, 4]);
+    }
+
+    #[test]
+    fn machine_gpu_list_is_read_again_and_keeps_ids() {
+        let mut gpu = GpuSampler::new();
+        let before: Vec<(String, String)> = gpu.info().into_iter().map(|i| (i.id, i.name)).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        gpu.sample();
+        println!("GPU {before:?} | có bộ đếm: {} | LUID lạ: {} | bỏ qua: {}", gpu.counting(), gpu.unknown.len(), gpu.ignored.len());
+        let start = Instant::now();
+        for _ in 0..1_000 {
+            let _ = unsafe { gpu.factory.as_ref().unwrap().IsCurrent() };
+        }
+        println!("IsCurrent x1000: {:?}", start.elapsed());
+        // như sau khi cài lại driver: mọi LUID đã biết đều sai
+        for adapter in &mut gpu.adapters {
+            adapter.luid.high ^= 0x5555;
+        }
+        gpu.sample();
+        assert!(before.is_empty() || !gpu.unknown.is_empty() || !gpu.counting());
+        gpu.checked = Instant::now() - RECHECK;
+        let start = Instant::now();
+        let (now, _) = gpu.sample();
+        println!("liệt kê lại trong nhịp đo: {:?}", start.elapsed());
+        assert_eq!(now.into_iter().map(|g| (g.id, g.name)).collect::<Vec<_>>(), before);
+        assert!(gpu.unknown.is_empty());
+    }
 
     #[test]
     fn machine_adapter_info_matches_sampler() {

@@ -10,7 +10,7 @@
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
   import { APP_VERSION } from './version.js';
-  import { fmtGB, fmtBytes, fmtInt, copyText, errText, KIND_LABELS, KIND_ORDER } from './format.js';
+  import { fmtGB, fmtBytes, fmtInt, copyText, errText, diskType, KIND_LABELS, KIND_ORDER } from './format.js';
   import { t, i18n, LOCALES } from './i18n.svelte.js';
   import { MCP_CLIENTS } from './mcpClients.js';
   import { updater } from './update.svelte.js';
@@ -202,7 +202,7 @@
       `RAM: ${memText(i)}`,
       ...i.mem_modules.map((m) => `  ${m.slot}: ${fmtBytes(m.size)} ${m.kind} ${m.form} ${m.speed ? m.speed + ' MT/s' : ''} ${m.maker} ${m.part}`.replace(/\s+/g, ' ').trimEnd()),
       ...(i.gpus || []).map((g) => `GPU: ${g.name} · VRAM ${fmtBytes(g.ded_total)}`),
-      ...i.disks.map((d) => t('settings.mt.disk', { id: d.id, model: d.model || d.name, size: fmtBytes(d.size), type: d.ssd ? 'SSD' : 'HDD' })),
+      ...i.disks.map((d) => t('settings.mt.disk', { id: d.id, model: d.model || d.name, size: fmtBytes(d.size), type: diskType(d) || '–' })),
       t('settings.mt.screen', { screen: screenText() }),
       `App: Vietnamese's Ultimate W App ${APP_VERSION}`,
     ];
@@ -532,7 +532,7 @@
               <h3 class="mc-head"><Glyph name="disk" size={14} /> {t('settings.m.disks')}</h3>
               <dl class="props about">
                 {#each info.disks as d (d.id)}
-                  <dt>{t('settings.m.disk', { id: d.id })}</dt><dd>{d.model || d.name} · {fmtBytes(d.size)} · {d.ssd ? 'SSD' : 'HDD'}</dd>
+                  <dt>{t('settings.m.disk', { id: d.id })}</dt><dd>{[d.model || d.name, fmtBytes(d.size), diskType(d)].filter(Boolean).join(' · ')}</dd>
                 {/each}
               </dl>
             </div>

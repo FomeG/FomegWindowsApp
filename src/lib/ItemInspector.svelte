@@ -59,9 +59,11 @@
   const sampling = $derived(!win.hidden && prefs.interval > 0);
   function sample(id) {
     if (win.hidden || !(prefs.interval > 0)) return;
-    ht.push(Date.now());
+    const now = Date.now(), last = ht[ht.length - 1];
+    if (now - last > 5000) { ht.push((last + now) / 2); hm.push(NaN); } // vừa ẩn / tạm dừng / máy ngủ: ngắt nét
+    ht.push(now);
     hm.push((store.ram.get(id) ?? 0) * 1048576);
-    if (ht.length > N) { ht.shift(); hm.shift(); }
+    while (ht.length > N) { ht.shift(); hm.shift(); }
     hv++;
   }
 

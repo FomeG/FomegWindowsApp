@@ -14,20 +14,29 @@ percentages are 0..100 floats, times are Unix milliseconds unless stated.
            "committed": 24000000000, "commit_limit": 32000000000, "cached": 2500000000,
            "paged_pool": 600000000, "nonpaged_pool": 300000000 },
   "disks": [ { "id": "0", "name": "Đĩa 0 (C: D:)", "active": 1.5, "read": 5600000, "write": 130000 } ],
-  "nets":  [ { "id": "Intel[R] Wi-Fi 6E AX211 160MHz", "name": "Wi-Fi", "kind": "wifi", "rx": 2400, "tx": 3000 } ],
+  "nets":  [ { "id": "19985273102270464", "name": "Wi-Fi", "desc": "Intel(R) Wi-Fi 6E AX211 160MHz", "kind": "wifi",
+               "rx": 2400, "tx": 3000, "link_bps": 1201000000 } ],
   "gpus":  [ { "id": "0", "name": "NVIDIA GeForce RTX 3050 Laptop GPU", "util": 8.0,
                "engines": [ { "name": "3D", "util": 8.0 }, { "name": "Copy", "util": 0.0 },
                             { "name": "Video Decode", "util": 0.0 }, { "name": "Video Encode", "util": 0.0 } ],
                "ded_used": 500000000, "ded_total": 4000000000, "shared_used": 100000000, "shared_total": 8000000000 } ],
+  "gpu_counters": true,
   "counts": { "processes": 313, "threads": 6052, "handles": 157737 },
   "uptime_s": 15600,
   "battery": { "percent": 100, "charging": false, "plugged": true }
 }
 ```
 `battery` is `null` on desktops. `disks`, `nets`, `gpus` keep a stable order and stable `id`s.
-`nets` lists only adapters that are up (not loopback / virtual-filter duplicates).
+`cpu.mhz` is the speed the CPU runs at now (turbo included), averaged over the logical CPUs.
+`nets` lists only adapters that are up (not loopback / virtual-filter duplicates); `id` is the adapter's LUID (an internal number, never
+shown), `name` the connection name, `desc` the adapter model.
+`gpus[].id` belongs to the card: it stays the same when the card's driver restarts or the card comes back later in the same run.
+When Windows' performance counters are damaged or turned off, `disks` is empty and `gpu_counters` is `false` (the GPU numbers are then
+meaningless zeros): show "–", not 0. The backend tries again every minute.
 
-### Command `system_info()` → static facts (call once)
+### Command `system_info({ refresh? })` → static facts + the disks and GPUs present
+The answer is kept for the session. Ask again with `refresh: true` when the disks or GPUs (`id` + `name`) in `metrics` are no longer the
+ones it lists (a drive plugged in, a driver reinstalled).
 ```json
 { "cpu_name": "12th Gen Intel(R) Core(TM) i5-12450H", "cores": 8, "logical": 12, "base_mhz": 2000,
   "mem_total": 16800000000,
@@ -43,6 +52,9 @@ percentages are 0..100 floats, times are Unix milliseconds unless stated.
 `mem_modules` / `mem_slots` / `board` / `system` (SMBIOS type 1 maker + product) / `bios` (type 0 vendor · version · date) come from the firmware SMBIOS table (`core/smbios.rs`, ~0.1 ms, read once and cached
 with the rest of `system_info`). Any of them may be empty/0 when the firmware doesn't fill them in; `speed` is the configured
 speed in MT/s (0 = unknown); JEDEC maker codes like `802C` are mapped to names.
+
+`base_mhz` is the highest rated speed of the CPU's cores. `disks[].ssd` is `true`, `false` or `null` when the drive does not say (USB
+sticks, card readers, virtual disks).
 
 ### Command `metrics_history({ since? })` → columnar history (length set by `set_history_len`, default 1 h)
 ```json

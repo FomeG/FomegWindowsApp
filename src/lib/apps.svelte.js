@@ -130,7 +130,7 @@ class Apps {
     this.#unlisten = await Promise.all([
       api.listen('app_size', (e) => {
         if (e.gen !== this.#gen) return;
-        this.sizes.set(e.path.toLowerCase(), { bytes: e.bytes, files: e.files, done: e.done, at: Date.now() });
+        this.sizes.set(e.path.toLowerCase(), { bytes: e.bytes, files: e.files, done: e.done, at: Date.now(), gen: e.gen });
         this.measuring = Math.max(0, this.measuring - 1);
         this.#sizesChanged();
       }),
@@ -187,7 +187,7 @@ class Apps {
       if (gen !== this.#gen) return;
       this.measuring = 0;
       // đo lại hết mà thư mục nào không có số mới (không đọc được nữa) thì số cũ không còn đúng
-      if (all) for (const p of seen) if (this.sizes.get(p)?.at < start) this.sizes.delete(p);
+      if (all) for (const p of seen) if (this.sizes.has(p) && this.sizes.get(p).gen !== gen) this.sizes.delete(p);
       this.#sizesChanged();
     });
   }

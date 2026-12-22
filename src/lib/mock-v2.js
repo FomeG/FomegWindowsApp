@@ -27,7 +27,7 @@ const MS = 'Microsoft Corporation';
 
 const CORES = 12;
 const MEM_TOTAL = 16_869_330_944; // ~15,7 GB
-const NET_ID = 'Intel[R] Wi-Fi 6E AX211 160MHz';
+const NET_ID = '19985273102270464'; // LUID của card, như backend
 const ENGINES = ['3D', 'Copy', 'Video Decode', 'Video Encode'];
 
 export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {}) {
@@ -334,7 +334,8 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
         paged_pool: Math.round(610 * MB), nonpaged_pool: Math.round(320 * MB + rand() * 2 * MB),
       },
       disks: [{ id: '0', name: info.disks[0].name, active: Math.round(active * 10) / 10, read: Math.round(diskRead), write: Math.round(diskWrite) }],
-      nets: [{ id: NET_ID, name: 'Wi-Fi', kind: 'wifi', rx: Math.round(rx), tx: Math.round(tx) }],
+      nets: [{ id: NET_ID, name: 'Wi-Fi', desc: 'Intel(R) Wi-Fi 6E AX211 160MHz', kind: 'wifi', rx: Math.round(rx), tx: Math.round(tx), link_bps: 1_201_000_000 }],
+      gpu_counters: true,
       gpus: info.gpus.map((g, gi) => {
         const s = gpuState[gi];
         const eng = ENGINES.map((name, k) => ({ name, util: Math.round(s.eng[k] * 10) / 10 }));

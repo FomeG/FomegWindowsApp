@@ -147,6 +147,13 @@
             ctx.fill();
           }
           ctx.beginPath();
+          if (sg.length === 2) {
+            // một mẫu lẻ giữa hai khoảng trống (đang tạm dừng, bấm Làm mới): không có đường nào để nối
+            ctx.fillStyle = `rgb(${s.color})`;
+            ctx.arc(sg[0], sg[1], lw, 0, Math.PI * 2);
+            ctx.fill();
+            continue;
+          }
           ctx.moveTo(sg[0], sg[1]);
           for (let k = 2; k < sg.length; k += 2) ctx.lineTo(sg[k], sg[k + 1]);
           ctx.strokeStyle = `rgb(${s.color})`;
@@ -164,7 +171,7 @@
       const th = tStart + (hover.x / w) * range;
       let i = Math.min(n - 1, lowerBound(t, th));
       if (i > 0 && Math.abs(t[i - 1] - th) < Math.abs(t[i] - th)) i--;
-      if (i >= i0) {
+      if (i >= i0 && series.some((s) => s.data?.[i] === s.data?.[i] && s.data?.[i] != null)) { // giữa khoảng trống: không có gì để chỉ
         const xx = Math.round(x(t[i])) + 0.5;
         ctx.strokeStyle = light ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.5)';
         ctx.setLineDash([3, 3]);

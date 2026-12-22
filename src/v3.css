@@ -171,6 +171,7 @@ button.sb-admin:hover:not(:disabled) { background: var(--panel-3); color: var(--
 .usebar span { display: block; height: 100%; border-radius: 4px; }
 .eng-mini, .disk-rows { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .eng-mini > div, .disk-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; }
+.disk-rows > .net-row { grid-template-columns: fit-content(60%) minmax(0, 1fr); }
 .eng-mini i, .disk-rows i { grid-column: 1 / span 2; height: 4px; border-radius: 2px; background: rgba(63, 185, 80, 0.16); overflow: hidden; }
 .eng-mini b, .disk-rows b { display: block; height: 100%; background: rgb(63, 185, 80); border-radius: 2px; }
 .rc-spark { margin: auto -12px 0; height: 40px; flex: none; }

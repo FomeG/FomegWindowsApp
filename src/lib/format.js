@@ -191,6 +191,11 @@ export function fmtGHz(mhz) {
   return nf(2).format((mhz || 0) / 1000) + ' GHz';
 }
 
+/** Loại đĩa (system_info.disks): '' khi chưa có thông tin hoặc ổ không trả lời (USB, thẻ nhớ, ổ ảo). */
+export function diskType(info) {
+  return info?.ssd == null ? '' : info.ssd ? 'SSD' : 'HDD';
+}
+
 /** Thanh RAM (system_info.mem_modules) -> các dòng đã gộp thanh giống nhau:
  *  "2 × Micron Technology 4ATF1G64HZ-3G2F1 · DDR4 · SODIMM · 8 GB · 3200 MT/s" */
 export function memModuleLines(info) {

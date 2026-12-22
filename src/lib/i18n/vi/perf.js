@@ -89,6 +89,7 @@ export default {
   'perf.bat.charging_l': 'đang sạc',
   'perf.bat.plugged_l': 'đã cắm sạc',
 
+  'perf.no_counters': 'Bộ đếm hiệu năng của Windows đang hỏng hoặc bị tắt nên không có số. App tự thử lại mỗi phút; thường sửa được bằng lệnh lodctr /R trong Terminal quyền quản trị.',
   'perf.toast.info_fail': 'Không đọc được thông tin máy',
   'perf.toast.metrics_fail': 'Không nhận được số liệu hệ thống',
   'perf.toast.interval_fail': 'Không đổi được chu kỳ cập nhật',
@@ -124,6 +125,7 @@ export default {
   'perf.rc.gpu_tip': 'Xem chi tiết GPU',
   'perf.rc.busiest_engine': 'tác vụ bận nhất: {name}',
   'perf.rc.no_gpu': 'không có GPU',
+  'perf.rc.unreadable': 'không đọc được',
   'perf.rc.disk_tip': 'Xem chi tiết đĩa',
   'perf.rc.disk_io': 'Đĩa & I/O',
   'perf.rc.disk_rw': 'đọc {r} · ghi {w}',

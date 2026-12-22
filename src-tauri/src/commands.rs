@@ -449,6 +449,7 @@ pub async fn open_log() -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // Hiệu năng
 // ---------------------------------------------------------------------------
+/// Thông tin tĩnh của máy, giữ lại cả phiên. `refresh` = đọc lại (giao diện gọi khi danh sách đĩa / GPU của `metrics` đổi).
 #[derive(Serialize, Clone)]
 pub struct SystemInfoOut {
     #[serde(flatten)]
@@ -459,9 +460,11 @@ pub struct SystemInfoOut {
 static SYSINFO: LazyLock<std::sync::Mutex<Option<SystemInfoOut>>> = LazyLock::new(|| std::sync::Mutex::new(None));
 
 #[tauri::command]
-pub async fn system_info() -> Result<SystemInfoOut, String> {
-    if let Some(v) = SYSINFO.lock().ok().and_then(|g| g.clone()) {
-        return Ok(v);
+pub async fn system_info(refresh: Option<bool>) -> Result<SystemInfoOut, String> {
+    if refresh != Some(true) {
+        if let Some(v) = SYSINFO.lock().ok().and_then(|g| g.clone()) {
+            return Ok(v);
+        }
     }
     let v = blocking(|| SystemInfoOut { base: metrics::system_info(), gpus: gpu::adapter_info() }).await?;
     if let Ok(mut g) = SYSINFO.lock() {
@@ -1625,7 +1628,8 @@ impl crate::core::agent_tools::AppData for AppView {
     fn history(&self, minutes: u32) -> Option<String> {
         let keep = self.0.history_ms.load(Ordering::Relaxed);
         let total = self.0.total_mem.load(Ordering::Relaxed);
-        self.0.history.lock().ok()?.summary(minutes, keep, total)
+        let names = self.0.names.lock().ok()?;
+        self.0.history.lock().ok()?.summary(minutes, keep, total, &names)
     }
 
     fn disk_summary(&self, focus: Option<&str>) -> Option<String> {

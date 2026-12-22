@@ -106,6 +106,12 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Refreshing during a measurement no longer loses the sizes already measured.** Leaving the Apps page really stops measuring, and sizes older than 10 minutes are measured again when you open it.
 - **The "Leftovers" tab remembers what you unticked after every scan.** Uninstalling an app while a cleanup is running no longer hides its result either.
 - **A reminder about folders that were not cleaned when the PC restarted midway.** If an uninstaller restarts the PC, the Apps page tells you the next time you open it and leads to the "Leftovers" tab.
+- **The CPU speed is the real one.** On many PCs it used to stay at the base speed; now you see turbo too (test PC: 2.99 GHz instead of 2.00 GHz). The base speed on the Performance page and in Settings → About is also the one the manufacturer states.
+- **Charts break where nothing was measured.** While the PC slept, or with no sampling while hidden, the chart leaves that time empty instead of drawing a straight line as if there were readings.
+- **GPU numbers stay right after a driver reinstall or when a card is added.** GPU usage used to stay at 0 % until you reopened the app; now the app notices within about 10 seconds and keeps the chart of that card.
+- **A drive plugged in while the app is open shows its name and size.** USB drives and memory cards that do not tell their type show "–", no longer SSD or HDD.
+- **Performance → Network shows the adapter name instead of a 17-digit number.** The AI assistant and MCP also get the name when they look at the history, and the Network card on the Overview no longer cuts off the connection name.
+- **The app says so when Windows performance counters are damaged.** GPU and disk show "–" with a way to repair them instead of 0, and the app tries again every minute.
 
 ### Security
 

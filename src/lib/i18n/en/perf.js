@@ -89,6 +89,7 @@ export default {
   'perf.bat.charging_l': 'charging',
   'perf.bat.plugged_l': 'plugged in',
 
+  'perf.no_counters': "Windows performance counters are damaged or turned off, so there is no reading. The app tries again every minute; running lodctr /R in an administrator Terminal usually repairs them.",
   'perf.toast.info_fail': "Couldn't read system information",
   'perf.toast.metrics_fail': "Couldn't receive system metrics",
   'perf.toast.interval_fail': "Couldn't change the update interval",
@@ -124,6 +125,7 @@ export default {
   'perf.rc.gpu_tip': 'View GPU details',
   'perf.rc.busiest_engine': 'busiest engine: {name}',
   'perf.rc.no_gpu': 'no GPU',
+  'perf.rc.unreadable': 'no reading',
   'perf.rc.disk_tip': 'View disk details',
   'perf.rc.disk_io': 'Disk & I/O',
   'perf.rc.disk_rw': 'read {r} · write {w}',

@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use crate::tr;
 use std::mem::{offset_of, size_of, size_of_val, swap, take};
+use std::sync::Once;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -25,8 +26,9 @@ use windows::Win32::System::Ioctl::{
 };
 use windows::Win32::System::Performance::{
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
-    PdhGetRawCounterArrayW, PdhOpenQueryW, PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT,
-    PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_INVALID_ARGUMENT, PDH_MORE_DATA,
+    PdhGetFormattedCounterValue, PdhGetRawCounterArrayW, PdhOpenQueryW, PDH_CSTATUS_NEW_DATA,
+    PDH_CSTATUS_VALID_DATA, PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER,
+    PDH_HQUERY, PDH_INVALID_ARGUMENT, PDH_INVALID_HANDLE, PDH_MORE_DATA,
 };
 use windows::Win32::System::Power::{
     CallNtPowerInformation, GetSystemPowerStatus, ProcessorInformation, SYSTEM_POWER_STATUS,
@@ -113,7 +115,8 @@ pub struct DiskInfo {
     pub name: String,
     pub model: String,
     pub size: u64,
-    pub ssd: bool,
+    /// None = ổ không trả lời (USB, thẻ nhớ, ổ ảo…): không đoán
+    pub ssd: Option<bool>,
 }
 
 #[derive(Serialize, Clone)]
@@ -175,7 +178,8 @@ struct CpuSampler {
 }
 
 impl CpuSampler {
-    fn sample(&mut self) -> Cpu {
+    /// `speed` = (MHz đang chạy, % so với tốc độ cơ bản) từ bộ đếm hiệu năng, None khi không đọc được.
+    fn sample(&mut self, speed: (Option<f64>, Option<f64>)) -> Cpu {
         let logical = logical_count() as usize;
         let mut cores = vec![0.0; logical];
         self.current.resize(logical, ProcessorTimes::default());
@@ -208,25 +212,53 @@ impl CpuSampler {
         }
 
         let total = cores.iter().sum::<f32>() / logical.max(1) as f32;
-        self.power.resize(logical, ProcessorPower::default());
-        self.power.fill(ProcessorPower::default());
-        // ProcessorInformation ghi một cấu trúc tần số vào mỗi phần tử.
-        let status = unsafe {
-            CallNtPowerInformation(
-                ProcessorInformation,
-                None,
-                0,
-                Some(self.power.as_mut_ptr().cast()),
-                size_of_val(self.power.as_slice()) as u32,
-            )
-        };
-        let mhz = if status.0 >= 0 {
-            let sum: u64 = self.power.iter().map(|p| u64::from(p.current_mhz)).sum();
-            (sum / logical.max(1) as u64) as u32
-        } else {
-            0
-        };
+        let mhz = running_mhz(speed.0, speed.1, || {
+            read_power(&mut self.power);
+            (mean_mhz(&self.power, |p| p.max_mhz), mean_mhz(&self.power, |p| p.current_mhz))
+        });
         Cpu { total, cores, mhz }
+    }
+}
+
+/// Tốc độ và mức trần của từng CPU logic do Windows khai báo; rỗng khi không đọc được.
+fn read_power(power: &mut Vec<ProcessorPower>) {
+    power.clear();
+    power.resize(logical_count() as usize, ProcessorPower::default());
+    // ProcessorInformation ghi một cấu trúc tần số vào mỗi phần tử.
+    let status = unsafe {
+        CallNtPowerInformation(
+            ProcessorInformation,
+            None,
+            0,
+            Some(power.as_mut_ptr().cast()),
+            size_of_val(power.as_slice()) as u32,
+        )
+    };
+    if status.0 < 0 {
+        power.clear();
+    }
+}
+
+/// Trung bình của các CPU có khai báo (máy nhiều nhóm CPU: Windows chỉ điền nhóm hiện tại).
+fn mean_mhz(power: &[ProcessorPower], field: impl Fn(&ProcessorPower) -> u32) -> u32 {
+    let (sum, n) = power
+        .iter()
+        .map(|p| u64::from(field(p)))
+        .filter(|&mhz| mhz > 0)
+        .fold((0, 0), |(sum, n), mhz| (sum + mhz, n + 1));
+    (sum / u64::max(n, 1)) as u32
+}
+
+/// MHz đang chạy: bộ đếm tần số thật → mức trần × % hiệu năng → số Windows khai báo (số này không thấy được lúc tăng tốc,
+/// trên nhiều máy còn đứng yên một chỗ). `power` = (trung bình mức trần, trung bình số khai báo), chỉ hỏi khi cần.
+fn running_mhz(actual: Option<f64>, percent: Option<f64>, power: impl FnOnce() -> (u32, u32)) -> u32 {
+    if let Some(mhz) = actual.filter(|mhz| (1.0..100_000.0).contains(mhz)) {
+        return mhz.round() as u32;
+    }
+    let (max, current) = power();
+    match percent.filter(|p| (1.0..1_000.0).contains(p)) {
+        Some(percent) if max > 0 => (f64::from(max) * percent / 100.0).round() as u32,
+        _ => current,
     }
 }
 
@@ -284,50 +316,127 @@ const DISK_PATHS: [PCWSTR; 3] = [
     w!(r"\PhysicalDisk(*)\Disk Read Bytes/sec"),
     w!(r"\PhysicalDisk(*)\Disk Write Bytes/sec"),
 ];
+const CPU_PATHS: [PCWSTR; 2] = [
+    w!(r"\Processor Information(_Total)\Actual Frequency"),
+    w!(r"\Processor Information(_Total)\% Processor Performance"),
+];
 // Giá trị từ pdh.h, chưa được windows 0.62 xuất ra.
 const PDH_FMT_NOCAP100: u32 = 0x8000;
+/// Bộ đếm hiệu năng của Windows hỏng / bị tắt: thử mở lại sau chừng này (sửa bằng `lodctr /R` lúc app đang chạy là đọc lại được).
+pub(super) const PDH_RETRY: Duration = Duration::from_secs(60);
 
-struct DiskQuery {
+/// Ghi log đúng một lần cho mỗi loại bộ đếm hỏng.
+pub(super) fn log_counters(once: &Once, what: &str, status: u32) {
+    once.call_once(|| super::util::log_line(&format!("Không đọc được bộ đếm hiệu năng {what} của Windows (PDH 0x{status:08X}); thử lại mỗi phút.")));
+}
+
+/// Các bộ đếm đọc mỗi nhịp, chung một truy vấn = một lần thu: đĩa (mỗi bộ đếm có một dòng cho mỗi đĩa) và tốc độ CPU.
+struct PerfQuery {
     query: PDH_HQUERY,
-    counters: [PDH_HCOUNTER; DISK_PATHS.len()],
+    disk: [PDH_HCOUNTER; DISK_PATHS.len()],
+    /// thiếu cũng không sao (bản Windows cũ không có Actual Frequency): xem running_mhz
+    cpu: [PDH_HCOUNTER; CPU_PATHS.len()],
     buffer: CounterBuffer,
+    /// lần mở gần nhất, và kết quả của lần thu gần nhất
+    opened: Instant,
+    status: u32,
 }
 
 // Handle PDH là mã định danh của hệ điều hành. Mỗi truy vấn có một chủ sở hữu,
 // chỉ được dùng tuần tự qua &mut self và có thể chuyển sang luồng lấy mẫu.
-unsafe impl Send for DiskQuery {}
+unsafe impl Send for PerfQuery {}
 
-impl DiskQuery {
+impl PerfQuery {
     fn new() -> Self {
         let mut this = Self {
             query: PDH_HQUERY::default(),
-            counters: [PDH_HCOUNTER::default(); DISK_PATHS.len()],
+            disk: Default::default(),
+            cpu: Default::default(),
             buffer: CounterBuffer::default(),
+            opened: Instant::now(),
+            status: 0,
         };
-        // Các đường dẫn là chuỗi UTF-16 kết thúc bằng NUL và tồn tại suốt chương trình.
-        if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut this.query) } == 0 {
-            for (path, counter) in DISK_PATHS.into_iter().zip(&mut this.counters) {
-                // Handle bộ đếm được truy vấn sở hữu và sẽ được đóng cùng truy vấn.
-                if unsafe { PdhAddEnglishCounterW(this.query, path, 0, counter) } != 0 {
-                    *counter = PDH_HCOUNTER::default();
-                }
-            }
-            // Lấy mốc đầu cho bộ đếm tốc độ.
-            let _ = unsafe { PdhCollectQueryData(this.query) };
-        } else {
-            this.query = PDH_HQUERY::default();
-        }
+        this.open();
         this
     }
 
-    fn sample(&mut self) -> Vec<Disk> {
-        // Truy vấn và các bộ đếm chỉ được cập nhật tại đây trong luồng lấy mẫu.
-        if self.query.is_invalid() || unsafe { PdhCollectQueryData(self.query) } != 0 {
-            return Vec::new();
+    /// Mở truy vấn và lấy mốc đầu cho các bộ đếm tốc độ.
+    fn open(&mut self) {
+        self.close();
+        self.opened = Instant::now();
+        self.status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut self.query) };
+        if self.status != 0 {
+            self.query = PDH_HQUERY::default();
+            return;
         }
+        let mut missing = 0;
+        // Các đường dẫn là chuỗi UTF-16 kết thúc bằng NUL và tồn tại suốt chương trình.
+        for (path, counter) in DISK_PATHS.into_iter().zip(&mut self.disk) {
+            // Handle bộ đếm được truy vấn sở hữu và sẽ được đóng cùng truy vấn.
+            let status = unsafe { PdhAddEnglishCounterW(self.query, path, 0, counter) };
+            if status != 0 {
+                *counter = PDH_HCOUNTER::default();
+                missing = status;
+            }
+        }
+        for (path, counter) in CPU_PATHS.into_iter().zip(&mut self.cpu) {
+            if unsafe { PdhAddEnglishCounterW(self.query, path, 0, counter) } != 0 {
+                *counter = PDH_HCOUNTER::default();
+            }
+        }
+        let collected = unsafe { PdhCollectQueryData(self.query) };
+        self.status = if missing != 0 { missing } else { collected };
+    }
+
+    fn close(&mut self) {
+        if !self.query.is_invalid() {
+            // Đóng truy vấn cũng giải phóng toàn bộ bộ đếm thuộc truy vấn.
+            let _ = unsafe { PdhCloseQuery(self.query) };
+        }
+        self.query = PDH_HQUERY::default();
+        self.disk = Default::default();
+        self.cpu = Default::default();
+    }
+
+    /// Thu mọi bộ đếm một lần cho nhịp này. false = nhịp này không có số nào.
+    fn collect(&mut self) -> bool {
+        let broken = self.status != 0 || self.disk.iter().any(PDH_HCOUNTER::is_invalid);
+        if broken {
+            static LOGGED: Once = Once::new();
+            log_counters(&LOGGED, "đĩa", self.status);
+            if self.opened.elapsed() >= PDH_RETRY {
+                // vừa lấy mốc mới: nhịp sau mới có khoảng đủ dài để tính tốc độ
+                self.open();
+                return false;
+            }
+        }
+        self.status = if self.query.is_invalid() {
+            PDH_INVALID_HANDLE
+        } else {
+            unsafe { PdhCollectQueryData(self.query) }
+        };
+        self.status == 0
+    }
+
+    /// (MHz đang chạy, % so với tốc độ cơ bản) của lần thu gần nhất.
+    fn cpu_speed(&self) -> (Option<f64>, Option<f64>) {
+        let read = |counter: PDH_HCOUNTER| {
+            let mut value = PDH_FMT_COUNTERVALUE::default();
+            let format = PDH_FMT(PDH_FMT_DOUBLE.0 | PDH_FMT_NOCAP100);
+            let ok = !counter.is_invalid()
+                && unsafe { PdhGetFormattedCounterValue(counter, format, None, &mut value) } == 0
+                && matches!(value.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA);
+            // PDH_FMT_DOUBLE chỉ định thành viên doubleValue của union.
+            Some(unsafe { value.Anonymous.doubleValue }).filter(|v| ok && v.is_finite())
+        };
+        (read(self.cpu[0]), read(self.cpu[1]))
+    }
+
+    /// Đĩa của lần thu gần nhất.
+    fn disks(&mut self) -> Vec<Disk> {
         let mut disks: Vec<Disk> = Vec::new();
         let format = PDH_FMT(PDH_FMT_DOUBLE.0 | PDH_FMT_NOCAP100);
-        for (index, counter) in self.counters.into_iter().enumerate() {
+        for (index, counter) in self.disk.into_iter().enumerate() {
             if counter.is_invalid() {
                 continue;
             }
@@ -367,7 +476,7 @@ impl DiskQuery {
     fn instances(&mut self) -> Vec<Disk> {
         // Mẫu thô có tên đĩa ngay sau lần thu đầu, chưa cần chờ tính tốc độ.
         for counter in self
-            .counters
+            .disk
             .into_iter()
             .filter(|counter| !counter.is_invalid())
         {
@@ -391,6 +500,12 @@ impl DiskQuery {
             }
         }
         Vec::new()
+    }
+}
+
+impl Drop for PerfQuery {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -747,17 +862,17 @@ fn now_ms() -> i64 {
 
 pub struct MetricsSampler {
     cpu: CpuSampler,
-    disk_query: DiskQuery,
+    perf: PerfQuery,
     net: NetSampler,
 }
 
 impl MetricsSampler {
-    /// Mở truy vấn đĩa và lấy mốc đầu tiên cho các bộ đếm PDH.
+    /// Mở truy vấn và lấy mốc đầu tiên cho các bộ đếm PDH.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
             cpu: CpuSampler::default(),
-            disk_query: DiskQuery::new(),
+            perf: PerfQuery::new(),
             net: NetSampler::default(),
         }
     }
@@ -765,26 +880,18 @@ impl MetricsSampler {
     /// Lấy số liệu hiện tại. CPU và mạng cần mẫu trước để tính chênh lệch.
     pub fn sample(&mut self) -> Metrics {
         let t = now_ms();
-        let cpu = self.cpu.sample();
+        let counted = self.perf.collect();
+        let cpu = self.cpu.sample(if counted { self.perf.cpu_speed() } else { (None, None) });
         let (mem, counts) = memory_and_counts();
         Metrics {
             t,
             cpu,
             mem,
-            disks: self.disk_query.sample(),
+            disks: if counted { self.perf.disks() } else { Vec::new() },
             nets: self.net.sample(),
             counts,
             uptime_s: uptime_ms() / 1000,
             battery: battery(),
-        }
-    }
-}
-
-impl Drop for MetricsSampler {
-    fn drop(&mut self) {
-        if !self.disk_query.query.is_invalid() {
-            // Đóng truy vấn cũng giải phóng toàn bộ bộ đếm thuộc truy vấn.
-            let _ = unsafe { PdhCloseQuery(self.disk_query.query) };
         }
     }
 }
@@ -978,12 +1085,11 @@ impl PhysicalDrive {
             .unwrap_or(0)
     }
 
-    fn is_ssd(&self) -> bool {
+    fn is_ssd(&self) -> Option<bool> {
         let mut buf = [0; size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>()];
         let offset = offset_of!(DEVICE_SEEK_PENALTY_DESCRIPTOR, IncursSeekPenalty);
-        self.property(StorageDeviceSeekPenaltyProperty, &mut buf)
-            .and_then(|bytes| bytes.get(offset))
-            == Some(&0)
+        let penalty = *self.property(StorageDeviceSeekPenaltyProperty, &mut buf)?.get(offset)?;
+        Some(penalty == 0)
     }
 }
 
@@ -1009,7 +1115,7 @@ fn descriptor_text(descriptor: &[u8], field: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes[..end]).trim().to_string())
 }
 
-/// Đọc thông tin tĩnh sau khi bộ lấy mẫu đã khởi tạo PDH để tránh chờ nạp bộ đếm lần đầu.
+/// Thông tin tĩnh của máy, và các đĩa đang có.
 pub fn system_info() -> SystemInfo {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let cpu_key = hklm
@@ -1019,13 +1125,18 @@ pub fn system_info() -> SystemInfo {
         .as_ref()
         .and_then(|key| key.get_value("ProcessorNameString").ok())
         .unwrap_or_default();
-    let base_mhz = cpu_key
-        .and_then(|key| key.get_value("~MHz").ok())
+    // Tốc độ cơ bản = mức trần khai báo của nhân nhanh nhất (`~MHz` là số Windows đo lúc khởi động, hay lệch: 2496 cho máy 2000).
+    let mut power = Vec::new();
+    read_power(&mut power);
+    let base_mhz = power
+        .iter()
+        .map(|p| p.max_mhz)
+        .max()
+        .filter(|&mhz| mhz > 0)
+        .or_else(|| cpu_key.and_then(|key| key.get_value("~MHz").ok()))
         .unwrap_or_default();
 
-    let mut sampler = MetricsSampler::new();
-    let disks = sampler
-        .disk_query
+    let disks = PerfQuery::new()
         .instances()
         .into_iter()
         .map(|disk| {
@@ -1038,7 +1149,7 @@ pub fn system_info() -> SystemInfo {
                     .and_then(PhysicalDrive::model)
                     .unwrap_or_default(),
                 size: drive.as_ref().map_or(0, PhysicalDrive::size),
-                ssd: drive.as_ref().is_some_and(PhysicalDrive::is_ssd),
+                ssd: drive.as_ref().and_then(PhysicalDrive::is_ssd),
             }
         })
         .collect();
@@ -1070,6 +1181,36 @@ mod tests {
         for (unit, ch) in field.iter_mut().zip(value.encode_utf16().chain([0])) {
             *unit = ch;
         }
+    }
+
+    #[test]
+    fn running_speed_prefers_the_real_frequency() {
+        let power = || (2_000, 2_000);
+        assert_eq!(running_mhz(Some(3_046.6), Some(150.0), || unreachable!()), 3_047);
+        // chưa có / không có bộ đếm tần số: mức trần × % hiệu năng (tăng tốc thì trên 100 %)
+        assert_eq!(running_mhz(None, Some(150.0), power), 3_000);
+        assert_eq!(running_mhz(Some(0.0), Some(45.0), power), 900);
+        // không có bộ đếm nào (máy ảo, bộ đếm hỏng): số Windows khai báo
+        assert_eq!(running_mhz(None, None, power), 2_000);
+        assert_eq!(running_mhz(Some(0.0), Some(0.0), || (0, 1_800)), 1_800);
+        // CPU lai có nhiều mức; CPU không khai báo (nhóm khác) không kéo trung bình xuống
+        let cpus = [1_400, 900, 700, 0].map(|max_mhz| ProcessorPower { max_mhz, ..Default::default() });
+        assert_eq!(mean_mhz(&cpus, |p| p.max_mhz), 1_000);
+        assert_eq!(mean_mhz(&[], |p| p.max_mhz), 0);
+    }
+
+    #[test]
+    fn machine_reads_speed_and_disks_in_one_collect() {
+        let mut perf = PerfQuery::new();
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        assert!(perf.collect());
+        let (speed, disks) = (perf.cpu_speed(), perf.disks());
+        println!("tốc độ {speed:?} | đĩa {} | {:?}", disks.len(), started.elapsed());
+        let info = system_info();
+        println!("cơ bản {} MHz | {:?}", info.base_mhz, info.disks.iter().map(|d| (&d.id, &d.name, d.ssd)).collect::<Vec<_>>());
+        assert_eq!(info.disks.iter().map(|d| (&d.id, &d.name)).collect::<Vec<_>>(), disks.iter().map(|d| (&d.id, &d.name)).collect::<Vec<_>>());
+        assert!(info.base_mhz > 0);
     }
 
     #[test]

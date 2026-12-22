@@ -87,6 +87,7 @@
   const ramLines = $derived(memModuleLines(info));
   const diskInfo = (id) => info?.disks?.find((d) => d.id === id);
   const gpuMax = $derived(m?.gpus?.length ? Math.max(...m.gpus.map((g) => g.util)) : 0);
+  const gpuPct = (v) => (sys.gpuOn ? fmtPct(v) : '–');
 
   function summary() {
     if (!m) return '';
@@ -100,7 +101,7 @@
       const di = diskInfo(d.id);
       L.push(t('procs.sum.disk', { name: `${d.name}${di?.model ? ' – ' + di.model : ''}`, active: fmtPct(d.active), read: fmtRate(d.read), write: fmtRate(d.write) }));
     }
-    for (const g of m.gpus || []) L.push(`GPU: ${g.name} – ${fmtPct(g.util)}`);
+    for (const g of m.gpus || []) L.push(`GPU: ${g.name} – ${sys.gpuOn ? fmtPct(g.util) : t('perf.rc.unreadable')}`);
     L.push(t('procs.sum.net', { rx: fmtRate(net.rx), tx: fmtRate(net.tx) }));
     if (m.counts) L.push(t('procs.sum.counts', { p: fmtInt(m.counts.processes), t: fmtInt(m.counts.threads), h: fmtInt(m.counts.handles) }));
     L.push(t('procs.sum.uptime', { v: fmtDuration(m.uptime_s) }));
@@ -227,11 +228,11 @@
 
         {#if m.gpus?.length}
           <section class="insp-card res">
-            <div class="res-head"><Glyph name="gpu" size={15} /><b>GPU</b><span class="res-val" style="color:rgb({C.gpu})">{fmtPct(gpuMax)}</span></div>
+            <div class="res-head"><Glyph name="gpu" size={15} /><b>GPU</b><span class="res-val" style="color:rgb({C.gpu})">{gpuPct(gpuMax)}</span></div>
             {#each m.gpus as g (g.id)}
-              <div class="res-row"><span class="ellipsis" title={g.name}>{g.name}</span><span class="mono muted">{fmtPct(g.util)}</span></div>
+              <div class="res-row"><span class="ellipsis" title={g.name}>{g.name}</span><span class="mono muted">{gpuPct(g.util)}</span></div>
             {/each}
-            <div class="res-sub muted">{t('procs.total_tip.gpu')}</div>
+            <div class="res-sub muted">{t(sys.gpuOn ? 'procs.total_tip.gpu' : 'perf.no_counters')}</div>
             <div class="res-bar"><span style="width:{Math.min(100, gpuMax)}%; background:rgb({C.gpu})"></span></div>
           </section>
         {/if}
