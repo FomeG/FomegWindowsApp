@@ -132,6 +132,8 @@ pub struct AiConfigView {
     pub provider: Provider,
     pub include_context: bool,
     pub tools: bool,
+    /// Công cụ (của trợ lý và MCP) và câu hỏi mẫu có kèm dòng lệnh của tiến trình, mục khởi động, dịch vụ không.
+    pub command_lines: bool,
     /// Giữ cuộc trò chuyện khi đóng app (lưu mã hoá trong `chats\`, xem ai/store.rs).
     pub keep_chats: bool,
     pub providers: BTreeMap<Provider, ProviderSettingsView>,
@@ -152,6 +154,7 @@ pub struct AiConfigUpdate {
     pub provider: Option<String>,
     pub include_context: Option<bool>,
     pub tools: Option<bool>,
+    pub command_lines: Option<bool>,
     pub keep_chats: Option<bool>,
     pub target: Option<String>,
     pub model: Option<String>,
@@ -224,6 +227,8 @@ pub struct AiConfig {
     include_context: bool,
     /// Tắt việc cho trợ lý tự tra cứu máy bằng tool (mặc định bật nên lưu dạng "không").
     no_tools: bool,
+    /// Không gửi dòng lệnh (mặc định gửi, đã che bí mật); xem `command_lines_at`.
+    no_command_lines: bool,
     /// Không lưu cuộc trò chuyện ra đĩa (mặc định lưu nên ghi dạng "không"); xem `keep_chats_at`.
     no_keep_chats: bool,
     providers: Providers,
@@ -350,6 +355,9 @@ impl AiConfig {
         if let Some(tools) = update.tools {
             self.no_tools = !tools;
         }
+        if let Some(send) = update.command_lines {
+            self.no_command_lines = !send;
+        }
         if let Some(keep) = update.keep_chats {
             self.no_keep_chats = !keep;
         }
@@ -427,6 +435,7 @@ impl AiConfig {
             provider: self.provider,
             include_context: self.include_context,
             tools: !self.no_tools,
+            command_lines: !self.no_command_lines,
             keep_chats: !self.no_keep_chats,
             providers: [Provider::Anthropic, Provider::Openai, Provider::Custom]
                 .into_iter()
@@ -454,6 +463,7 @@ impl AiConfig {
             settings: settings.clone(),
             include_context: self.include_context,
             tools: !self.no_tools,
+            command_lines: !self.no_command_lines,
         })
     }
 
@@ -471,23 +481,22 @@ fn valid_effort(effort: &str) -> bool {
 }
 
 fn config_path() -> Option<PathBuf> {
-    env::var_os("LOCALAPPDATA")
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| PathBuf::from(dir).join("fomeg-windows-app").join("ai.json"))
+    super::util::data_dir().map(|dir| dir.join("ai.json"))
 }
 
 pub fn get_config() -> AiConfigView {
     config_view_at(config_path().as_deref())
 }
 
-/// Cấu hình cho giao diện. ai.json không đọc / không hiểu được: giá trị mặc định, trừ "Giữ cuộc trò chuyện" theo
-/// đúng những gì store làm (`keep_chats_at`: tắt), để công tắc không báo "Bật" khi không có gì được lưu.
+/// Cấu hình cho giao diện. ai.json không đọc / không hiểu được: giá trị mặc định, trừ "Giữ cuộc trò chuyện" và "Gửi dòng lệnh"
+/// theo đúng những gì app làm (tắt), để công tắc không báo "Bật" khi thật ra không lưu / không gửi.
 fn config_view_at(path: Option<&Path>) -> AiConfigView {
     match path.map(get_config_at) {
         Some(Ok(config)) => config.view(),
         _ => {
             let mut view = AiConfig::default().view();
             view.keep_chats = path.is_some_and(keep_chats_at);
+            view.command_lines = path.is_none_or(command_lines_at);
             view
         }
     }
@@ -502,32 +511,30 @@ fn get_config_at(path: &Path) -> Result<AiConfig, String> {
     Ok(config)
 }
 
-pub fn include_context_enabled() -> bool {
-    #[derive(Deserialize)]
-    struct ContextSetting {
-        #[serde(default)]
-        include_context: bool,
-    }
-
-    config_path()
-        .and_then(|path| fs::read(path).ok())
-        .and_then(|data| serde_json::from_slice::<ContextSetting>(&data).ok())
-        .is_some_and(|config| config.include_context)
-}
-
-/// Có lưu cuộc trò chuyện không, đọc thẳng ai.json (store gọi dưới khoá của nó, nên tắt xong là không ghi thêm tệp nào).
-/// Chưa có tệp = có (mặc định); tệp không đọc / không hiểu được = KHÔNG (riêng tư trước).
-fn keep_chats_at(path: &Path) -> bool {
-    #[derive(Deserialize)]
-    struct KeepSetting {
-        #[serde(default)]
-        no_keep_chats: bool,
-    }
-
+/// Một lựa chọn lưu dạng "không", đọc thẳng ai.json. Chưa có tệp = có (mặc định); tệp không đọc / không hiểu được = KHÔNG
+/// (riêng tư trước).
+fn allowed_at(path: &Path, no: &str) -> bool {
     match fs::read(path) {
-        Ok(data) => serde_json::from_slice::<KeepSetting>(&data).is_ok_and(|k| !k.no_keep_chats),
+        Ok(data) => serde_json::from_slice::<serde_json::Map<String, Value>>(&data).is_ok_and(|config| match config.get(no) {
+            None => true,
+            Some(value) => value == &Value::Bool(false),
+        }),
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     }
+}
+
+/// Có lưu cuộc trò chuyện không (store gọi dưới khoá của nó, nên tắt xong là không ghi thêm tệp nào).
+fn keep_chats_at(path: &Path) -> bool {
+    allowed_at(path, "no_keep_chats")
+}
+
+fn command_lines_at(path: &Path) -> bool {
+    allowed_at(path, "no_command_lines")
+}
+
+/// "Gửi dòng lệnh" đang bật không. MCP (qua app hoặc chạy riêng) hỏi trước mỗi lần chạy tool, vì nó sống lâu hơn một lượt trợ lý.
+pub fn command_lines_enabled() -> bool {
+    config_path().is_none_or(|path| command_lines_at(&path))
 }
 
 fn now_ms() -> u64 {
@@ -1526,11 +1533,20 @@ pub struct SendConfig {
     settings: ProviderSettings,
     include_context: bool,
     tools: bool,
+    command_lines: bool,
 }
 
 impl SendConfig {
     pub fn include_context(&self) -> bool {
         self.include_context
+    }
+
+    pub fn tools(&self) -> bool {
+        self.tools
+    }
+
+    pub fn command_lines(&self) -> bool {
+        self.command_lines
     }
 }
 
@@ -2698,7 +2714,14 @@ mod tests {
         assert!(!keep_chats_at(&path.0));
         assert!(keep_chats_at(&directory.join("chưa-có.json")));
         assert!(config_view_at(Some(&directory.join("chưa-có.json"))).keep_chats);
+        // gửi dòng lệnh cho trợ lý / MCP: cùng cách lưu
+        assert_eq!(defaults["command_lines"], true);
+        assert!(command_lines_at(&path.0));
+        let off = set_config_at(&path.0, AiConfigUpdate { command_lines: Some(false), ..AiConfigUpdate::default() }).unwrap();
+        assert!(!off.command_lines && !command_lines_at(&path.0));
+        assert!(command_lines_at(&directory.join("chưa-có.json")));
         fs::write(&path.0, b"{not json").unwrap();
+        assert!(!command_lines_at(&path.0) && !config_view_at(Some(&path.0)).command_lines);
         assert!(!keep_chats_at(&path.0));
         // giao diện thấy đúng như store: ai.json hỏng = không lưu, công tắc "Tắt"
         assert!(!config_view_at(Some(&path.0)).keep_chats);

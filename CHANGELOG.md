@@ -18,6 +18,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Option to permanently delete related folders after uninstalling.** Settings → Pages → "Clean related folders after uninstall" offers Move to Recycle Bin (default) or Delete permanently. Whenever there are folders to clean, the uninstall popup and Clean in the Leftovers tab (Apps page) show a "Delete permanently (skip the Recycle Bin)" box that follows the setting and can be switched for each run; while it is ticked, the confirm button says the folders are deleted permanently.
 - **AI assistant conversations survive closing the app (on by default).** Reopen the app and the assistant panel, and the conversation you were in is back, with the assistant still remembering what was said. The "Saved conversations" button at the top of the panel lists the 20 most recent to reopen or delete. Conversations are stored encrypted on this PC (DPAPI), and the app tells you right away if one cannot be saved; turn this off in Settings → AI assistant → "Keep conversations when the app closes", which also deletes the saved ones.
 - **Measure a single folder again on the Disk page.** Right-click a folder → "Measure this folder again" to update its numbers without rescanning the drive, or to finish what was left when you pressed Stop.
+- **Choose whether command lines go to the assistant.** Settings → AI assistant has a new switch, "Send command lines": when it is off, the assistant and the MCP server only send the program path of processes, startup items and services. The descriptions there also name each kind of data that is sent.
 
 ### Changed
 
@@ -133,6 +134,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **An answer that was cut off has a note and a "Continue" button.** An answer that reached the maximum length used to look finished. A look-up step that was stopped no longer spins forever.
 - **Leaving a conversation while the assistant is answering asks first.** Starting a new conversation or opening a saved one no longer silently drops the unfinished answer.
 - **You can select and click inside an answer while it is being written.** Selected text used to be lost at once, because the answer was redrawn all the time. An answer that repeats itself endlessly no longer breaks the chat either.
+- **The assistant no longer files the largest caches under "smaller items".** While the Cleanup page is still measuring, the answer names the items whose size is not known yet and says when the scan was made. A scan older than 30 minutes is repeated first.
+- **Asking the assistant about a port checks both TCP and UDP.** A port used only over UDP used to be reported as not in use. Long lists of services and startup items can now be read to the end instead of being cut off.
 
 ### Security
 

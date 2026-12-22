@@ -244,9 +244,12 @@ class Ai {
     else this.ask(q);
   }
 
-  /** Dòng lệnh đã che mật khẩu / token để đưa vào câu hỏi; '' = trống hoặc không che được thì không gửi. */
+  /** Dòng lệnh đã che mật khẩu / token để đưa vào câu hỏi; '' = trống hoặc không che được thì không gửi. Người dùng tắt "Gửi dòng
+   *  lệnh" thì là câu nói rõ điều đó. */
   async safeCommand(cmd) {
     if (!cmd) return '';
+    if (!this.cfg) await this.loadConfig();
+    if (!this.cfg?.command_lines) return t('ai.cmd_off');
     try {
       return await api.maskSecrets(cmd);
     } catch {

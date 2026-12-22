@@ -28,6 +28,18 @@ pub const MAX_OUT: usize = 6000;
 /// Tool trả kết quả đầy đủ, không cắt ở MAX_OUT.
 const UNCAPPED: &[&str] = &["environment_variables"];
 const SCAN_FRESH: Duration = Duration::from_secs(60);
+/// Lần quét dọn dẹp của trang Dọn dẹp cũ hơn mức này thì tool tự quét lại (app cũng không cho dọn theo nó nữa: cleanup.rs PLAN_LIFETIME).
+const CLEANUP_OLD: Duration = Duration::from_secs(30 * 60);
+/// Như trên, với lần quét riêng của tool (MCP giữ một Toolbox suốt nhiều giờ).
+const CLEANUP_OWN_OLD: Duration = Duration::from_secs(5 * 60);
+/// Đợi các mục đang đo tối đa chừng này rồi trả lời với phần đã có.
+const CLEANUP_WAIT: Duration = Duration::from_secs(10);
+
+// giá trị của các tham số lựa chọn (cái đầu là mặc định): dùng cho cả schema lẫn lúc kiểm tra
+const PROC_SORTS: [&str; 4] = ["cpu", "memory", "disk", "gpu"];
+const SOURCES: [&str; 6] = ["all", "registry", "folder", "task", "service", "store"];
+const START_TYPES: [&str; 7] = ["all", "auto", "delayed", "demand", "disabled", "boot", "system"];
+const APP_SORTS: [&str; 4] = ["size", "name", "date", "last_used"];
 
 /// Dữ liệu chỉ có khi chạy trong app (MCP không có).
 pub trait AppData {
@@ -35,8 +47,10 @@ pub trait AppData {
     fn history(&self, minutes: u32) -> Option<String>;
     /// Tóm tắt lần quét ổ đĩa đang có (trang Ổ cứng), `focus` = thư mục cần chi tiết.
     fn disk_summary(&self, focus: Option<&str>) -> Option<String>;
-    /// Kết quả quét dọn dẹp gần nhất (trang Dọn dẹp).
-    fn cleanup_summary(&self) -> Option<String>;
+    /// Bộ quét của trang Dọn dẹp (kết quả gần nhất, có thể đang đo tiếp).
+    fn cleaner(&self) -> Option<&Cleaner> {
+        None
+    }
     /// Thông tin app: phiên bản, quyền Admin, chu kỳ cập nhật…
     fn app_info(&self) -> String;
     /// Mẫu monitor vừa đo. Hỏi là nhờ monitor chia sẻ tiếp trong vài phút tới, nên lần đầu có thể chưa có.
@@ -78,7 +92,7 @@ pub struct Toolbox<'a> {
     own: Option<Own>,
     scan: Option<(Instant, ScanResult)>,
     cleaner: Option<Cleaner>,
-    /// Gửi dòng lệnh tiến trình (đã lọc bí mật). Tắt = không gửi.
+    /// Gửi dòng lệnh của tiến trình, mục khởi động, dịch vụ (đã lọc bí mật): Cài đặt → Trợ lý AI. Tắt = chỉ gửi đường dẫn exe.
     pub command_lines: bool,
     /// Bật lên thì tool đang chạy thôi đo và trả lời ngay (nút Dừng của trợ lý trong app; MCP không có).
     pub stop: Arc<AtomicBool>,
@@ -108,7 +122,7 @@ impl<'a> Toolbox<'a> {
             tool("list_processes", "Processes sorted by cpu, memory, disk or gpu, optionally filtered by part of the name. group=true sums processes of the same app (e.g. all chrome.exe). Each line has the PID and parent PID (PIDs or image names go in a `ket_thuc` proposal).", json!({
                 "type": "object",
                 "properties": {
-                    "sort": { "type": "string", "enum": ["cpu", "memory", "disk", "gpu"] },
+                    "sort": { "type": "string", "enum": PROC_SORTS },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
                     "name": { "type": "string", "description": "Part of the image name, e.g. chrome" },
                     "group": { "type": "boolean" }
@@ -116,28 +130,31 @@ impl<'a> Toolbox<'a> {
             })),
             tool("process_report", "Everything known about one process: path, publisher, description, command line, user, start time, usage, parent chain, children, Windows services it hosts, ports it listens on, whether it starts with Windows. Use it to explain what a process is and whether it is safe.", pid()),
             tool("process_tree", "Ancestors and ALL descendants of one process with CPU/memory of each and the TOTAL of the whole branch (e.g. an app plus its WebView2 / browser helper processes).", pid()),
-            tool("startup_items", "Things that start with Windows (Registry Run, Startup folder, Scheduled Tasks, services, Store apps): enabled or not, publisher, command, and when Windows last saw the program run (BAM / Prefetch / UserAssist) – a startup item whose program has not run for months is a good candidate to disable. Filter by source, state or name. Names are what a `tat_khoi_dong` proposal uses.", json!({
+            tool("startup_items", "Things that start with Windows (Registry Run, Startup folder, Scheduled Tasks, services, Store apps): enabled or not, publisher, command, and when Windows last saw the program run (BAM / Prefetch / UserAssist) – a startup item whose program has not run for months is a good candidate to disable. Filter by source, state or name. Names are what a `tat_khoi_dong` proposal uses. A long list comes in pages: the last line gives the `offset` of the next one.", json!({
                 "type": "object",
                 "properties": {
-                    "source": { "type": "string", "enum": ["all", "registry", "folder", "task", "service", "store"] },
+                    "source": { "type": "string", "enum": SOURCES },
                     "enabled_only": { "type": "boolean" },
                     "name": { "type": "string" },
-                    "include_microsoft": { "type": "boolean" }
+                    "include_microsoft": { "type": "boolean" },
+                    "offset": { "type": "integer", "minimum": 0 }
                 }
             })),
-            tool("services", "Windows services with state, start type, account and PID, optionally filtered by part of the name, by state, or third-party only. The service name in parentheses is what a `dich_vu` proposal uses.", json!({
+            tool("services", "Windows services with state, start type, account and PID, optionally filtered by part of the name, by start type, by state, or third-party only (Microsoft's own services are shown shorter; service_details has everything about one). The service name in parentheses is what a `dich_vu` proposal uses. A long list comes in pages: the last line gives the `offset` of the next one.", json!({
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
+                    "start_type": { "type": "string", "enum": START_TYPES, "description": "delayed = automatic (delayed start), demand = manual" },
                     "running_only": { "type": "boolean" },
                     "third_party_only": { "type": "boolean" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 300 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 300 },
+                    "offset": { "type": "integer", "minimum": 0 }
                 }
             })),
             tool("service_details", "One service by its service name or display name: description, path, account, start type, state, PID, memory, whether the app treats it as critical.", json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] })),
-            tool("ports", "Listening TCP ports (and optionally UDP) with the process holding each and who can reach it (this PC only / one network / every network). Optionally one port.", json!({
+            tool("ports", "Listening TCP ports with the process holding each and who can reach it (this PC only / one network / every network). With `port`: who uses that one port, TCP and UDP. Without it only TCP is listed unless udp=true.", json!({
                 "type": "object",
-                "properties": { "port": { "type": "integer", "minimum": 1, "maximum": 65535 }, "udp": { "type": "boolean" } }
+                "properties": { "port": { "type": "integer", "minimum": 1, "maximum": 65535 }, "udp": { "type": "boolean", "description": "Also list UDP ports" } }
             })),
             tool("drives", "Every drive with type, file system, size and free space.", none()),
             tool("disk_usage", "Largest folders and likely junk/cache folders from the Disk page's EXISTING scan (whatever drive the user scanned), optionally details of one folder. If the folder is not in that scan, call scan_folder instead of asking the user to scan.", json!({ "type": "object", "properties": { "path": { "type": "string" } } })),
@@ -151,12 +168,12 @@ impl<'a> Toolbox<'a> {
                 "required": ["path"]
             })),
             tool("folder_files", "The largest files directly inside one folder (name, size, modified date). Metadata only, never file contents.", json!({ "type": "object", "properties": { "path": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 50 } }, "required": ["path"] })),
-            tool("cleanup_report", "What the Cleanup page can clean: temp files, error reports, dumps, update caches, shader caches, Recycle Bin and app caches, with sizes, safety and ids usable in a `don_dep` proposal. Scans if needed (a few seconds).", none()),
+            tool("cleanup_report", "What the Cleanup page can clean: temp files, error reports, dumps, update caches, shader caches, Recycle Bin and app caches, with sizes, safety and ids usable in a `don_dep` proposal. Scans if there is no recent scan (up to ~13 s). Items whose size is not known yet or could not be read are named on their own lines: their size is unknown, not small.", none()),
             tool("installed_apps", "Installed programs like Windows Settings > Apps > Installed apps (desktop apps from the Uninstall registry + Store/MSIX apps): name, publisher, version, install date, LAST USED (when Windows last saw any of its programs run, plus how many times the user opened it from Start/Explorer), size, scope, install folder. \"chưa thấy dùng từ <date>\" = no run seen since then, Windows keeps no older history; \"không rõ\" = there is no program to look up, so never call such an app unused. sort=last_used lists the least recently used first (unknown ones last) – good for 'what can I uninstall'. Sizes marked \"đo\" are measured from the install folder, \"≈\" is what the installer declared (often missing data in AppData). measure=true measures install folders now (up to ~10 s). Uninstalling is done by the user on the Apps page, never by you.", json!({
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "description": "Part of the app or publisher name" },
-                    "sort": { "type": "string", "enum": ["size", "name", "date", "last_used"] },
+                    "sort": { "type": "string", "enum": APP_SORTS },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
                     "include_system": { "type": "boolean" },
                     "measure": { "type": "boolean" }
@@ -197,7 +214,7 @@ impl<'a> Toolbox<'a> {
             "cleanup_report" => self.cleanup_report(),
             "installed_apps" => Ok(crate::core::apps::ai_report(
                 arg_str(args, "name"),
-                arg_str(args, "sort").unwrap_or("size"),
+                arg_choice(args, "sort", &APP_SORTS)?,
                 arg_u64(args, "limit").unwrap_or(40).clamp(1, 200) as usize,
                 args.get("include_system").and_then(Value::as_bool).unwrap_or(false),
                 args.get("measure").and_then(Value::as_bool).unwrap_or(false),
@@ -301,7 +318,7 @@ impl<'a> Toolbox<'a> {
 
     fn list_processes(&mut self, args: &Value) -> Result<String, String> {
         let live = self.fresh();
-        let sort = arg_str(args, "sort").unwrap_or("cpu");
+        let sort = arg_choice(args, "sort", &PROC_SORTS)?;
         let limit = arg_u64(args, "limit").unwrap_or(25).clamp(1, 100) as usize;
         let needle = arg_str(args, "name").map(str::to_lowercase);
         let mut s = String::new();
@@ -358,8 +375,8 @@ impl<'a> Toolbox<'a> {
         if let Some(t) = live.titles.get(&pid) {
             let _ = writeln!(s, "Cửa sổ: {t}");
         }
-        if self.command_lines && !p.cmd.is_empty() {
-            let _ = writeln!(s, "Dòng lệnh: {}", secrets::redact(&p.cmd));
+        if !p.cmd.is_empty() {
+            let _ = writeln!(s, "Dòng lệnh: {}", if self.command_lines { secrets::redact(&p.cmd) } else { NO_COMMAND_LINES.into() });
         }
         // cha
         let (mut chain, last) = ancestors(&live, p);
@@ -376,6 +393,7 @@ impl<'a> Toolbox<'a> {
         }
         let exe = p.exe.to_lowercase();
         let scan = self.scan();
+        let warnings = scan_warnings(scan);
         let svcs: Vec<String> = scan.services.iter().filter(|x| x.pid == pid).map(|x| format!("{} ({})", x.name, x.key1)).collect();
         if !svcs.is_empty() {
             let _ = writeln!(s, "Chạy dịch vụ: {}", svcs.join(", "));
@@ -390,6 +408,7 @@ impl<'a> Toolbox<'a> {
                 let _ = writeln!(s, "Nghe cổng: {}", mine.join(", "));
             }
         }
+        s.push_str(&warnings);
         Ok(s)
     }
 
@@ -433,64 +452,89 @@ impl<'a> Toolbox<'a> {
     }
 
     fn startup_items(&mut self, args: &Value) -> Result<String, String> {
-        let source = arg_str(args, "source").unwrap_or("all").to_owned();
+        let source = arg_choice(args, "source", &SOURCES)?;
+        let offset = arg_u64(args, "offset").unwrap_or(0) as usize;
         let enabled_only = args.get("enabled_only").and_then(Value::as_bool).unwrap_or(false);
         let ms = args.get("include_microsoft").and_then(Value::as_bool).unwrap_or(false);
         let needle = arg_str(args, "name").map(str::to_lowercase);
         let cmd = self.command_lines;
         let scan = self.scan();
-        let list: Vec<&Item> = scan
+        let mut list: Vec<&Item> = scan
             .startup
             .iter()
-            .filter(|x| source_matches(&source, &x.kind))
+            .filter(|x| source_matches(source, &x.kind))
             .filter(|x| !enabled_only || x.on)
             .filter(|x| ms || !x.is_ms)
             .filter(|x| needle.as_ref().is_none_or(|n| x.name.to_lowercase().contains(n) || x.command.to_lowercase().contains(n)))
             .collect();
+        by_name(&mut list);
         let on = list.iter().filter(|x| x.on).count();
         let u = crate::core::usage::get();
-        let mut s = format!("{} mục khởi động ({on} đang bật){}. Cột: tên · bật/tắt · nguồn · nhà phát hành · lệnh · chạy lần cuối (Windows ghi nhận)\n", list.len(), if ms { "" } else { ", không tính mục của Microsoft" });
-        for x in list.iter().take(120) {
+        let head = format!(
+            "{}{} mục khởi động ({on} đang bật){}. Cột: tên · bật/tắt · nguồn · nhà phát hành · {} · chạy lần cuối (Windows ghi nhận)\n",
+            scan_warnings(scan),
+            list.len(),
+            if ms { "" } else { ", không tính mục của Microsoft" },
+            if cmd { "lệnh" } else { "tệp chạy (dòng lệnh không gửi: người dùng đã tắt)" },
+        );
+        Ok(page(head, &list, offset, usize::MAX, |x| {
             let own = if crate::core::autostart::is_own(x) { " · mục chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
-            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, maker(x), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
-        }
-        Ok(s)
+            format!("{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, maker(x), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path))
+        }))
     }
 
     fn services(&mut self, args: &Value) -> Result<String, String> {
         let needle = arg_str(args, "name").map(str::to_lowercase);
         let running = args.get("running_only").and_then(Value::as_bool).unwrap_or(false);
         let third = args.get("third_party_only").and_then(Value::as_bool).unwrap_or(false);
-        let limit = arg_u64(args, "limit").unwrap_or(80).clamp(1, 300) as usize;
+        let limit = arg_u64(args, "limit").unwrap_or(300).clamp(1, 300) as usize;
+        let offset = arg_u64(args, "offset").unwrap_or(0) as usize;
+        let start = arg_choice(args, "start_type", &START_TYPES)?;
         let scan = self.scan();
-        let list: Vec<&Item> = scan
+        let mut list: Vec<&Item> = scan
             .services
             .iter()
+            .filter(|x| start == "all" || x.start_type == start)
             .filter(|x| !running || x.state == "running")
             .filter(|x| !third || !x.is_ms)
             .filter(|x| needle.as_ref().is_none_or(|n| x.name.to_lowercase().contains(n) || x.key1.to_lowercase().contains(n)))
             .collect();
+        by_name(&mut list);
         let u = crate::core::usage::get();
-        let mut s = format!("{} dịch vụ. Cột: tên hiển thị (tên dịch vụ) · trạng thái · kiểu khởi động · PID · tài khoản · nhà phát hành · chạy lần cuối (chỉ dịch vụ có exe riêng)\n", list.len());
-        for x in list.iter().take(limit) {
-            let _ = writeln!(s, "{} ({}) · {} · {} · {} · {} · {}{} · {}", x.name, x.key1, x.state, x.start_type, x.pid, or_dash(&x.account), maker(x), if x.critical { " · QUAN TRỌNG" } else { "" }, last_run(&u, &x.file_path));
-        }
-        if list.len() > limit {
-            let _ = writeln!(s, "… và {} dịch vụ nữa (lọc theo tên để xem)", list.len() - limit);
-        }
-        Ok(s)
+        let head = format!(
+            "{}{} dịch vụ. Cột: tên hiển thị (tên dịch vụ) · trạng thái · kiểu khởi động · PID nếu đang chạy; dịch vụ bên thứ ba thêm: tài khoản · nhà phát hành · chạy lần cuối (chỉ khi có exe riêng)\n",
+            scan_warnings(scan),
+            list.len()
+        );
+        Ok(page(head, &list, offset, limit, |x| {
+            let mut row = format!("{} ({}) · {} · {}", ellipsis(&x.name, 120), x.key1, x.state, x.start_type);
+            if x.pid != 0 {
+                let _ = write!(row, " · PID {}", x.pid);
+            }
+            if x.critical {
+                row.push_str(" · QUAN TRỌNG");
+            }
+            if x.is_ms {
+                row.push_str(" · Microsoft");
+            } else {
+                let _ = write!(row, " · {} · {} · {}", or_dash(&x.account), maker(x), last_run(&u, &x.file_path));
+            }
+            row
+        }))
     }
 
     fn service_details(&mut self, name: &str) -> Result<String, String> {
         let n = name.to_lowercase();
-        let x = {
+        let (x, warnings) = {
             let scan = self.scan();
-            scan.services
+            let warnings = scan_warnings(scan);
+            let x = scan.services
                 .iter()
                 .find(|x| x.key1.to_lowercase() == n || x.name.to_lowercase() == n)
                 .or_else(|| scan.services.iter().find(|x| x.name.to_lowercase().contains(&n) || x.key1.to_lowercase().contains(&n)))
                 .cloned()
-                .ok_or_else(|| format!("Không tìm thấy dịch vụ `{name}`."))?
+                .ok_or_else(|| format!("Không tìm thấy dịch vụ `{name}`. {warnings}"))?;
+            (x, warnings)
         };
         let mut s = String::new();
         let _ = writeln!(s, "{} ({})", x.name, x.key1);
@@ -500,7 +544,11 @@ impl<'a> Toolbox<'a> {
         let _ = writeln!(s, "Trạng thái: {} · kiểu khởi động: {} · tài khoản: {}", x.state, x.start_type, or_dash(&x.account));
         let _ = writeln!(s, "Nhà phát hành: {}{}", maker(&x), if x.is_ms { " (Microsoft)" } else { "" });
         let _ = writeln!(s, "Chạy lần cuối: {}", last_run(&crate::core::usage::get(), &x.file_path));
-        let _ = writeln!(s, "Lệnh: {}", if self.command_lines { secrets::redact(&x.command) } else { x.file_path.clone() });
+        if self.command_lines {
+            let _ = writeln!(s, "Lệnh: {}", secrets::redact(&x.command));
+        } else {
+            let _ = writeln!(s, "Tệp chạy: {} (dòng lệnh {NO_COMMAND_LINES})", or_dash(&x.file_path));
+        }
         if x.per_user {
             s.push_str("Bản riêng của lần đăng nhập này (Windows tạo từ một dịch vụ gốc): đổi kiểu khởi động là đổi cho mọi tài khoản, có hiệu lực từ lần đăng nhập sau.\n");
         }
@@ -512,12 +560,17 @@ impl<'a> Toolbox<'a> {
                 let _ = writeln!(s, "Tiến trình PID {}: CPU {:.1}% · RAM {}{}", x.pid, r.cpu, sz(r.mem), if x.shared > 1 { format!(" (dùng chung với {} dịch vụ khác)", x.shared - 1) } else { String::new() });
             }
         }
+        s.push_str(&warnings);
         Ok(s)
     }
 
     fn ports(&mut self, args: &Value) -> Result<String, String> {
-        let udp = args.get("udp").and_then(Value::as_bool).unwrap_or(false);
-        let only = arg_u64(args, "port").map(|p| p as u16);
+        let only = match args.get("port") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(arg_u64(args, "port").and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0).ok_or("`port` phải là một số từ 1 tới 65535.")?),
+        };
+        // hỏi đúng một cổng thì luôn xem cả hai giao thức: "không ai dùng" mà quên UDP là câu trả lời sai
+        let udp = only.is_some() || args.get("udp").and_then(Value::as_bool).unwrap_or(false);
         let mut uses = ports::list(udp)?;
         uses.retain(|u| only.is_none_or(|p| u.port == p));
         let live = self.fresh();
@@ -531,39 +584,45 @@ impl<'a> Toolbox<'a> {
         }
         if uses.is_empty() {
             return Ok(match only {
-                Some(p) => format!("Không chương trình nào đang nghe cổng {p}."),
-                None => "Không có cổng nào đang nghe.".into(),
+                Some(p) => format!("Không chương trình nào đang dùng cổng {p} (đã xem cả TCP đang nghe lẫn UDP)."),
+                None if udp => "Không có cổng nào đang nghe.".into(),
+                None => "Không có cổng TCP nào đang nghe (chưa xem UDP: gọi lại với udp=true).".into(),
             });
         }
-        Ok(ports::ai_summary(&uses))
+        Ok(ports::ai_summary(&uses, udp))
     }
 
     fn disk_usage(&mut self, path: Option<&str>) -> Result<String, String> {
         match self.app.and_then(|a| a.disk_summary(path)) {
             Some(s) => Ok(s),
             None => Ok(match path {
-                Some(p) => format!("Chưa có lần quét ổ đĩa nào chứa {p}. Người dùng có thể quét ở trang Ổ cứng. Có thể dùng folder_files để xem tệp lớn trong một thư mục."),
-                None => "Chưa có lần quét ổ đĩa (trang Ổ cứng). Có thể dùng drives và folder_files.".into(),
+                Some(p) => format!("Trang Ổ cứng chưa có lần quét nào. Dùng scan_folder để đo {p} ngay, folder_files để xem tệp lớn nằm trực tiếp trong đó."),
+                None => "Trang Ổ cứng chưa có lần quét nào. Dùng drives để xem chỗ trống từng ổ và scan_folder để đo một thư mục.".into(),
             }),
         }
     }
 
     fn cleanup_report(&mut self) -> Result<String, String> {
-        if let Some(s) = self.app.and_then(AppData::cleanup_summary) {
-            return Ok(s);
-        }
-        let c = self.cleaner.get_or_insert_with(Cleaner::default);
-        if c.ai_summary().is_none() {
-            c.scan(|_, _| {})?;
-            // đợi các mục lớn đo xong tối đa ~10 s
-            for _ in 0..100 {
-                if self.stop.load(Ordering::SeqCst) || c.ai_summary().is_some_and(|s| !s.contains("đang đo")) {
-                    break;
+        let c = match self.app.and_then(AppData::cleaner).filter(|c| c.scan_age().is_some_and(|age| age <= CLEANUP_OLD)) {
+            Some(c) => c,
+            None => {
+                let c = self.cleaner.get_or_insert_with(Cleaner::default);
+                if c.scan_age().is_none_or(|age| age > CLEANUP_OWN_OLD) {
+                    c.scan(|_, _| {})?;
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                c
             }
+        };
+        // các kho lớn nhất đo xong sau cùng: đợi chúng
+        let t0 = Instant::now();
+        while c.pending() > 0 && t0.elapsed() < CLEANUP_WAIT && !self.stop.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
         }
-        c.ai_summary().ok_or_else(|| "Không quét được.".into())
+        let mut s = c.ai_summary().ok_or("Không quét được.")?;
+        if c.pending() > 0 {
+            s.push_str("Các mục chưa đo xong vẫn đang được đo: gọi lại cleanup_report sau ít giây nếu cần số đủ.\n");
+        }
+        Ok(s)
     }
 }
 
@@ -627,6 +686,9 @@ fn tool(name: &str, description: &str, schema: Value) -> Value {
     json!({ "name": name, "description": description, "inputSchema": schema })
 }
 
+/// Thay cho dòng lệnh khi người dùng tắt "Gửi dòng lệnh".
+const NO_COMMAND_LINES: &str = "không gửi: người dùng đã tắt trong Cài đặt → Trợ lý AI";
+
 /// "chạy lần cuối …" của một exe (svchost / exe chung thì không nói được gì).
 fn last_run(u: &crate::core::usage::Usage, exe: &str) -> String {
     if exe.is_empty() || exe.to_lowercase().ends_with("svchost.exe") {
@@ -648,20 +710,71 @@ fn arg_u64(args: &Value, key: &str) -> Option<u64> {
     v.as_u64().or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64)).or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
+/// Tham số chỉ nhận vài giá trị, bỏ trống = giá trị đầu. Sai thì báo các giá trị đúng, không âm thầm hiểu thành cái khác.
+fn arg_choice(args: &Value, key: &str, allowed: &[&'static str]) -> Result<&'static str, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(allowed[0]),
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(allowed[0]),
+        Some(v) => v
+            .as_str()
+            .and_then(|s| allowed.iter().find(|a| a.eq_ignore_ascii_case(s.trim())))
+            .copied()
+            .ok_or_else(|| format!("`{key}` phải là một trong: {}.", allowed.join(", "))),
+    }
+}
+
 fn arg_pid(args: &Value) -> Result<u32, String> {
     arg_u64(args, "pid").and_then(|p| u32::try_from(p).ok()).ok_or_else(|| "Thiếu `pid` (số).".into())
 }
 
+/// Cắt ở cuối một dòng cho vừa MAX_OUT, nói rõ còn bao nhiêu dòng.
 fn cap(mut s: String) -> String {
-    if s.len() > MAX_OUT {
-        let mut cut = MAX_OUT;
-        while !s.is_char_boundary(cut) {
-            cut -= 1;
+    let Some((cut, _)) = s.char_indices().nth(MAX_OUT) else { return s };
+    let line_end = s[..cut].rfind('\n').map_or(0, |i| i + 1);
+    // một dòng dài bất thường thì đành cắt giữa dòng, không bỏ gần hết kết quả
+    let at = if line_end * 2 > cut { line_end } else { cut };
+    let left = s[at..].lines().count();
+    s.truncate(at);
+    if at != line_end {
+        s.push('\n');
+    }
+    let _ = write!(s, "… (đã cắt bớt {left} dòng cuối, dùng bộ lọc để xem)");
+    s
+}
+
+/// Một trang của danh sách dài: từ mục `offset`, tối đa `limit` mục hoặc tới khi đầy MAX_OUT, rồi nói đã hiện tới đâu.
+fn page(head: String, list: &[&Item], offset: usize, limit: usize, row: impl Fn(&Item) -> String) -> String {
+    let mut s = head;
+    if offset > 0 && offset >= list.len() {
+        let _ = writeln!(s, "Hết danh sách: không còn mục nào từ offset={offset}.");
+        return s;
+    }
+    let mut chars = s.chars().count() + 100; // chừa chỗ cho dòng cuối
+    let mut end = offset;
+    for x in list.iter().skip(offset).take(limit) {
+        let line = row(x);
+        chars += line.chars().count() + 1;
+        if chars > MAX_OUT && end > offset {
+            break;
         }
-        s.truncate(cut);
-        s.push_str("\n… (cắt bớt – dùng bộ lọc để xem phần còn lại)");
+        s.push_str(&line);
+        s.push('\n');
+        end += 1;
+    }
+    if end < list.len() {
+        let _ = writeln!(s, "… mới hiện mục {}–{end} trên tổng {}. Xem tiếp: gọi lại với offset={end}.", offset + 1, list.len());
     }
     s
+}
+
+/// Thứ tự cố định theo tên, để `offset` đúng cả khi danh sách được quét lại giữa hai lần gọi.
+fn by_name(list: &mut [&Item]) {
+    list.sort_by_cached_key(|x| (x.name.to_lowercase(), x.id.clone()));
+}
+
+/// Nguồn nào không đọc được (Task Scheduler, dịch vụ…) thì nói ra: danh sách thiếu không có nghĩa là không có.
+fn scan_warnings(scan: &ScanResult) -> String {
+    if scan.warnings.is_empty() { String::new() } else { format!("LƯU Ý, danh sách có thể thiếu: {}\n", scan.warnings.join("; ")) }
 }
 
 fn pct(a: u64, b: u64) -> f64 {
@@ -932,9 +1045,6 @@ mod tests {
             fn disk_summary(&self, _: Option<&str>) -> Option<String> {
                 None
             }
-            fn cleanup_summary(&self) -> Option<String> {
-                None
-            }
             fn app_info(&self) -> String {
                 String::new()
             }
@@ -969,9 +1079,6 @@ mod tests {
         fn disk_summary(&self, _: Option<&str>) -> Option<String> {
             None
         }
-        fn cleanup_summary(&self) -> Option<String> {
-            None
-        }
         fn app_info(&self) -> String {
             String::new()
         }
@@ -988,6 +1095,79 @@ mod tests {
         let schema = t.tools().into_iter().find(|d| d["name"] == "metrics_history").unwrap();
         assert_eq!(schema["inputSchema"]["properties"]["minutes"]["maximum"], 360);
         assert!(Toolbox::new(None).run("metrics_history", &json!({ "minutes": 5 })).is_err());
+    }
+
+    /// Giá trị sai không được âm thầm hiểu thành cái khác (cổng 65616 từng thành cổng 80).
+    #[test]
+    fn wrong_arguments_are_refused_with_the_right_values() {
+        let mut t = Toolbox::new(None);
+        for port in [json!(0), json!(65_616), json!("http"), json!(-1)] {
+            assert!(t.run("ports", &json!({ "port": port })).is_err_and(|e| e.contains("1 tới 65535")), "{port}");
+        }
+        assert!(t.run("list_processes", &json!({ "sort": "ram" })).is_err_and(|e| e.contains("cpu, memory, disk, gpu")));
+        assert!(t.run("startup_items", &json!({ "source": "winlogon" })).is_err_and(|e| e.contains("registry")));
+        assert!(t.run("services", &json!({ "start_type": "manual" })).is_err_and(|e| e.contains("demand")));
+        assert!(t.run("installed_apps", &json!({ "sort": 1 })).is_err_and(|e| e.contains("last_used")));
+        let any = json!({ "a": " CPU ", "b": "", "c": null });
+        assert!(["a", "b", "c", "d"].iter().all(|k| arg_choice(&any, k, &PROC_SORTS) == Ok("cpu")));
+    }
+
+    #[test]
+    fn long_lists_come_in_pages_and_long_text_ends_at_a_line() {
+        let items: Vec<Item> = (0..300).map(|i| Item { id: i.to_string(), name: format!("Dịch vụ {i:03}"), ..Default::default() }).collect();
+        let mut list: Vec<&Item> = items.iter().rev().collect();
+        by_name(&mut list);
+        let row = |x: &Item| format!("{} · {}", x.name, "ộ".repeat(60));
+        let (mut offset, mut seen, mut pages) = (0, Vec::new(), 0);
+        while offset < list.len() {
+            let out = page("Đầu\n".into(), &list, offset, usize::MAX, row);
+            assert!(out.chars().count() <= MAX_OUT, "{}", out.chars().count());
+            assert_eq!(cap(out.clone()), out, "không bị cắt thêm");
+            seen.extend(out.lines().filter(|l| l.starts_with("Dịch vụ")).map(|l| l[.."Dịch vụ 000".len()].to_owned()));
+            offset = out.rsplit_once("offset=").map_or(list.len(), |(_, n)| n.trim_end_matches(['.', '\n']).parse().unwrap());
+            pages += 1;
+        }
+        assert!(pages > 2);
+        assert_eq!(seen, items.iter().map(|x| x.name.clone()).collect::<Vec<_>>());
+        assert!(page(String::new(), &list, 0, 5, row).contains("mục 1–5 trên tổng 300"));
+        assert!(page(String::new(), &list, 300, 5, row).contains("Hết danh sách"));
+
+        let long = "một dòng tiếng Việt\n".repeat(1000);
+        let out = cap(long);
+        assert!(out.lines().rev().skip(1).all(|l| l == "một dòng tiếng Việt") && out.contains("đã cắt bớt 700 dòng cuối"), "{}", &out[out.len() - 80..]);
+        assert!(cap(format!("đầu\n{}", "x".repeat(MAX_OUT * 2))).chars().count() > MAX_OUT);
+    }
+
+    /// Hỏi một cổng: thấy cả chương trình chỉ gắn UDP. Không hỏi UDP thì nói rõ là chưa xem.
+    #[test]
+    fn machine_a_udp_port_is_found_without_asking_for_udp() {
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let mut t = Toolbox::new(None);
+        let out = t.run("ports", &json!({ "port": port })).unwrap();
+        assert!(out.contains(&format!("{port} udp")) && out.contains(&std::process::id().to_string()), "{out}");
+        assert!(t.run("ports", &json!({})).unwrap().contains("chưa xem"));
+    }
+
+    /// Tắt "Gửi dòng lệnh": chỉ còn đường dẫn exe, và nói rõ vì sao.
+    #[test]
+    fn command_lines_are_left_out_when_the_user_says_so() {
+        let mut t = Toolbox::new(None);
+        t.command_lines = false;
+        t.scan = Some((Instant::now(), ScanResult {
+            startup: vec![Item { name: "Zalo".into(), kind: "Run".into(), command: r#""C:\Z\Zalo.exe" --profile rieng"#.into(), file_path: r"C:\Z\Zalo.exe".into(), on: true, ..Default::default() }],
+            services: vec![Item { name: "Adb".into(), key1: "adb".into(), kind: "Svc".into(), command: r"C:\Z\adb.exe --cong rieng".into(), file_path: r"C:\Z\adb.exe".into(), ..Default::default() }],
+            warnings: vec!["không đọc được Task Scheduler".into()],
+            ..Default::default()
+        }));
+        for (name, args, path) in [("startup_items", json!({}), r"C:\Z\Zalo.exe"), ("service_details", json!({ "name": "adb" }), r"C:\Z\adb.exe")] {
+            let out = t.run(name, &args).unwrap();
+            assert!(out.contains(path) && !out.contains("rieng") && out.contains("người dùng đã tắt"), "{out}");
+            assert!(out.contains("danh sách có thể thiếu: không đọc được Task Scheduler"), "{out}");
+        }
+        assert!(t.run("service_details", &json!({ "name": "khong-co" })).unwrap_err().contains("Task Scheduler"));
+        t.command_lines = true;
+        assert!(t.run("startup_items", &json!({})).unwrap().contains("--profile rieng"));
     }
 
     /// Ổ mạng không trả lời: báo lại sau thời hạn, và không mở thêm luồng treo thứ hai. Bấm Dừng thì thôi đợi ngay.
@@ -1050,6 +1230,7 @@ mod tests {
             ("drives", json!({})),
             ("disk_usage", json!({})),
             ("scan_folder", json!({ "path": env!("CARGO_MANIFEST_DIR"), "depth": 2 })),
+            ("cleanup_report", json!({})),
             ("installed_apps", json!({ "limit": 5 })),
             ("app_folders", json!({ "name": "a" })),
             ("environment_variables", json!({})),
@@ -1057,8 +1238,8 @@ mod tests {
         ] {
             let t0 = Instant::now();
             let out = t.run(name, &args).unwrap_or_else(|e| panic!("{name}: {e}"));
-            println!("== {name} ({} ms, {} ký tự)\n{}", t0.elapsed().as_millis(), out.len(), out.lines().take(6).collect::<Vec<_>>().join("\n"));
-            assert!(out.len() <= MAX_OUT + 80 || UNCAPPED.contains(&name));
+            println!("== {name} ({} ms, {} ký tự)\n{}", t0.elapsed().as_millis(), out.chars().count(), out.lines().take(6).collect::<Vec<_>>().join("\n"));
+            assert!(out.chars().count() <= MAX_OUT + 80 || UNCAPPED.contains(&name));
         }
         assert!(t.run("nope", &json!({})).is_err());
         assert!(t.run("process_report", &json!({})).is_err());

@@ -1346,7 +1346,7 @@ impl Scan {
             let t = lock(&self.tree);
             let root = *t.get(0);
             let state = if !p.done { "đang quét, số liệu chưa đủ" } else if p.cancelled { "đã dừng giữa chừng, số liệu chưa đủ" } else { "đã quét xong" };
-            let _ = write!(s, "Gốc: {} · {state} · {}, {} tệp, {} thư mục", self.root, sz(root.size), num(u64::from(root.files)), num(u64::from(root.dirs)));
+            let _ = write!(s, "Gốc: {} · {state}, bắt đầu {} · {}, {} tệp, {} thư mục", self.root, super::util::when(self.started), sz(root.size), num(u64::from(root.files)), num(u64::from(root.dirs)));
             if total > 0 {
                 let _ = write!(s, " · ổ còn trống {}/{}", sz(free), sz(total));
             }

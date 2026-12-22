@@ -332,7 +332,7 @@ pub fn data_dir() -> Option<PathBuf> {
     if let Some(d) = TEST_DATA_DIR.get() {
         return Some(d.clone());
     }
-    std::env::var("LOCALAPPDATA").ok().map(|d| Path::new(&d).join("fomeg-windows-app"))
+    std::env::var("LOCALAPPDATA").ok().filter(|d| !d.is_empty()).map(|d| Path::new(&d).join("fomeg-windows-app"))
 }
 
 /// Windows trả lời rõ là KHÔNG CÓ tệp / thư mục này (mã 2, 3). Trước khi xoá, ghi đè hay báo "xong", mọi lỗi khác (không đủ
@@ -586,6 +586,22 @@ pub(super) fn append_log(dir: &Path, msg: &str) -> bool {
         .open(dir.join("log.txt"))
         .and_then(|mut f| writeln!(f, "{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), msg))
         .is_ok()
+}
+
+/// Khoảng thời gian cho câu gửi trợ lý (không dịch).
+pub fn ago(s: u64) -> String {
+    match s {
+        0..120 => format!("{s} giây"),
+        120..7_200 => format!("{} phút", s / 60),
+        _ => format!("{} giờ", s / 3_600),
+    }
+}
+
+/// "lúc 14:05 23/12, 20 phút trước" cho câu gửi trợ lý (không dịch).
+pub fn when(t: std::time::Instant) -> String {
+    let age = t.elapsed();
+    let at = chrono::Local::now() - chrono::Duration::from_std(age).unwrap_or_default();
+    format!("lúc {}, {} trước", at.format("%H:%M %d/%m"), ago(age.as_secs()))
 }
 
 /// Cắt chữ dài để hiển thị / gửi cho model (tên giá trị registry có thể dài tới 16.383 ký tự).

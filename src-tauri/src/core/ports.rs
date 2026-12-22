@@ -238,14 +238,14 @@ pub fn list(udp: bool) -> Result<Vec<PortUse>, String> {
 pub const SUMMARY_MAX: usize = 3500;
 
 /// Tóm tắt cổng cho trợ lý AI (khối `<ports>`): mỗi cổng một dòng gọn, cổng mở cho mọi mạng lên đầu.
-/// `uses` đã có tên tiến trình (commands.rs điền). Cắt ở SUMMARY_MAX ký tự.
-pub fn ai_summary(uses: &[PortUse]) -> String {
+/// `uses` đã có tên tiến trình (commands.rs điền), `udp` = có đọc bảng UDP không. Cắt ở SUMMARY_MAX byte.
+pub fn ai_summary(uses: &[PortUse], udp: bool) -> String {
     use std::fmt::Write;
     let tcp = uses.iter().filter(|u| u.proto == "tcp").count();
     let open = uses.iter().filter(|u| u.proto == "tcp" && u.reach == "all").count();
     let mut s = format!(
-        "{tcp} cổng TCP đang nghe, {open} mở cho mọi mạng, {} cổng UDP. Dòng: cổng giao_thức truy_cập(local=chỉ máy này, network=một mạng, all=mọi mạng) chương_trình(PID) kết_nối RAM\n",
-        uses.len() - tcp
+        "{tcp} cổng TCP đang nghe, {open} mở cho mọi mạng, {}. Dòng: cổng giao_thức truy_cập(local=chỉ máy này, network=một mạng, all=mọi mạng) chương_trình(PID) kết_nối RAM\n",
+        if udp { format!("{} cổng UDP", uses.len() - tcp) } else { "chưa xem cổng UDP (gọi lại với udp=true)".into() }
     );
     let rank = |u: &PortUse| (u.proto != "tcp", match u.reach { "all" => 0, "network" => 1, _ => 2 }, u.port);
     let mut v: Vec<&PortUse> = uses.iter().collect();
@@ -341,7 +341,8 @@ mod tests {
         assert_eq!(me.addrs, ["127.0.0.1"]);
         assert_eq!(me.conns, 1);
         println!("{} cổng trong {ms:.2} ms", uses.len());
-        let sum = ai_summary(&uses);
+        assert!(ai_summary(&uses, false).contains("chưa xem cổng UDP"));
+        let sum = ai_summary(&uses, true);
         assert!(sum.len() <= SUMMARY_MAX);
         assert!(sum.contains(&format!("{port} tcp local")));
         println!("tóm tắt AI: {} ký tự", sum.len());

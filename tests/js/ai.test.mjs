@@ -110,6 +110,16 @@ test('đang bôi đen chữ thì chưa dựng lại câu trả lời, xong lư�
   ai.hold(false);
 });
 
+test('tắt "Gửi dòng lệnh": câu hỏi mẫu không kèm dòng lệnh', async () => {
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = async (cmd, args) => (cmd === 'mask_secrets' ? `che:${args.text}` : invoke(cmd, args));
+  assert.match(await ai.safeCommand('app.exe --x'), /không gửi/);
+  ai.cfg = { ...ai.cfg, command_lines: true };
+  assert.equal(await ai.safeCommand('app.exe --x'), 'che:app.exe --x');
+  assert.equal(await ai.safeCommand(''), '');
+  window.__TAURI_INTERNALS__.invoke = invoke;
+});
+
 test('đang trả lời mà bấm Cuộc trò chuyện mới: hỏi trước, không đồng ý thì giữ nguyên', async () => {
   const confirm = store.confirm;
   let answer = false;

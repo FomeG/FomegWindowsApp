@@ -138,6 +138,8 @@
 
     <OptionRow glyph="search" title={t('settings.ai.tools')} desc={t('settings.ai.tools_desc')}
       on={ai.cfg.tools !== false} pending={saving === 'tools'} onchange={(v) => setCfg('tools', v)} />
+    <OptionRow glyph="console" title={t('settings.ai.cmd')} desc={t('settings.ai.cmd_desc')}
+      on={ai.cfg.command_lines} pending={saving === 'command_lines'} onchange={(v) => setCfg('command_lines', v)} />
     <OptionRow glyph="pulse" title={t('settings.ai.context')} desc={t('settings.ai.context_desc')}
       on={!!ai.cfg.include_context} pending={saving === 'include_context'} onchange={(v) => setCfg('include_context', v)} />
   </div>

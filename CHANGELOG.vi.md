@@ -18,6 +18,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Chọn xoá vĩnh viễn thư mục liên quan sau khi gỡ.** Cài đặt → Các trang → "Dọn thư mục liên quan sau khi gỡ" có hai cách: Chuyển vào Thùng rác (mặc định) hoặc Xoá vĩnh viễn. Khi có thư mục để dọn, popup gỡ cài đặt và nút Dọn ở tab Còn sót lại (trang Ứng dụng) có ô "Xoá vĩnh viễn (không qua Thùng rác)" lấy theo cài đặt, đổi được cho từng lần, và khi tích thì nút xác nhận ghi rõ "xoá vĩnh viễn".
 - **Giữ cuộc trò chuyện với trợ lý AI khi đóng app (mặc định bật).** Mở lại app rồi mở panel trợ lý là thấy cuộc trò chuyện đang dở, và trợ lý vẫn nhớ những gì đã trao đổi. Nút "Cuộc trò chuyện đã lưu" trên đầu panel liệt kê 20 cuộc gần nhất để mở lại hoặc xoá. Cuộc trò chuyện được lưu mã hoá trên máy này (DPAPI), không lưu được thì app báo ngay; tắt ở Cài đặt → Trợ lý AI → "Giữ cuộc trò chuyện khi đóng app", tắt là xoá các cuộc đã lưu.
 - **Đo lại riêng một thư mục ở trang Ổ cứng.** Bấm chuột phải vào thư mục → "Đo lại thư mục này" để cập nhật số liệu của nó mà không phải quét lại cả ổ, hoặc để đo tiếp phần còn dở sau khi bấm Dừng.
+- **Chọn có gửi dòng lệnh cho trợ lý hay không.** Cài đặt → Trợ lý AI có công tắc mới "Gửi dòng lệnh": tắt thì trợ lý và máy chủ MCP chỉ gửi đường dẫn tệp chạy của tiến trình, mục khởi động và dịch vụ. Phần mô tả ở đó cũng nói rõ từng loại dữ liệu được gửi đi.
 
 ### Thay đổi
 
@@ -133,6 +134,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Câu trả lời bị cắt có ghi chú và nút "Viết tiếp".** Trước đây câu trả lời hết độ dài tối đa trông như đã xong. Bước tra cứu bị dừng cũng không còn quay mãi.
 - **Rời cuộc trò chuyện lúc trợ lý đang trả lời thì hỏi trước.** Mở cuộc mới hoặc cuộc đã lưu không còn âm thầm bỏ câu trả lời dở.
 - **Bôi đen và bấm được trong câu trả lời đang viết.** Trước đây chữ vừa bôi đen bị mất ngay vì câu trả lời được vẽ lại liên tục. Một câu trả lời bị lặp dài bất thường cũng không còn làm hỏng khung trò chuyện.
+- **Trợ lý không còn xếp nhầm kho cache lớn nhất vào "mục nhỏ hơn".** Khi trang Dọn dẹp chưa đo xong, câu trả lời nêu tên các mục chưa rõ dung lượng và giờ quét. Lần quét cũ hơn 30 phút thì trợ lý quét lại.
+- **Hỏi trợ lý về một cổng thì cả TCP lẫn UDP đều được kiểm tra.** Trước đây một cổng chỉ dùng UDP bị trả lời là không có chương trình nào dùng. Danh sách dịch vụ và mục khởi động dài giờ cũng được xem đủ thay vì bị cắt giữa chừng.
 
 ### Bảo mật
 

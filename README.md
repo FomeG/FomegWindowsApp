@@ -209,7 +209,8 @@ Mở trợ lý bằng **Ctrl+J** ở bất kỳ trang nào. Bạn cũng có th�
 
   Bấm **Tải danh sách model** để chọn model, và **Kiểm tra kết nối** để thử khoá / địa chỉ.
 - **Tự tra cứu máy.** Trợ lý có 20 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng (tới 6 giờ), khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
-- **Gửi kèm tình trạng máy** là tuỳ chọn: nếu bật, mỗi câu hỏi gửi kèm CPU, RAM và các tiến trình nặng.
+- **Gửi kèm tình trạng máy** là tuỳ chọn (mặc định tắt): nếu bật, mỗi câu hỏi gửi kèm CPU, RAM, GPU, ổ đĩa, các tiến trình nặng, số mục khởi động và dịch vụ. Khi trợ lý không được tự tra cứu máy thì kèm cả tên các mục khởi động đang bật.
+- **Gửi dòng lệnh** (mặc định bật): dòng lệnh của tiến trình, mục khởi động và dịch vụ được gửi sau khi che bí mật. Tắt thì trợ lý và máy chủ MCP chỉ gửi đường dẫn tệp chạy.
 - Trợ lý trả lời bằng ngôn ngữ giao diện đang chọn.
 - **Giữ cuộc trò chuyện khi đóng app** (mặc định bật): mở lại panel là thấy cuộc trò chuyện đang dở và trợ lý vẫn nhớ nội dung (trợ lý được báo là số liệu máy trong các lượt cũ có thể đã cũ). Nút **Cuộc trò chuyện đã lưu** (biểu tượng đồng hồ) trên đầu panel liệt kê 20 cuộc gần nhất để mở lại hoặc xoá. Tắt ở **Cài đặt → Trợ lý AI**; tắt là xoá các cuộc đã lưu.
 

@@ -13,6 +13,7 @@ export const GLYPHS = {
   power: 0xe7e8,
   memory: 0xeea0,
   chat: 0xe8bd,
+  console: 0xe756,
   delete: 0xe74d,
   refresh: 0xe72c,
   restart: 0xe777,

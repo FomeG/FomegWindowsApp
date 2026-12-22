@@ -115,6 +115,7 @@ export default {
   'ai.copy_aria': 'Copy reply',
   'ai.toast.copied': 'Reply copied',
   'ai.toast.copy_failed': 'Could not copy',
+  'ai.cmd_off': 'not sent (turned off in Settings)',
   'ai.usage': '{input} → {output} tokens',
   'ai.usage_cached': '{input} ({cached} cached) → {output} tokens',
   'ai.setup.title': 'Set up {provider}',

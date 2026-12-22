@@ -120,6 +120,7 @@ fn client(file: File, app: &dyn AppData) -> std::io::Result<()> {
             Some("call") => {
                 let name = req["name"].as_str().unwrap_or("");
                 if names.iter().any(|n| n == name) {
+                    tools.command_lines = super::ai::command_lines_enabled();
                     match tools.run(name, &req["args"]) {
                         Ok(text) => json!({ "ok": true, "text": text }),
                         Err(text) => json!({ "ok": false, "text": text }),
@@ -220,9 +221,6 @@ mod tests {
             Some(format!("lịch sử giả {minutes} phút"))
         }
         fn disk_summary(&self, _: Option<&str>) -> Option<String> {
-            None
-        }
-        fn cleanup_summary(&self) -> Option<String> {
             None
         }
         fn app_info(&self) -> String {

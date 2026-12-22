@@ -471,6 +471,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     provider: 'anthropic',
     include_context: false,
     tools: true,
+    command_lines: true,
     keep_chats: true,
     providers: {
       anthropic: { model: 'claude-opus-5-5', effort: 'medium', base_url: '', default_base_url: 'https://api.anthropic.com/v1', has_key: false },
@@ -775,7 +776,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       return out;
     },
     async ai_get_config() { await sleep(30); return cfgOut(); },
-    async ai_set_config({ provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key, keep_key }) {
+    async ai_set_config({ provider, include_context, tools, command_lines, keep_chats, target, model, effort, base_url, api_key, keep_key }) {
       await sleep(120);
       provider ??= ai.provider;
       target ??= provider;
@@ -799,6 +800,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       ai.provider = provider;
       if (include_context !== undefined) ai.include_context = include_context;
       if (tools !== undefined) ai.tools = tools;
+      if (command_lines !== undefined) ai.command_lines = command_lines;
       if (keep_chats !== undefined) {
         ai.keep_chats = keep_chats;
         // tắt = xoá mọi cuộc đã lưu (cuộc đang mở vẫn chạy)

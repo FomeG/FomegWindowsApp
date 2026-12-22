@@ -43,12 +43,12 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
 
 ### 3.1 Toolbox (`core/agent_tools.rs`)
 - Mỗi tool: `name` (snake_case, tiếng Anh như RustWTM để model hiểu tốt), `description` (tiếng Anh, nói rõ dùng khi nào),
-  `inputSchema`, kết quả là **văn bản gọn** (mỗi dòng một mục, đơn vị ngắn như `du::sz`), có trần ký tự (≈ 4 000) và dòng
-  "… và N mục nữa".
+  `inputSchema`, kết quả là **văn bản gọn** (mỗi dòng một mục, đơn vị ngắn như `du::sz`), trần 6 000 ký tự, cắt ở cuối dòng và nói
+  còn bao nhiêu (danh sách dài: `offset` của trang kế). Tham số sai thì báo lỗi kèm giá trị đúng, không tự hiểu thành cái khác.
 - Chỉ đọc dữ liệu đã có trong `AppState`. Tool nào cần số liệu "đang chạy" (CPU %) mà monitor đang tạm dừng/ẩn thì lấy một
   mẫu mới như RustWTM (`FRESH` 2 s, `WINDOW` 0,5 s) – không mở vòng lấy mẫu riêng.
 - Bảo mật dữ liệu: lọc bí mật trong dòng lệnh (port `redact.rs` của RustWTM: `--password=`, token `sk-…`, `user:pass@`),
-  tuỳ chọn "không gửi dòng lệnh". Không đọc NỘI DUNG tệp, chỉ siêu dữ liệu (tên, cỡ, ngày).
+  công tắc "Gửi dòng lệnh" (`no_command_lines` trong `ai.json`, MCP cũng đọc). Không đọc NỘI DUNG tệp, chỉ siêu dữ liệu (tên, cỡ, ngày).
 
 ### 3.2 Vòng lặp tool-use trong app (`core/ai.rs`)
 - Anthropic: gửi `tools`, nhận `tool_use` → chạy Toolbox → gửi `tool_result` (gộp mọi kết quả của một lượt), lặp.
@@ -57,7 +57,7 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
   Huỷ (nút Dừng) dừng cả vòng lặp. Lịch sử tool giữ trong `Chats` (append-only, replay đúng nhà cung cấp).
 - Sự kiện mới cho UI: `ai` `{ kind: 'tool', name, args, summary }` → khung chat hiện dòng nhỏ có thể mở xem
   ("Đã xem: cây tiến trình PID 12860 · 14 tiến trình"). Không làm chậm luồng trả lời.
-- Cài đặt AI: "Cho trợ lý tự tra cứu máy" (bật mặc định), "Gửi dòng lệnh tiến trình" (bật, có lọc bí mật).
+- Cài đặt AI: "Cho trợ lý tự tra cứu máy" (bật mặc định), "Gửi dòng lệnh" (bật, có lọc bí mật).
 
 ### 3.3 MCP server
 - Vấn đề: exe release yêu cầu Admin (manifest) → coding agent khởi chạy sẽ bật UAC mỗi lần. Đề xuất **binary riêng
@@ -79,16 +79,14 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
 | `list_processes` | tiến trình sắp theo cpu/ram/disk/gpu, lọc theo tên, nhóm theo app | `ProcSampler` | ~0 |
 | `process_report` | 1 PID: đường dẫn, dòng lệnh (đã lọc), nhà phát hành, cha/con, dịch vụ nó chạy, cổng, có khởi động cùng Windows không | procs + scan + ports | ms |
 | `process_tree` | tổ tiên + toàn bộ con của 1 PID, **tổng RAM/CPU cả nhánh** | procs (parent pid) | ~0 |
-| `startup_items` | mục khởi động: nguồn, bật/tắt, nhà phát hành, RAM, lệnh; lọc theo nguồn/tên | `scan::run` (đã có) | ~0 |
-| `services` | dịch vụ: trạng thái, kiểu khởi động, tài khoản, PID, RAM; lọc | scan | ~0 |
+| `startup_items` | mục khởi động: nguồn, bật/tắt, nhà phát hành, lệnh; lọc theo nguồn/tên, xem từng trang bằng `offset` | `scan::run` (đã có) | ~0 |
+| `services` | dịch vụ: trạng thái, kiểu khởi động, PID (bên thứ ba thêm tài khoản, nhà phát hành); lọc theo tên / kiểu khởi động, `offset` | scan | ~0 |
 | `service_details` | 1 dịch vụ: mô tả, đường dẫn, phụ thuộc, có phải CRITICAL không | scan + SCM | ms |
-| `ports` | cổng đang nghe + tiến trình + phạm vi mạng | `ports::list` | ~2 ms |
-| `port_owner` | ai đang giữ 1 cổng | `ports::list` | ~2 ms |
+| `ports` | cổng đang nghe + tiến trình + phạm vi mạng; hỏi đúng 1 cổng thì xem cả TCP lẫn UDP | `ports::list` | ~2 ms |
 | `drives` | các ổ: loại, dung lượng, còn trống | `du::drives` | ~1 ms |
 | `disk_usage` | thư mục lớn nhất / cây con của một đường dẫn **trong lần quét ổ đĩa đang có**; chưa quét thì nói rõ | `du::Scan` (`ai_summary`, `du_children`) | ms |
 | `folder_files` | tệp lớn nhất trong 1 thư mục (chỉ tên/cỡ/ngày) | `du::list_files` | ms |
-| `cleanup_report` | kết quả quét dọn dẹp (mục, cỡ, an toàn/cân nhắc); chưa quét thì quét (≤ 3,5 s) | `Cleaner` | 0–3,5 s |
-| `cleanup_item` | 1 mục dọn dẹp: mọi đường dẫn, phần mới < 24 h | `Cleaner` plan | ~0 |
+| `cleanup_report` | kết quả quét dọn dẹp (mục, cỡ, an toàn/cân nhắc) và giờ quét; chưa quét hoặc quá 30 phút thì quét, đợi mục đang đo tới 10 s | `Cleaner` | 0–13 s |
 | `app_info` | phiên bản app, đang chạy Admin không, khoảng cập nhật, độ dài lịch sử hiệu năng, có chạy cùng Windows không (mục trong khoá Run) | AppState + `autostart::summary` | vài ms |
 
 Gợi ý thao tác (không phải tool): khối đề xuất có sẵn `xoa`, `dong_cong`, `don_dep`; thêm sau `tat_khoi_dong`

@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::core::live::Live;
 use crate::core::track::{matcher, Matcher};
+use crate::core::util::ago;
 use crate::core::{ai, Item};
 
 /// 15 phút gần nhất giữ đủ mọi mẫu; cũ hơn gộp mỗi ô 5 s (giữ giá trị cao nhất). sys.svelte.js gộp y như vậy.
@@ -75,8 +76,8 @@ impl ScanSummary {
         }
     }
 
-    /// Câu cho trợ lý (không dịch); rỗng khi chưa quét lần nào.
-    pub fn text(&self) -> String {
+    /// Câu cho trợ lý (không dịch); rỗng khi chưa quét lần nào. `names` = kèm tên các mục đang bật.
+    pub fn text(&self, names: bool) -> String {
         if self.startup.is_empty() && self.services.is_empty() {
             return String::new();
         }
@@ -89,7 +90,7 @@ impl ScanSummary {
             self.services.len(),
             self.services.values().filter(|r| **r).count()
         );
-        if !third.is_empty() {
+        if names && !third.is_empty() {
             s.push_str(&format!("Mục khởi động bên thứ ba đang bật: {}.\n", third[..third.len().min(25)].join(", ")));
         }
         s
@@ -101,14 +102,6 @@ pub struct Tracked {
     pub m: Matcher,
 }
 
-/// Khoảng thời gian cho câu gửi trợ lý (không dịch).
-fn ago(s: u64) -> String {
-    match s {
-        0..120 => format!("{s} giây"),
-        120..7_200 => format!("{} phút", s / 60),
-        _ => format!("{} giờ", s / 3_600),
-    }
-}
 
 /// Tên hiện cho người đọc của từng thiết bị trong lịch sử (id của card mạng là một dãy số). Giữ cả thiết bị đã rút.
 #[derive(Default)]
@@ -494,12 +487,18 @@ impl AppState {
         }
     }
 
-    /// Ảnh chụp cho phần "tình trạng máy" gửi trợ lý; số cũ (cửa sổ ẩn, tạm dừng) thì nói rõ cũ bao lâu.
-    pub fn context_text(&self) -> Option<String> {
-        let ctx = self.context.lock().ok()?;
-        let (at, text) = ctx.as_ref()?;
+    /// Ảnh chụp cho phần "tình trạng máy" gửi trợ lý; số cũ (cửa sổ ẩn, tạm dừng) thì nói rõ cũ bao lâu. `names` = kèm tên các mục
+    /// khởi động đang bật (trợ lý tự tra được thì không cần: tool `startup_items` cho danh sách mới).
+    pub fn context_text(&self, names: bool) -> Option<String> {
+        let (at, mut text) = self.context.lock().ok()?.clone()?;
         let age = at.elapsed().as_secs();
-        Some(if age <= 30 { text.clone() } else { format!("(Số đo cách đây {}, không phải lúc này.)\n{text}", ago(age)) })
+        if age > 30 {
+            text.insert_str(0, &format!("(Số đo cách đây {}, không phải lúc này.)\n", ago(age)));
+        }
+        if let Ok(sum) = self.scan_summary.lock() {
+            text.push_str(&sum.text(names));
+        }
+        Some(text)
     }
 
     pub fn set_tracked(&self, a: &[Item], b: &[Item]) {
@@ -577,11 +576,12 @@ mod tests {
     fn scan_summary_follows_later_changes() {
         let item = |kind: &str, id: &str, key: &str, on: bool| Item { kind: kind.into(), id: id.into(), name: id.into(), key1: key.into(), on, state: if on { "running" } else { "stopped" }.into(), ..Default::default() };
         let mut s = ScanSummary::new(&[item("Run", "Zalo", "", true), item("Service", "Service:adb|", "Adb", true)], &[item("Svc", "Svc:adb|", "Adb", true)]);
-        assert!(s.text().contains("2 mục đang bật / 2") && s.text().contains("1 đang chạy") && s.text().contains("Zalo"));
+        assert!(s.text(true).contains("2 mục đang bật / 2") && s.text(true).contains("1 đang chạy") && s.text(true).contains("Zalo"));
+        assert!(s.text(false).contains("2 mục đang bật / 2") && !s.text(false).contains("Zalo"));
         s.note(&item("Run", "Zalo", "", false));
         s.note(&item("Svc", "Svc:adb|", "ADB", false)); // đổi ở trang Dịch vụ: bản trong danh sách khởi động cũng đổi
-        assert!(s.text().contains("0 mục đang bật / 2") && s.text().contains("(0 đang chạy)") && !s.text().contains("Zalo"));
-        assert_eq!(ScanSummary::default().text(), "");
+        assert!(s.text(true).contains("0 mục đang bật / 2") && s.text(true).contains("(0 đang chạy)") && !s.text(true).contains("Zalo"));
+        assert_eq!(ScanSummary::default().text(true), "");
     }
 
     const H: i64 = 3_600_000;

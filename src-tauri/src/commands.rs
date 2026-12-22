@@ -826,6 +826,7 @@ pub async fn ai_set_config(
     provider: Option<String>,
     include_context: Option<bool>,
     tools: Option<bool>,
+    command_lines: Option<bool>,
     keep_chats: Option<bool>,
     target: Option<String>,
     model: Option<String>,
@@ -839,6 +840,7 @@ pub async fn ai_set_config(
         provider,
         include_context,
         tools,
+        command_lines,
         keep_chats,
         target,
         model,
@@ -914,7 +916,8 @@ pub async fn ai_send(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let context = if config.include_context() {
-            st.context_text()
+            // trợ lý tự tra cứu được thì không gửi tên các mục khởi động ở mỗi câu hỏi
+            st.context_text(!config.tools())
         } else {
             None
         };
@@ -943,7 +946,7 @@ pub async fn ai_send(
         if ports == Some(true) {
             if let Ok(mut uses) = crate::core::ports::list(true) {
                 fill_port_procs(&st, &mut uses);
-                blocks.push(("ports", crate::core::ports::ai_summary(&uses)));
+                blocks.push(("ports", crate::core::ports::ai_summary(&uses, true)));
             }
         }
         // kết quả quét gần nhất của trang Dọn dẹp (không quét lại)
@@ -956,6 +959,7 @@ pub async fn ai_send(
         let view = AppView(st.clone());
         let mut toolbox = crate::core::agent_tools::Toolbox::new(Some(&view));
         toolbox.stop = stop.flag();
+        toolbox.command_lines = config.command_lines();
         let defs = toolbox.tools();
         let mut run = |name: &str, args: &serde_json::Value| toolbox.run(name, args);
         let kit = ai::ToolKit { defs, run: &mut run, label: crate::core::agent_tools::label };
@@ -1666,8 +1670,8 @@ impl crate::core::agent_tools::AppData for AppView {
         Some(scan.ai_summary(focus))
     }
 
-    fn cleanup_summary(&self) -> Option<String> {
-        self.0.cleanup.ai_summary()
+    fn cleaner(&self) -> Option<&crate::core::cleanup::Cleaner> {
+        Some(&self.0.cleanup)
     }
 
     fn app_info(&self) -> String {

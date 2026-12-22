@@ -72,7 +72,10 @@ impl Server {
             return Err((-32602, format!("unknown tool: {name}")));
         }
         // lỗi của tool (tham số sai, không tìm thấy…) là KẾT QUẢ có isError, không phải lỗi giao thức
-        let result = self.via_app(name, &args).unwrap_or_else(|| self.tools.run(name, &args));
+        let result = self.via_app(name, &args).unwrap_or_else(|| {
+            self.tools.command_lines = super::ai::command_lines_enabled();
+            self.tools.run(name, &args)
+        });
         Ok(match result {
             Ok(text) => json!({ "content": [{ "type": "text", "text": text }], "isError": false }),
             Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),

@@ -113,9 +113,10 @@ export const aiGetConfig = () => call('ai_get_config');
 export const maskSecrets = (text) => call('mask_secrets', { text });
 /** api_key '' = xoá khoá của target (mặc định là nhà cung cấp đang dùng).
  *  base_url sang máy chủ khác thì backend xoá khoá đã lưu, trừ khi keep_key = true (người dùng đã đồng ý).
+ *  command_lines false = công cụ của trợ lý và MCP không gửi dòng lệnh, chỉ gửi đường dẫn tệp chạy.
  *  keep_chats false = tắt "Giữ cuộc trò chuyện khi đóng app" VÀ xoá mọi cuộc đã lưu (cuộc đang mở vẫn còn trong RAM). */
-export function aiSetConfig({ provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key, keep_key }) {
-  const fields = { provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key, keep_key };
+export function aiSetConfig({ provider, include_context, tools, command_lines, keep_chats, target, model, effort, base_url, api_key, keep_key }) {
+  const fields = { provider, include_context, tools, command_lines, keep_chats, target, model, effort, base_url, api_key, keep_key };
   return call('ai_set_config', Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
 }
 export const aiListModels = (provider) => call('ai_list_models', { provider });

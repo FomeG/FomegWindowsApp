@@ -289,9 +289,6 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                             c.push_str(&format!("- {name} ×{n}: {:.1}% CPU\n", cpu));
                         }
                     }
-                    if let Ok(sum) = st.scan_summary.lock() {
-                        c.push_str(&sum.text());
-                    }
                     if let Ok(mut ctx) = st.context.lock() {
                         *ctx = Some((started, c));
                     }

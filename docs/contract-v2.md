@@ -251,7 +251,7 @@ Each provider keeps its own settings; only one is active.
 ### Commands
 - `ai_get_config()` →
 ```json
-{ "provider": "anthropic", "include_context": false, "tools": true, "keep_chats": true,
+{ "provider": "anthropic", "include_context": false, "tools": true, "command_lines": true, "keep_chats": true,
   "providers": {
     "anthropic": { "model": "claude-opus-5-5", "effort": "medium", "base_url": "", "default_base_url": "https://api.anthropic.com/v1", "has_key": true },
     "openai":    { "model": "", "effort": "", "base_url": "", "default_base_url": "https://api.openai.com/v1", "has_key": false },
@@ -261,8 +261,11 @@ Each provider keeps its own settings; only one is active.
   `effort` is only meaningful for Anthropic (`low|medium|high|xhigh|max`); `""` for others.
 - `mask_secrets({ text })` → the text with passwords / tokens replaced (same rules as the agent tools). The UI calls it before it puts a
   command line into a question for the assistant.
-- `ai_set_config({ provider?, include_context?, tools?, keep_chats?, target?, model?, effort?, base_url?, api_key?, keep_key? })` → same shape as get.
+- `ai_set_config({ provider?, include_context?, tools?, command_lines?, keep_chats?, target?, model?, effort?, base_url?, api_key?, keep_key? })` → same shape as get.
   `tools` (default true) lets the assistant call the read-only agent tools (see "Agent tools").
+  `command_lines` (default true, stored as `no_command_lines`; an unreadable `ai.json` counts as off) decides whether the tools of the
+  assistant and of the MCP server, and the "Ask AI" questions about one process or item, contain (masked) command lines. Off = only the
+  path of the exe.
   `keep_chats` (default true, stored as `no_keep_chats` in `ai.json`; an unreadable `ai.json` counts as off, and `ai_get_config`
   then reports `keep_chats: false`) keeps conversations when the app closes (see "Saved conversations"). `keep_chats: false` also
   deletes every saved conversation; the open one keeps working in RAM until the app closes. If a file can't be deleted, the call
@@ -644,7 +647,8 @@ icon?: string }`.
   cleaned items are replaced by the re-measured ones (the UI does not rescan).
 
 ### Cleanup → AI
-`ai_send`'s `cleanup: true` attaches `<cleanup>` (≤ 3500 chars) built from the last scan: one line per item
+`ai_send`'s `cleanup: true` attaches `<cleanup>` (≤ 3500 bytes) built from the last scan: when it was made, the items whose size is not known
+(still measuring, or unreadable) by name, then one line per item
 `[id] name · size · files · new part · an toàn/cân nhắc · chọn sẵn` + up to two paths. The frontend sends it from the
 Cleanup page when the scan (or the number of pending items) changed since the last successful send, or when "Hỏi AI" is
 pressed. The model proposes cleaning in a fenced `don_dep` block, one `id | reason` per line; the shared review popup

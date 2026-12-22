@@ -125,7 +125,10 @@ const MEASURE_WORKERS: usize = 6;
 const DISCOVER_MS: u64 = 2500;
 /// Chờ đo tối đa chừng này rồi trả kết quả; phần còn lại gửi sau qua sự kiện.
 const MEASURE_WAIT_MS: u64 = 800;
+/// Bản tóm tắt cho trợ lý AI (byte).
 const SUMMARY_MAX: usize = 3500;
+/// Tóm tắt nêu tên tối đa chừng này mục chưa đo xong (và chừng này mục không đọc được).
+const UNKNOWN_NAMES: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Base {
@@ -439,7 +442,10 @@ pub struct ApplyOut {
 
 struct Plan {
     id: u64,
+    /// lúc đo, hoặc lúc đo lại sau khi dọn (hạn dùng của lần quét)
     created: Instant,
+    /// lúc quét cả máy
+    scanned: Instant,
     items: Vec<ItemOut>,
 }
 
@@ -457,6 +463,13 @@ struct Busy<'a>(&'a AtomicBool);
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Bỏ `Cleaner` (bộ riêng của một lượt trợ lý / MCP) thì thôi đo, không để các luồng đọc đĩa tiếp.
+impl Drop for Cleaner {
+    fn drop(&mut self) {
+        self.stop_measure();
     }
 }
 
@@ -494,7 +507,8 @@ impl Cleaner {
         }
         let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         if let Ok(mut p) = self.plan.lock() {
-            *p = Some(Plan { id, created: Instant::now(), items: items.clone() });
+            let now = Instant::now();
+            *p = Some(Plan { id, created: now, scanned: now, items: items.clone() });
         }
         if left > 0 {
             if let Ok(mut g) = self.measure.lock() {
@@ -667,11 +681,21 @@ impl Cleaner {
         Ok(ApplyOut { results, items: targets, took_ms: t0.elapsed().as_secs_f64() * 1000.0 })
     }
 
+    /// Lần quét gần nhất đã bao lâu, None nếu chưa quét.
+    pub fn scan_age(&self) -> Option<Duration> {
+        self.plan.lock().ok()?.as_ref().map(|p| p.scanned.elapsed())
+    }
+
+    /// Số mục của lần quét gần nhất còn đang đo.
+    pub fn pending(&self) -> usize {
+        self.plan.lock().ok().and_then(|g| g.as_ref().map(|p| p.items.iter().filter(|x| x.pending).count())).unwrap_or(0)
+    }
+
     /// Tóm tắt lần quét gần nhất cho trợ lý AI (khối `<cleanup>`), None nếu chưa quét.
     pub fn ai_summary(&self) -> Option<String> {
         let g = self.plan.lock().ok()?;
         let plan = g.as_ref()?;
-        Some(summary(&plan.items))
+        Some(summary(&plan.items, plan.scanned))
     }
 }
 
@@ -1878,27 +1902,46 @@ fn open_root(root: &str) -> Result<Option<Handle>, RootErr> {
 
 // ---------------- tóm tắt cho AI ----------------
 
-fn summary(items: &[ItemOut]) -> String {
+fn summary(items: &[ItemOut], scanned: Instant) -> String {
     use std::fmt::Write;
     let mut s = String::with_capacity(SUMMARY_MAX + 64);
     // cache nhỏ không hiện trên giao diện -> cũng không gửi cho AI
     let items: Vec<&ItemOut> = items.iter().filter(|x| !is_found_group(x.group) || x.pending || x.bytes >= CACHE_MIN).collect();
-    let total: u64 = items.iter().filter(|x| x.error.is_none()).map(|x| x.bytes).sum();
+    let count = items.len();
+    // chưa đo xong hoặc không đọc được: 0 byte ở đây là KHÔNG BIẾT, không phải nhỏ (mục đang đo thường là kho cache lớn nhất)
+    let (unknown, mut known): (Vec<&ItemOut>, Vec<&ItemOut>) = items.into_iter().partition(|x| x.pending || (x.error.is_some() && x.bytes == 0));
+    let at_least = !unknown.is_empty() || known.iter().any(|x| x.error.is_some());
     let _ = writeln!(
         s,
-        "Kết quả quét của trang Dọn dẹp: {} mục, tổng {}. Mỗi dòng: [mã] tên · dung lượng · số tệp · phần mới < 24 giờ · an toàn/cân nhắc · chọn sẵn hay không; dòng dưới là đường dẫn. Xoá là xoá vĩnh viễn nội dung bên trong, tự bỏ qua tệp đang dùng.",
-        items.len(),
-        du::sz(total)
+        "Kết quả quét dọn dẹp {}: {count} mục, tổng {}{}{}. Mỗi dòng: [mã] tên · dung lượng · số tệp · phần mới < 24 giờ · an toàn/cân nhắc · chọn sẵn hay không; dòng dưới là đường dẫn. Xoá là xoá vĩnh viễn nội dung bên trong, tự bỏ qua tệp đang dùng.",
+        super::util::when(scanned),
+        if at_least { "≥ " } else { "" },
+        du::sz(known.iter().map(|x| x.bytes).sum()),
+        if unknown.is_empty() { String::new() } else { format!(" (chưa tính {} mục chưa rõ dung lượng)", unknown.len()) },
     );
-    let mut sorted = items;
-    sorted.sort_by_key(|c| std::cmp::Reverse(c.bytes));
-    let mut left = 0;
-    for it in sorted {
-        let mut line = if it.pending {
-            format!("[{}] {} · đang đo, chưa rõ dung lượng", it.id, it.name)
-        } else {
-            format!("[{}] {} · {} · {} tệp", it.id, it.name, du::sz(it.bytes), it.files)
-        };
+    for (title, list) in [
+        ("Chưa đo xong, chưa rõ dung lượng", unknown.iter().filter(|x| x.pending).collect::<Vec<_>>()),
+        ("Không đọc được nên không rõ dung lượng", unknown.iter().filter(|x| !x.pending).collect()),
+    ] {
+        if list.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = list
+            .iter()
+            .take(UNKNOWN_NAMES)
+            .map(|x| {
+                let caution = if x.safety == "safe" { "" } else { " (cân nhắc)" };
+                let error = x.error.as_ref().filter(|_| !x.pending).map(|e| format!(": {}", super::util::ellipsis(e.trim_start_matches('\u{2063}'), 60))).unwrap_or_default();
+                format!("[{}] {}{caution}{error}", x.id, super::util::ellipsis(&x.name, 60))
+            })
+            .collect();
+        let more = list.len() - names.len();
+        let _ = writeln!(s, "{title}: {}{}", names.join("; "), if more > 0 { format!("; … và {more} mục nữa") } else { String::new() });
+    }
+    known.sort_by_key(|c| std::cmp::Reverse(c.bytes));
+    let (mut left, mut left_bytes) = (0, 0);
+    for it in known {
+        let mut line = format!("[{}] {} · {} · {} tệp", it.id, it.name, du::sz(it.bytes), it.files);
         if it.recent_bytes > 0 {
             let _ = write!(line, " · mới {}", du::sz(it.recent_bytes));
         }
@@ -1931,12 +1974,13 @@ fn summary(items: &[ItemOut]) -> String {
         }
         if s.len() + line.len() > SUMMARY_MAX {
             left += 1;
+            left_bytes += it.bytes;
             continue;
         }
         s.push_str(&line);
     }
     if left > 0 {
-        let _ = writeln!(s, "… và {left} mục nhỏ hơn");
+        let _ = writeln!(s, "… và {left} mục khác, tổng {}", du::sz(left_bytes));
     }
     s
 }
@@ -2074,6 +2118,7 @@ mod tests {
         *cleaner.plan.lock().unwrap() = Some(Plan {
             id: 1,
             created: Instant::now(),
+            scanned: Instant::now(),
             items: vec![untouched, item("selected", &selected)],
         });
         let out = cleaner.apply(1, &["selected".into()], &HashMap::new(), false, |_| {}).unwrap();
@@ -2101,7 +2146,7 @@ mod tests {
         let mut it = row("cache:app".into(), "cache", "App".into(), String::new(), vec![cache.to_string_lossy().into(), logs.to_string_lossy().into()], "safe", false, None);
         it.parts = vec![PartOut { kind: "cache", ..Default::default() }, PartOut { kind: "log", ..Default::default() }];
         let cleaner = Cleaner::default();
-        *cleaner.plan.lock().unwrap() = Some(Plan { id: 1, created: Instant::now(), items: vec![it] });
+        *cleaner.plan.lock().unwrap() = Some(Plan { id: 1, created: Instant::now(), scanned: Instant::now(), items: vec![it] });
         let parts: HashMap<String, Vec<usize>> = [("cache:app".to_string(), vec![1, 7])].into();
         let out = cleaner.apply(1, &["cache:app".into()], &parts, false, |_| {}).unwrap();
         assert!(cache.join("a.bin").is_file(), "cache không được chọn -> giữ");
@@ -2301,6 +2346,33 @@ mod tests {
         assert!(is_temp_name(r"D:\Tmp") && !is_temp_name(r"D:\Temp2"));
     }
 
+    /// Mục chưa đo xong hoặc không đọc được có 0 byte: tóm tắt phải nêu tên chúng, không gộp vào "mục khác" hay tính vào tổng.
+    #[test]
+    fn the_summary_names_items_of_unknown_size() {
+        let item = |id: &str, bytes: u64| ItemOut { bytes, files: 3, ..row(id.into(), "cache", id.to_uppercase(), String::new(), vec![format!(r"C:\Users\An\AppData\Local\{id}")], "safe", true, None) };
+        let mut items: Vec<ItemOut> = (0..40).map(|i| item(&format!("cache:app{i:02}"), 10 << 20)).collect();
+        for i in 0..3 {
+            items.push(ItemOut { pending: true, ..item(&format!("cache:kho{i}"), 0) });
+        }
+        items.push(ItemOut { error: Some("cần quyền Admin".into()), group: "system", ..item("windows_temp", 0) });
+        let s = summary(&items, Instant::now());
+        assert!(s.contains("44 mục, tổng ≥ ") && s.contains("chưa tính 4 mục"), "{s}");
+        for id in ["cache:kho0", "cache:kho1", "cache:kho2", "windows_temp"] {
+            assert!(s.contains(&format!("[{id}]")), "{id}: {s}");
+        }
+        assert!(s.contains("Không đọc được nên không rõ dung lượng: [windows_temp] WINDOWS_TEMP: cần quyền Admin"), "{s}");
+        // 40 mục đã đo = các dòng hiện + phần "mục khác"
+        let shown = s.lines().filter(|l| l.starts_with("[cache:app")).count();
+        assert!(shown < 40 && s.contains(&format!("… và {} mục khác, tổng ", 40 - shown)), "{s}");
+        assert!(s.len() <= SUMMARY_MAX + 64);
+        // rất nhiều mục chưa đo xong thì chỉ nêu một phần tên
+        for x in &mut items {
+            x.pending = true;
+        }
+        let s = summary(&items, Instant::now());
+        assert!(s.contains("; … và 32 mục nữa") && s.len() <= SUMMARY_MAX, "{s}");
+    }
+
     /// Quét thật trên máy này (chỉ đọc): in số liệu và thời gian. Tối đa 2 phút cho mọi mục đang đo.
     #[test]
     fn machine_real_scan_reads_only() {
@@ -2325,7 +2397,7 @@ mod tests {
         for it in &items {
             println!("{:>8} {:>7} tệp  {:<28} {} ({} đường dẫn){}", du::sz(it.bytes), it.files, it.id, it.name, it.paths.len(), it.error.as_deref().map(|e| format!(" – {e}")).unwrap_or_default());
         }
-        let s = summary(&items);
+        let s = summary(&items, t);
         println!("quét {} mục trong {ms} ms · tóm tắt AI {} ký tự", items.len(), s.len());
         assert!(items.iter().any(|x| x.id == "user_temp"));
         assert!(s.len() <= SUMMARY_MAX + 64);
