@@ -417,15 +417,19 @@ The review popup checks each path with `du_lookup`, offers "Xoá vĩnh viễn" (
 
 | Command | Args | Returns |
 |---|---|---|
-| `ports_list` | `udp` | `{ uses: [PortUse], took_ms, pending }`. Listening TCP ports (+ bound UDP if `udp`), one row per (proto, port, pid), sorted by port. ~2 ms (IP Helper `GetExtendedTcpTable`/`GetExtendedUdpTable`, LISTENER + CONNECTIONS tables). `pending` = some PIDs have no name yet (the monitor was just woken; ask again in ~0.4 s) |
+| `ports_list` | `udp` | `{ uses: [PortUse], took_ms, pending }`. Listening TCP ports (+ bound UDP if `udp`), one row per (proto, port, pid), sorted by port. ~2 ms (IP Helper `GetExtendedTcpTable`/`GetExtendedUdpTable`, LISTENER + CONNECTIONS tables). `pending` = some PIDs have no CPU figure yet (the monitor was just woken; ask again in ~0.4 s) |
+| `port_probe` | `port` | `"free" \| "reserved" \| "held"`. For a port nobody listens on: binds a TCP socket on 127.0.0.1 once (no listen, no SO_REUSEADDR) and closes it. `reserved` = access denied (a range kept by Windows for Hyper-V / WSL / Docker), `held` = bound by a program that isn't listening. Any other result counts as free. The page asks 350 ms after typing stops |
 | `open_port` | `port` | opens `http://localhost:<port>` in the default browser via explorer.exe (not elevated); the URL is built from the number only |
 | `open_tool` | `name: services\|tasks\|startup_folder` | opens `<System32>\mmc.exe "<System32>\services.msc"` / `taskschd.msc`, or the user's Startup folder (`FOLDERID_Startup`) through `<Windows>\explorer.exe`; never ShellExecute (the elevated app must not run the account's own `.msc` / folder association from `HKCU\Software\Classes`); other names are rejected |
 
-`PortUse`: `{ proto: "tcp"|"udp", port, addrs: ["0.0.0.0", "::"], pid, conns (established TCP), reach: "local"|"network"|"all", name, exe, start_ms (0 = unknown), block: ""|"system"|"critical"|"svchost"|"own"|"unknown" (why it can't be ended), cpu, mem (bytes) }`.
+`PortUse`: `{ proto: "tcp"|"udp", port, addrs: ["0.0.0.0", "::"], pid, conns (established TCP), reach: "local"|"network"|"all", name, exe, start_ms (0 = unknown), block: ""|"system"|"critical"|"svchost"|"own"|"gone"|"unknown" (why it can't be ended), holders?, cpu, mem (bytes) }`.
+`gone` = Windows still lists the port under a program that has exited: a child process inherited it. `holders: [{ pid, name, start_ms, block }]` are its children that still run; the page shows their names and ends them only after the user confirms.
 `name/exe/cpu/mem` come from the monitor's last sample: `ports_list` stores the PIDs (with a timestamp) and the monitor copies
-just those PIDs' info each tick while the page asked within the last 6 s, so the Ports page needs no `set_watch`. `freePorts`
+just those PIDs' info each tick while the page asked within the last 6 s, so the Ports page needs no `set_watch`. PIDs the monitor
+doesn't have yet, or a sample older than 6 s (the PID may belong to another program by now), are looked up at once (`procs::lookup`,
+one snapshot), so names are there on the first call. `freePorts`
 (`src/lib/procEnd.js`, also used by the assistant's popup) reads the ports again, ends with `proc_kill` only the programs that still
-hold them, then reads once more: the port being free is the success, whoever ended it. The UI polls every 2 s only while the page is open, the window is visible and updates aren't paused.
+hold them, then reads again for up to ~1 s: the port being free is the success, whoever ended it. The UI polls every 2 s only while the page is open, the window is visible and updates aren't paused; opening the page, Refresh and the read after an action work while paused. "Free" is said only after a successful read.
 The well-known port catalog (Vite 5173, PostgreSQL 5432…) and the "why not end this" rules (System/PID 4, svchost,
 lsass/wininit/services/csrss/smss; WSL/Docker relays warn) live in `src/lib/ports.js`.
 

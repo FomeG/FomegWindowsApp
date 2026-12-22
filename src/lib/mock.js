@@ -232,6 +232,7 @@ const MOCK_PORTS = [
   ['tcp', 5432, ['0.0.0.0', '::'], 6120, 'postgres.exe', 4, 0.1, 38],
   ['tcp', 6379, ['127.0.0.1'], 22004, 'wslrelay.exe', 1, 0, 6],
   ['tcp', 7680, ['0.0.0.0', '::'], 3020, 'svchost.exe', 0, 0, 22],
+  ['tcp', 8000, ['127.0.0.1'], 23456, '', 0, 0, 0],
   ['tcp', 8080, ['127.0.0.1'], 14388, 'java.exe', 0, 3.2, 512],
   ['tcp', 11434, ['127.0.0.1'], 9876, 'ollama.exe', 0, 0, 210],
   ['tcp', 27017, ['127.0.0.1'], 7112, 'mongod.exe', 2, 0.3, 160],
@@ -249,6 +250,9 @@ const MOCK_PORTS = [
 const reachOf = (addrs) => (addrs.some((a) => a === '0.0.0.0' || a === '::') ? 'all' : addrs.every((a) => a === '127.0.0.1' || a === '::1') ? 'local' : 'network');
 const PORT_START = Date.now() - 3 * 36e5; // chương trình giữ cổng mở từ 3 giờ trước
 let killedPorts = new Set();
+// chương trình mở cổng đã thoát, cổng còn do tiến trình con của nó giữ
+const ORPHAN_PORTS = { 23456: [{ pid: 23460, name: 'python.exe', start_ms: Date.now() - 3_600_000, block: '' }] };
+const portHeld = (p) => !killedPorts.has(p[3]) && !ORPHAN_PORTS[p[3]]?.every((h) => killedPorts.has(h.pid));
 
 function buildServices() {
   const groups = new Map(); // group -> pid
@@ -675,13 +679,15 @@ export function createMockBackend() {
     async open_log() { await sleep(100); console.info('[mock] open_log', settings.log_path); return null; },
     async ports_list({ udp }) {
       await sleep(jitter(30));
-      const uses = MOCK_PORTS.filter((p) => (udp || p[0] === 'tcp') && !killedPorts.has(p[3])).map(([proto, port, addrs, pid, name, conns, cpu, mb]) => ({
-        proto, port, addrs, pid, conns, reach: reachOf(addrs), name, exe: `C:\\mock\\${name}`, start_ms: PORT_START,
-        block: pid === 4 ? 'system' : /^svchost/i.test(name) ? 'svchost' : /^(lsass|wininit|services|csrss)/i.test(name) ? 'critical' : name ? '' : 'unknown',
+      const uses = MOCK_PORTS.filter((p) => (udp || p[0] === 'tcp') && portHeld(p)).map(([proto, port, addrs, pid, name, conns, cpu, mb]) => ({
+        proto, port, addrs, pid, conns, reach: reachOf(addrs), name, exe: name && `C:\\mock\\${name}`, start_ms: ORPHAN_PORTS[pid] ? 0 : PORT_START,
+        ...(ORPHAN_PORTS[pid] ? { holders: ORPHAN_PORTS[pid] } : {}),
+        block: ORPHAN_PORTS[pid] ? 'gone' : pid === 4 ? 'system' : /^svchost/i.test(name) ? 'svchost' : /^(lsass|wininit|services|csrss)/i.test(name) ? 'critical' : name ? '' : 'unknown',
         cpu: Math.max(0, cpu + (cpu ? (rand() - 0.5) * cpu : 0)), mem: Math.round(mb * 1048576 * (0.97 + rand() * 0.06)),
       }));
       return { uses, took_ms: 1.2 + rand(), pending: false };
     },
+    async port_probe({ port }) { await sleep(20); return port === 50100 ? 'reserved' : port === 50200 ? 'held' : 'free'; },
     async open_port({ port }) { await sleep(80); console.info('[mock] open_port', `http://localhost:${port}`); return null; },
     async open_tool({ name }) { await sleep(80); console.info('[mock] open_tool', name); return null; },
   };
@@ -695,7 +701,7 @@ export function createMockBackend() {
   const duMock = createDuMock(emit);
   const portsReply = () =>
     [
-      'Mình đã xem **' + MOCK_PORTS.filter((p) => p[0] === 'tcp' && !killedPorts.has(p[3])).length + ' cổng TCP** đang nghe. Đáng chú ý:',
+      'Mình đã xem **' + MOCK_PORTS.filter((p) => p[0] === 'tcp' && portHeld(p)).length + ' cổng TCP** đang nghe. Đáng chú ý:',
       '',
       '- **3000 (node.exe)** mở cho *mọi mạng* – máy chủ dev nên chỉ nghe 127.0.0.1.',
       '- **2375 (Docker API)** mở cho mọi mạng mà không có TLS – rất rủi ro, ai trong mạng cũng điều khiển được Docker.',
@@ -1060,7 +1066,7 @@ export function createMockBackend() {
   // Cổng giả: "kết thúc" PID giữ cổng thì cổng biến mất (PID này có thể không có trong bảng tiến trình giả).
   const v2Kill = handlers.proc_kill;
   handlers.proc_kill = async (args) => {
-    const portPids = new Set(MOCK_PORTS.map((p) => p[3]));
+    const portPids = new Set([...MOCK_PORTS.map((p) => p[3]), ...Object.values(ORPHAN_PORTS).flat().map((h) => h.pid)]);
     const res = await v2Kill(args);
     return res.map((r) => {
       if (!portPids.has(r.pid)) return r;

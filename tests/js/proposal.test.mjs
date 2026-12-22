@@ -88,3 +88,25 @@ test('giải phóng cổng: thành công là cổng đã trống', async () => {
   assert.deepEqual(await run([list, [use(3000, 9), use(8080, 8)]], [{ pid: 7, ok: true }, { pid: 8, ok: false, code: '', error: 'từ chối' }]),
     [[3000, false], [5173, true], [8080, false]]);
 });
+
+test('cổng của chương trình đã thoát: kết thúc tiến trình con người dùng đã thấy', async () => {
+  const { ownersOf } = await import('../../src/lib/procEnd.js');
+  const { endBlocked, procText } = await import('../../src/lib/ports.js');
+  const kid = { pid: 23460, name: 'python.exe', start_ms: 5, block: '' };
+  const gone = { proto: 'tcp', port: 8000, pid: 23456, name: '', start_ms: 0, block: 'gone', holders: [kid] };
+  assert.equal(endBlocked(gone), null);
+  assert.match(procText([gone]), /python\.exe \(23460\)/);
+  assert.ok(endBlocked({ ...gone, holders: undefined }), 'không thấy tiến trình con thì không kết thúc được gì');
+  assert.ok(endBlocked({ ...gone, holders: [{ ...kid, block: 'svchost' }] }));
+  assert.deepEqual(ownersOf(gone), [kid]);
+  const sent = [];
+  let held = true;
+  mockCall('ports_list', () => ({ uses: held ? [gone] : [] }));
+  mockCall('proc_kill', ({ targets }) => {
+    sent.push(...targets);
+    held = false;
+    return targets.map((x) => ({ pid: x.pid, ok: true }));
+  });
+  assert.deepEqual([...(await freePorts([gone]))], [[8000, '']]);
+  assert.deepEqual(sent, [{ pid: 23460, start_ms: 5 }]);
+});

@@ -2,7 +2,8 @@
   // Trang Cổng (theo RustWTM "Ports"): chương trình nào nghe cổng nào, ai truy cập được, giải phóng một cổng đang bận,
   // bảng công cụ lập trình / máy chủ quen thuộc (Vite, PostgreSQL, Redis…) và theo dõi cổng tuỳ chọn.
   //
-  // Hiệu năng: chỉ hỏi backend khi trang đang mở, cửa sổ đang hiện và chưa tạm dừng cập nhật – mỗi 2 giây
+  // Hiệu năng: tự hỏi backend khi trang đang mở, cửa sổ đang hiện và chưa tạm dừng cập nhật – mỗi 2 giây; đang tạm dừng thì chỉ đọc khi
+  // mở trang, bấm Làm mới hoặc sau một thao tác
   // (đọc bảng IP Helper ~2 ms). Tên / CPU / RAM của tiến trình giữ cổng lấy từ lần đo sẵn có của monitor,
   // không bật luồng tiến trình đầy đủ.
   import { onMount } from 'svelte';
@@ -13,14 +14,15 @@
   import { win } from './win.svelte.js';
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
-  import { freePorts } from './procEnd.js';
-  import { PORTS_CHANGED, KNOWN, CAT, known, browsable, REACH, REACH_ORDER, parsePort, endBlocked, relayHint } from './ports.js';
+  import { freePorts, ownersOf } from './procEnd.js';
+  import { PORTS_CHANGED, KNOWN, CAT, known, browsable, REACH, REACH_ORDER, parsePort, endBlocked, procText, relayHint } from './ports.js';
   import { collator, errText, fmtBytes, fmtPct, fmtInt } from './format.js';
   import DataTable from './DataTable.svelte';
   import SearchBox from './SearchBox.svelte';
   import Glyph from './Glyph.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import ContextMenu from './ContextMenu.svelte';
+  import PausedNote from './PausedNote.svelte';
   import { copyText } from './format.js';
   import { t } from './i18n.svelte.js';
 
@@ -40,15 +42,14 @@
 
   // ---------- tải định kỳ ----------
   let busy = false;
+  let again = false;
   let quick = 0;
+  let tries = 0;
   let destroyed = false;
 
-  function canPoll() {
-    return !destroyed && !win.hidden && prefs.interval > 0;
-  }
-
   async function load() {
-    if (busy || !canPoll()) return;
+    if (destroyed) return;
+    if (busy) return void (again = true);
     busy = true;
     try {
       const r = await api.portsList(udp);
@@ -56,8 +57,10 @@
       tookMs = r?.took_ms || 0;
       err = '';
       loaded = true;
-      // tiến trình mới chưa có tên -> hỏi lại sớm một lần (monitor vừa được đánh thức)
-      if (r?.pending && !quick && canPoll()) {
+      // tiến trình mới chưa có CPU / RAM -> hỏi lại sớm, tối đa 3 lần (monitor vừa được đánh thức)
+      if (!r?.pending) tries = 0;
+      else if (!quick && tries < 3) {
+        tries++;
         quick = setTimeout(() => {
           quick = 0;
           load();
@@ -68,11 +71,15 @@
       loaded = true;
     } finally {
       busy = false;
+      if (again) {
+        again = false;
+        load();
+      }
     }
   }
   onMount(() => {
     load();
-    const timer = setInterval(load, POLL_MS);
+    const timer = setInterval(() => !win.hidden && prefs.interval > 0 && load(), POLL_MS);
     window.addEventListener(PORTS_CHANGED, load);
     return () => {
       destroyed = true;
@@ -108,7 +115,6 @@
     return { tcp: tcpPorts.size, tools, open };
   });
 
-  const procText = (list) => [...new Set(list.map((u) => `${u.name || '?'} (${u.pid})`))].join(', ');
   const reachOf = (list) => list.reduce((best, u) => (REACH_ORDER[u.reach] > REACH_ORDER[best] ? u.reach : best), 'local');
   const blockedOf = (list) => list.map(endBlocked).find(Boolean) || null;
   const relayOf = (list) => list.map((u) => relayHint(u.name)).find(Boolean) || null;
@@ -116,6 +122,19 @@
   // ---------- giải phóng cổng ----------
   const freePort = $derived(parsePort(freeText));
   const freeUses = $derived(freePort ? (byPort.get(freePort) || []).filter((u) => u.proto === 'tcp') : []);
+  const readOk = $derived(loaded && !err); // chưa đọc được bảng cổng thì không nói cổng nào "trống"
+  // không ai nghe chưa chắc đã mở được: Windows có thể giữ chỗ cổng đó. Hỏi khi ngừng gõ.
+  let probe = $state(null); // { port, state: 'free' | 'reserved' | 'held' }
+  const toProbe = $derived(readOk && freePort && !freeUses.length ? freePort : null);
+  $effect(() => {
+    const port = toProbe;
+    if (!port) return;
+    const timer = setTimeout(async () => {
+      const state = await api.portProbe(port).catch(() => 'free');
+      probe = { port, state };
+    }, 350);
+    return () => clearTimeout(timer);
+  });
 
   // ---------- bảng công cụ ----------
   const toolRows = $derived.by(() => {
@@ -182,9 +201,10 @@
     const why = blockedOf(list);
     if (why) return toasts.error(t('ports.toast.end_failed', { port }), [why]);
     const relay = relayOf(list);
+    const procs = procText(list.flatMap(ownersOf));
     const yes = await store.confirm({
       title: t('ports.confirm.title', { port }),
-      message: t('ports.confirm.message', { procs: procText(list), port }) + (relay ? ' ' + relay + '.' : ''),
+      message: t(list.some((u) => u.block === 'gone') ? 'ports.confirm.kids' : 'ports.confirm.message', { procs, port }) + (relay ? ' ' + relay + '.' : ''),
       okLabel: t('ports.act.end'),
       danger: true,
     });
@@ -192,7 +212,7 @@
     try {
       const why = (await freePorts(list)).get(port);
       if (why) toasts.error(t('ports.toast.not_freed', { port }), [why]);
-      else toasts.success(t('ports.toast.freed', { port }), [procText(list)]);
+      else toasts.success(t('ports.toast.freed', { port }), [procs]);
     } catch (e) {
       toasts.error(t('ports.toast.end_failed', { port }), [errText(e)]);
     }
@@ -252,6 +272,7 @@
           <b>{fmtInt(summary.tcp)}</b> {t('ports.sum.tcp', { count: summary.tcp })} <span class="dot-sep">|</span>
           <b>{fmtInt(summary.tools)}</b> {t('ports.sum.tools', { count: summary.tools })} <span class="dot-sep">|</span>
           <span title={t('ports.sum.open_tip')}><b class:warn-text={summary.open > 0}>{fmtInt(summary.open)}</b> {t('ports.sum.open')}</span>
+          <PausedNote />
         {:else if err}
           <span class="warn-text">{err}</span>
         {:else}
@@ -272,8 +293,12 @@
       <span class="muted small">{t('ports.free.hint')}</span>
     {:else if !freePort}
       <span class="warn-text small">{t('ports.free.not_port')}</span>
+    {:else if !readOk}
+      <span class="muted small">{loaded ? t('ports.free.not_read', { port: freePort }) : t('ports.reading')}</span>
     {:else if !freeUses.length}
-      <span class="ok small">{t('ports.free.is_free', { port: freePort })}</span>
+      {#if probe?.port !== freePort}<span class="muted small">{t('ports.free.checking')}</span>
+      {:else if probe.state === 'free'}<span class="ok small">{t('ports.free.is_free', { port: freePort })}</span>
+      {:else}<span class="warn-text small">{t(`ports.free.${probe.state}`, { port: freePort })}</span>{/if}
     {:else}
       {@const why = blockedOf(freeUses)}
       <button type="button" class="btn sm danger" disabled={!!why} title={why || t('ports.free.end_tip')} onclick={() => endUses(freeUses, freePort)}>
@@ -307,7 +332,7 @@
             {#each toolRows as r (r.port)}
               {@const inUse = r.uses.length > 0}
               <tr>
-                <td>{#if inUse}<span class="ok" title={t('ports.tools.in_use')}>●</span>{:else}<span class="faint" title={t('ports.tools.free')}>○</span>{/if}</td>
+                <td>{#if inUse}<span class="ok" title={t('ports.tools.in_use')}>●</span>{:else if !readOk}<span class="faint">–</span>{:else}<span class="faint" title={t('ports.tools.free')}>○</span>{/if}</td>
                 <td class="r mono"><b>{r.port}</b></td>
                 <td class="ellipsis">{r.k?.tool || t('ports.tools.watched')}</td>
                 <td class="muted ellipsis">{r.k ? CAT[r.k.cat] : ''}</td>
@@ -316,7 +341,7 @@
                   <td><span class="reach reach-{reachOf(r.uses)}" title={REACH[reachOf(r.uses)][1]}>{REACH[reachOf(r.uses)][0]}</span></td>
                   <td class="r mono">{r.uses.reduce((a, u) => a + u.conns, 0)}</td>
                 {:else}
-                  <td class="faint">{t('ports.tools.free')}</td><td></td><td></td>
+                  <td class="faint">{readOk ? t('ports.tools.free') : '–'}</td><td></td><td></td>
                 {/if}
                 <td>
                   <!-- ô nút cố định: nút vắng mặt vẫn giữ chỗ để các cột nút luôn thẳng hàng -->
@@ -350,7 +375,7 @@
     {#if key === 'port'}<b class="mono">{r.port}</b>
     {:else if key === 'proto'}<span class="muted">{r.proto.toUpperCase()}</span>
     {:else if key === 'known'}<span class="ellipsis" class:faint={!r.k} title={r.k ? `${r.k.tool} · ${CAT[r.k.cat]}` : ''}>{r.k?.tool || '—'}</span>
-    {:else if key === 'name'}<span class="ellipsis" title={r.exe || r.name}>{r.name || '?'}</span>
+    {:else if key === 'name'}<span class="ellipsis" class:muted={r.block === 'gone'} title={r.block === 'gone' ? procText([r]) : r.exe || r.name}>{r.block === 'gone' ? procText([r]) : r.name || '?'}</span>
     {:else if key === 'pid'}<span class="mono">{r.pid}</span>
     {:else if key === 'reach'}<span class="reach reach-{r.reach}" title={REACH[r.reach][1]}>{REACH[r.reach][0]}</span>
     {:else if key === 'conns'}<span class="mono">{r.proto === 'tcp' ? r.conns : ''}</span>

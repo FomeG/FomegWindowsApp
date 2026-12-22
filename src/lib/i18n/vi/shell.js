@@ -64,6 +64,7 @@ export default {
   'shell.status.mem': 'Bộ nhớ',
   'shell.status.procs': '{n} tiến trình',
   'shell.status.paused': 'Đã tạm dừng cập nhật',
+  'shell.status.resume': 'Tiếp tục',
   'shell.status.waiting': 'Đang chờ dữ liệu…',
   'shell.status.just_now': 'Vừa cập nhật',
   'shell.status.ago': 'Cập nhật {s} giây trước',

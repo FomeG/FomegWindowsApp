@@ -7,6 +7,7 @@
   import { fmtPct, fmtRate, fmtBits, fmtGB, fmtBytes, fmtInt, fmtUptime, fmtGHz, memModuleLines, memSpec } from './format.js';
   import Chart from './Chart.svelte';
   import Glyph from './Glyph.svelte';
+  import PausedNote from './PausedNote.svelte';
   import { t } from './i18n.svelte.js';
 
   const RANGE_STEPS = [1, 2, 5, 15, 60, 180, 360]; // phút; hiện tới độ dài lịch sử đã chọn ở Cài đặt
@@ -127,6 +128,7 @@
           {:else if sel.kind === 'net'}{sel.dev}
           {:else if sel.kind === 'gpu'}{gpuOf(sel.dev)?.name || ''}{/if}
         </span>
+        {#if prefs.interval === 0}<span class="muted small"><PausedNote bare /></span>{/if}
         {#if sel.kind !== 'bat'}
           <div class="seg" role="radiogroup" aria-label={t('perf.range.label')}>
             {#each ranges as r (r)}

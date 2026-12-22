@@ -416,11 +416,19 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     churn();
     const m = sampleMetrics();
     pushHist(m);
-    if (visible && interval > 0) {
+    // đang tạm dừng: chỉ phát khi có việc cần số mới (wake), như monitor.rs
+    if (visible && (interval > 0 || forced)) {
       emit('metrics', m);
       if (watch) emit('procs', procsPayload(m.t));
     }
+    forced = false;
     schedule();
+  }
+  let forced = false;
+  function wake() {
+    forced = true;
+    clearTimeout(timer);
+    timer = setTimeout(tick, 250);
   }
   function schedule() {
     clearTimeout(timer);
@@ -614,10 +622,10 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     async set_interval({ ms }) {
       if (![0, 500, 1000, 2000, 5000].includes(ms)) throw 'Chu kỳ không hợp lệ';
       interval = ms;
-      schedule();
+      wake();
       return null;
     },
-    async set_visible({ visible: v }) { visible = !!v; schedule(); return null; },
+    async set_visible({ visible: v }) { visible = !!v; wake(); return null; },
     async set_locale() { return null; },
     async set_close_to_tray() { return null; },
     // trình duyệt: luôn như mở bình thường (cửa sổ đã hiện)
@@ -656,6 +664,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     async set_watch({ procs: on }) {
       if (on && !watch) needReset = true;
       watch = !!on;
+      if (watch) wake();
       return null;
     },
     async proc_lookup({ targets }) {

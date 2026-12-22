@@ -26,8 +26,8 @@ import { du } from './du.svelte.js';
 import { ai } from './ai.svelte.js';
 import { toasts } from './toasts.svelte.js';
 import { fmtBytes, fmtInt, errText, KIND_LABELS, START_LABELS, STATE_LABELS, CRITICAL, ADMIN_MARK } from './format.js';
-import { endBlocked, relayHint, REACH, PORTS_CHANGED } from './ports.js';
-import { freePorts, killOutcome, procRef, readPorts } from './procEnd.js';
+import { endBlocked, procText, relayHint, REACH, PORTS_CHANGED } from './ports.js';
+import { freePorts, killOutcome, procRef, ownersOf } from './procEnd.js';
 import { cleanup } from './cleanup.svelte.js';
 import { store } from './store.svelte.js';
 import { procs } from './procs.svelte.js';
@@ -104,14 +104,13 @@ const del = {
 const ranThen = (started, at) => started > 0 && at > 0 && started <= at + 2000;
 
 // ---------------- dong_cong: kết thúc chương trình giữ cổng ----------------
-const procText = (uses) => [...new Set(uses.map((u) => `${u.name || '?'} (${u.pid})`))].join(', ');
 const ports = {
   get title() { return t('ai.review.ports.title'); },
   get hint() { return t('ai.review.ports.hint'); },
   get doneText() { return t('ai.review.ports.done'); },
   async load(items, review) {
     const by = new Map();
-    for (const u of await readPorts()) {
+    for (const u of (await api.portsList(true))?.uses || []) {
       if (!by.has(u.port)) by.set(u.port, []);
       by.get(u.port).push(u);
     }
@@ -136,7 +135,7 @@ const ports = {
         blocked,
         checked: !blocked && !later,
         port: x.port,
-        pids: [...new Set(uses.map((u) => u.pid))],
+        pids: [...new Set(uses.flatMap(ownersOf).map((u) => u.pid))],
         uses,
         side: reach ? REACH[reach][0] : '',
       };

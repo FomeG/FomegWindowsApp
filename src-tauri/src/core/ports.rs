@@ -38,17 +38,29 @@ pub struct PortUse {
     pub exe: String,
     /// Lúc tiến trình bắt đầu (Unix ms, 0 = chưa biết); gửi lại khi kết thúc để chỉ đúng tiến trình này.
     pub start_ms: i64,
-    /// Vì sao không kết thúc được (trust::end_block): "" | system | critical | svchost | unknown | own (của chính app này)
+    /// Vì sao không kết thúc được (trust::end_block): "" | system | critical | svchost | unknown | own (của chính app này) | gone (chương
+    /// trình mở cổng đã thoát mà cổng vẫn bận: tiến trình con thừa hưởng nó, xem `holders`)
     pub block: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub holders: Vec<Holder>,
     pub cpu: f32,
     pub mem: u64,
+}
+
+/// Tiến trình con còn sống của một chương trình đã thoát: có thể đang giữ cổng của nó.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Holder {
+    pub pid: u32,
+    pub name: String,
+    pub start_ms: i64,
+    pub block: &'static str,
 }
 
 #[derive(Serialize)]
 pub struct PortsOut {
     pub uses: Vec<PortUse>,
     pub took_ms: f64,
-    /// Còn PID chưa có tên (monitor chưa đo tới): giao diện nên hỏi lại sớm.
+    /// Còn PID chưa có CPU / RAM (monitor chưa đo tới): giao diện nên hỏi lại sớm.
     pub pending: bool,
 }
 
@@ -87,6 +99,37 @@ unsafe fn rows<R: Copy>(buf: &[u64], offset: usize) -> Vec<R> {
     let fit = (buf.len() * 8).saturating_sub(offset) / std::mem::size_of::<R>().max(1);
     let first = base.add(offset).cast::<R>();
     (0..count.min(fit)).map(|i| std::ptr::read_unaligned(first.add(i))).collect()
+}
+
+/// Gắn thử một socket TCP vào 127.0.0.1:`port` rồi đóng ngay (không nghe, không SO_REUSEADDR). Danh sách cổng giữ chỗ của Windows không
+/// dùng được: có dải trong đó vẫn mở được bình thường.
+pub fn probe(port: u16) -> &'static str {
+    use windows::Win32::Networking::WinSock::{
+        bind, closesocket, socket, WSACleanup, WSAGetLastError, WSAStartup, AF_INET, INVALID_SOCKET, IPPROTO_TCP, SOCKADDR, SOCKADDR_IN, SOCK_STREAM, WSADATA, WSAEACCES, WSAEADDRINUSE,
+    };
+    let mut data = WSADATA::default();
+    if unsafe { WSAStartup(0x0202, &mut data) } != 0 {
+        return "free";
+    }
+    let mut addr = SOCKADDR_IN { sin_family: AF_INET, sin_port: port.to_be(), ..Default::default() };
+    addr.sin_addr.S_un.S_addr = u32::from_ne_bytes([127, 0, 0, 1]);
+    let state = unsafe {
+        match socket(i32::from(AF_INET.0), SOCK_STREAM, IPPROTO_TCP.0) {
+            Ok(s) if s != INVALID_SOCKET => {
+                let failed = bind(s, (&raw const addr).cast::<SOCKADDR>(), std::mem::size_of::<SOCKADDR_IN>() as i32) != 0;
+                let code = WSAGetLastError();
+                closesocket(s);
+                match code {
+                    WSAEACCES if failed => "reserved",
+                    WSAEADDRINUSE if failed => "held",
+                    _ => "free",
+                }
+            }
+            _ => "free",
+        }
+    };
+    unsafe { WSACleanup() };
+    state
 }
 
 fn port_of(raw: u32) -> u16 {
@@ -183,6 +226,7 @@ pub fn list(udp: bool) -> Result<Vec<PortUse>, String> {
                 exe: String::new(),
                 start_ms: 0,
                 block: "unknown",
+                holders: Vec::new(),
                 cpu: 0.0,
                 mem: 0,
             }
@@ -249,6 +293,37 @@ mod tests {
         assert_eq!(reach_of(&"0.0.0.0".parse().unwrap()), 2);
         assert_eq!(reach_of(&"::".parse().unwrap()), 2);
         assert_eq!(port_of(u32::from(8080u16.to_be())), 8080);
+    }
+
+    #[test]
+    fn machine_probe_tells_a_free_port_from_a_held_one() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert_eq!(probe(port), "held");
+        drop(l);
+        assert_eq!(probe(port), "free");
+    }
+
+    /// Chương trình mở cổng đã thoát, tiến trình con của nó còn chạy: phải nêu được tiến trình con.
+    #[test]
+    fn machine_lookup_names_the_children_of_a_finished_program() {
+        use crate::core::procs::{lookup, Lookup};
+        use std::os::windows::process::CommandExt;
+        let me = std::process::id();
+        let t = std::time::Instant::now();
+        let mut shell = std::process::Command::new("cmd").args(["/c", "start", "/b", "ping", "-n", "20", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(0x0800_0000).spawn().unwrap();
+        let pid = shell.id();
+        shell.wait().unwrap();
+        println!("mở cmd: {} ms", t.elapsed().as_millis());
+        let t = std::time::Instant::now();
+        let found = lookup(&[me, pid]).unwrap();
+        println!("tra 2 PID: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+        let Some(Lookup::Gone(heirs)) = found.get(&pid) else { panic!("cmd đã thoát") };
+        let ping = heirs.iter().find(|p| p.name.eq_ignore_ascii_case("ping.exe")).expect("không thấy ping");
+        let ended = crate::core::proc_actions::kill_all(&[crate::core::proc_actions::ProcRef { pid: ping.pid, start_ms: ping.start_ms }], false, false);
+        assert!(ended[0].result.is_ok());
+        let Some(Lookup::Alive { data, mem }) = found.get(&me) else { panic!("chính mình đang chạy") };
+        assert!(data.own && *mem > 0 && data.start_ms > 0 && !data.exe.is_empty());
     }
 
     #[test]

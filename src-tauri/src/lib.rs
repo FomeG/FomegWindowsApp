@@ -168,6 +168,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::proc_set_priority,
             commands::get_icons,
             commands::ports_list,
+            commands::port_probe,
             commands::open_port,
             commands::open_tool,
             commands::ai_get_config,

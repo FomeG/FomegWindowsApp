@@ -57,6 +57,7 @@ export default {
   'shell.status.mem': 'Memory',
   'shell.status.procs_one': '{n} process',
   'shell.status.procs_other': '{n} processes',
+  'shell.status.resume': 'Resume',
   'shell.status.paused': 'Updates paused',
   'shell.status.waiting': 'Waiting for data…',
   'shell.status.just_now': 'Just updated',

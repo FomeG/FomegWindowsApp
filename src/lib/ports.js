@@ -128,7 +128,19 @@ export function parsePort(text) {
 
 /** Vì sao không nên kết thúc tiến trình giữ cổng từ trang Cổng (null = được). */
 export function endBlocked(u) {
-  return u.block ? t(`ports.block.${u.block}`) : null;
+  // chương trình mở cổng đã thoát: kết thúc được khi còn tiến trình con (người dùng xem tên rồi xác nhận)
+  const why = u.block === 'gone' && u.holders?.length ? u.holders.map((h) => h.block).find(Boolean) : u.block;
+  return why ? t(`ports.block.${why}`) : null;
+}
+
+/** "node.exe (4321)"; chương trình mở cổng đã thoát thì nêu các tiến trình con còn chạy của nó. */
+export function procText(uses) {
+  const one = (u) => {
+    if (u.block !== 'gone') return `${u.name || '?'} (${u.pid})`;
+    const kids = (u.holders || []).map((h) => `${h.name} (${h.pid})`).join(', ');
+    return kids ? t('ports.gone_kids', { pid: u.pid, kids }) : t('ports.gone', { pid: u.pid });
+  };
+  return [...new Set(uses.map(one))].join(', ');
 }
 
 /** Cảnh báo cho tiến trình chỉ chuyển tiếp cổng hộ thứ khác. */

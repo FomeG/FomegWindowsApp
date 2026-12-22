@@ -1417,14 +1417,12 @@ pub async fn ports_list(state: St<'_>, udp: bool) -> Result<crate::core::ports::
         let mut pids: Vec<u32> = uses.iter().map(|u| u.pid).collect();
         pids.sort_unstable();
         pids.dedup();
-        let changed = st.port_pids.lock().map(|mut g| {
-            let c = g.1 != pids;
+        if let Ok(mut g) = st.port_pids.lock() {
             *g = (std::time::Instant::now(), pids);
-            c
-        }).unwrap_or(false);
+        }
         let pending = fill_port_procs(&st, &mut uses);
-        if changed && pending {
-            st.wake(); // đo ngay để lần hỏi sau có tên
+        if pending {
+            st.wake(); // đo ngay để lần hỏi sau có CPU
         }
         Ok(crate::core::ports::PortsOut { uses, took_ms: t.elapsed().as_secs_f64() * 1000.0, pending })
     })
@@ -1432,12 +1430,16 @@ pub async fn ports_list(state: St<'_>, udp: bool) -> Result<crate::core::ports::
     .map_err(|e| e.to_string())?
 }
 
-/// Điền tên / CPU / RAM của tiến trình giữ cổng từ lần đo gần nhất của monitor. Trả true nếu còn PID chưa có.
+/// Điền tên / CPU / RAM của tiến trình giữ cổng từ lần đo gần nhất của monitor. PID chưa có ở đó (hoặc lần đo đã cũ: PID có thể đã sang
+/// chương trình khác) thì tra ngay tên và RAM. Trả true nếu còn PID chưa có CPU.
 fn fill_port_procs(st: &AppState, uses: &mut [crate::core::ports::PortUse]) -> bool {
-    let mut pending = false;
+    use crate::core::procs::{lookup, Lookup, ProcStatic};
+    let block = |p: &ProcStatic| if p.own { "own" } else { crate::core::trust::end_block(p.pid, &p.name, &p.exe) };
+    let mut todo: Vec<u32> = Vec::new();
     if let Ok(pp) = st.port_procs.lock() {
+        let fresh = pp.0.is_some_and(|t| t.elapsed().as_millis() < crate::state::PORT_WATCH_MS);
         for u in uses.iter_mut() {
-            match pp.get(&u.pid) {
+            match pp.1.get(&u.pid).filter(|_| fresh) {
                 Some(p) => {
                     u.name.clone_from(&p.name);
                     u.exe.clone_from(&p.exe);
@@ -1446,11 +1448,39 @@ fn fill_port_procs(st: &AppState, uses: &mut [crate::core::ports::PortUse]) -> b
                     u.cpu = p.cpu;
                     u.mem = p.mem;
                 }
-                None => pending = true,
+                None => todo.push(u.pid),
             }
         }
     }
+    if todo.is_empty() {
+        return false;
+    }
+    todo.sort_unstable();
+    todo.dedup();
+    let Some(found) = lookup(&todo) else { return true };
+    let mut pending = false;
+    for u in uses.iter_mut() {
+        match found.get(&u.pid) {
+            Some(Lookup::Alive { data, mem }) => {
+                (u.name, u.exe, u.start_ms) = (data.name.clone(), data.exe.clone(), data.start_ms);
+                u.block = block(data);
+                u.mem = *mem;
+                pending = true;
+            }
+            Some(Lookup::Gone(heirs)) => {
+                u.block = "gone";
+                u.holders = heirs.iter().map(|p| crate::core::ports::Holder { pid: p.pid, name: p.name.clone(), start_ms: p.start_ms, block: block(p) }).collect();
+            }
+            None => {}
+        }
+    }
     pending
+}
+
+/// Cổng không có ai nghe thì có mở được không: "free" | "reserved" (Windows giữ chỗ) | "held" (có chương trình gắn mà không nghe).
+#[tauri::command]
+pub async fn port_probe(port: u16) -> Result<&'static str, String> {
+    blocking(move || crate::core::ports::probe(port)).await
 }
 
 /// Mở http://localhost:<port> trong trình duyệt mặc định.

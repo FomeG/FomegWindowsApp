@@ -17,6 +17,7 @@
   import { fmtPct, fmtBytes, fmtRate, fmtInt, fmtDuration, copyText, errText } from './format.js';
   import Glyph from './Glyph.svelte';
   import SearchBox from './SearchBox.svelte';
+  import PausedNote from './PausedNote.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import ProcInspector from './ProcInspector.svelte';
   import SplitView from './SplitView.svelte';
@@ -613,7 +614,7 @@
   <header class="page-head">
     <div>
       <h1>{t('procs.title')}</h1>
-      <p class="muted">{#if procs.loaded}{t('procs.summary', { n: fmtInt((procs.version, procs.map.size)), shown: fmtInt(view.shown) })}{:else}{t('procs.loading')}{/if}</p>
+      <p class="muted">{#if procs.loaded}{t('procs.summary', { n: fmtInt((procs.version, procs.map.size)), shown: fmtInt(view.shown) })}{:else}{t('procs.loading')}{/if} <PausedNote /></p>
     </div>
     <div class="ph-actions">
       {#if insp.fits}

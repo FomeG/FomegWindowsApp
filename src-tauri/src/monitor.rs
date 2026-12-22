@@ -1,6 +1,7 @@
 // Luồng đo duy nhất: mỗi nhịp lấy mẫu tiến trình (1 lời gọi NtQuerySystemInformation), chỉ số hệ thống
 // (CPU/RAM/đĩa/mạng), GPU (PDH), rồi phát sự kiện cho giao diện. Khi cửa sổ bị ẩn/thu nhỏ hoặc người dùng
-// tạm dừng, chỉ đo thưa (5 s) để giữ lịch sử, không phát sự kiện → gần như không tốn CPU.
+// tạm dừng, chỉ đo thưa (5 s) để giữ lịch sử, không phát sự kiện → gần như không tốn CPU. Đang tạm dừng mà có việc cần số mới (mở một
+// trang, bấm Làm mới, vừa kết thúc tiến trình…) thì đo và phát đúng một lần.
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
@@ -59,6 +60,20 @@ fn gb(b: u64) -> f64 {
     b as f64 / 1_073_741_824.0
 }
 
+/// Hai lần đo cách nhau ít nhất chừng này: khoảng ngắn hơn cho CPU 0 % hoặc 100 % giả.
+const MIN_GAP: u64 = 250;
+
+/// Còn đợi bao nhiêu ms nữa thì đo (`since` = từ lần đo trước); None = không tự đo, chỉ chờ được đánh thức.
+fn wait_ms(active: bool, forced: bool, interval: u64, idle: u64, since: u64) -> Option<u64> {
+    let period = match (forced, active) {
+        (true, _) => MIN_GAP,
+        (_, true) => interval.max(MIN_GAP),
+        _ if idle == 0 => return None,
+        _ => idle,
+    };
+    Some(period.saturating_sub(since))
+}
+
 pub fn spawn(app: AppHandle, st: Arc<AppState>) {
     let (tx, rx) = sync_channel::<()>(1);
     if let Ok(mut w) = st.wake.lock() {
@@ -77,31 +92,35 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
             };
             let mut last_start: Option<Instant> = None;
             loop {
-                // Chờ tới hạn. Đánh thức (quét xong, thao tác tiến trình/dịch vụ...) chỉ đo ngay khi giao diện đang hiện;
-                // khi ẩn/tạm dừng, nó chỉ khiến tính lại hạn chờ.
+                // Chờ tới hạn. Được đánh thức (quét xong, mở trang, thao tác tiến trình / dịch vụ…) mà giao diện đang hiện thì đo sớm và
+                // phát kết quả, kể cả khi đang tạm dừng; khi ẩn, nó chỉ khiến tính lại hạn chờ.
+                let mut forced = false;
                 if let Some(ls) = last_start {
                     loop {
-                        // ẩn + "không lấy mẫu khi ẩn": chỉ chờ, không đo gì. Hiện lại cửa sổ (tray.rs) / set_interval đánh thức ngay;
-                        // 15 s chỉ là lưới an toàn, không đánh thức CPU mỗi giây.
-                        if st.idle_ms.load(Ordering::Relaxed) == 0 && !is_active(&st) {
-                            if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(Duration::from_secs(15)) {
-                                std::thread::sleep(Duration::from_secs(1));
-                            }
-                            continue;
-                        }
-                        let period = if is_active(&st) { st.interval_ms.load(Ordering::Relaxed).max(250) } else { st.idle_ms.load(Ordering::Relaxed) };
-                        let left = Duration::from_millis(period).saturating_sub(ls.elapsed());
-                        if left.is_zero() {
+                        let since = ls.elapsed().as_millis() as u64;
+                        let left = wait_ms(is_active(&st), forced, st.interval_ms.load(Ordering::Relaxed), st.idle_ms.load(Ordering::Relaxed), since);
+                        if left == Some(0) {
                             break;
                         }
+                        // không tự đo (ẩn + "không lấy mẫu khi ẩn"): việc cần đo sẽ đánh thức; 15 s chỉ là lưới an toàn
+                        let left = Duration::from_millis(left.unwrap_or(15_000));
                         match rx.recv_timeout(left) {
-                            Ok(()) if is_active(&st) => break,
-                            Ok(()) => {}
-                            Err(RecvTimeoutError::Timeout) => break,
-                            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(left),
+                            Ok(()) => forced |= st.shown(),
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(left.min(Duration::from_secs(1))),
                         }
                     }
+                    // Đang tạm dừng: lần đo trước có thể đã lâu, CPU / đĩa sẽ là trung bình của cả khoảng đó. Lấy mốc mới rồi mới đo.
+                    if forced && !is_active(&st) && ls.elapsed() > Duration::from_secs(3) {
+                        ps.sample();
+                        ms.sample();
+                        gs.sample();
+                        st.reset_procs.store(true, Ordering::SeqCst); // tiến trình mới / đã thoát của lần này không được gửi
+                        std::thread::sleep(Duration::from_millis(MIN_GAP));
+                    }
                 }
+                let show = |st: &AppState| is_active(st) || (forced && st.shown());
+                let first = last_start.is_none();
                 let started = Instant::now();
                 last_start = Some(started);
 
@@ -148,7 +167,7 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                         out.insert(r.pid, PortProc { name, exe, start_ms, own, cpu: round1(r.cpu), mem: r.mem });
                     }
                     if let Ok(mut pp) = st.port_procs.lock() {
-                        *pp = out;
+                        *pp = (Some(started), out);
                     }
                 }
                 let mut top: Vec<(String, u64, u32, f32)> = groups.into_values().collect();
@@ -192,8 +211,11 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                     gpus.iter().map(|g| (g.id.clone(), round1(g.util))).collect(),
                 );
                 let keep = st.history_ms.load(Ordering::Relaxed) as i64;
-                if let Ok(mut h) = st.history.lock() {
-                    h.push(point, keep);
+                // lần đo đầu chưa có mốc trước nên CPU luôn là 0: không ghi vào lịch sử
+                if !first {
+                    if let Ok(mut h) = st.history.lock() {
+                        h.push(point, keep);
+                    }
                 }
 
                 // --- Ngữ cảnh cho trợ lý AI (mỗi ~5 nhịp) ----------------------------
@@ -250,7 +272,7 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                 }
 
                 // --- Phát sự kiện (kiểm tra lại trạng thái hiện tại sau khi đo xong) ---
-                if is_active(&st) {
+                if show(&st) {
                     let top_view: Vec<TopProc> = top
                         .iter()
                         .take(10)
@@ -284,4 +306,23 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
             }
         })
         .expect("không tạo được luồng đo");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_for_the_period_and_never_samples_twice_in_a_row() {
+        // đang hiện: theo chu kỳ, trần dưới 250 ms
+        assert_eq!(wait_ms(true, false, 1_000, 5_000, 400), Some(600));
+        assert_eq!(wait_ms(true, false, 100, 5_000, 0), Some(MIN_GAP));
+        // được đánh thức ngay sau một lần đo: vẫn đợi đủ khoảng tối thiểu
+        assert_eq!(wait_ms(true, true, 1_000, 5_000, 3), Some(MIN_GAP - 3));
+        assert_eq!(wait_ms(true, true, 1_000, 5_000, 900), Some(0));
+        // tạm dừng (interval 0): đo thưa, hoặc chỉ khi được đánh thức
+        assert_eq!(wait_ms(false, false, 0, 5_000, 1_000), Some(4_000));
+        assert_eq!(wait_ms(false, false, 0, 0, 60_000), None);
+        assert_eq!(wait_ms(false, true, 0, 0, 60_000), Some(0));
+    }
 }

@@ -337,7 +337,8 @@ pub struct AppState {
     /// Trang Cổng: PID đang giữ cổng (và lúc hỏi gần nhất). Monitor chỉ chép thông tin của các PID này,
     /// và chỉ khi trang vừa hỏi trong PORT_WATCH_MS – đóng trang là hết tốn.
     pub port_pids: Mutex<(Instant, Vec<u32>)>,
-    pub port_procs: Mutex<HashMap<u32, PortProc>>,
+    /// kèm lúc đo: số liệu cũ thì ports_list tự tra lại, vì PID có thể đã sang chương trình khác
+    pub port_procs: Mutex<(Option<Instant>, HashMap<u32, PortProc>)>,
 }
 
 pub const PORT_WATCH_MS: u128 = 6000;
@@ -377,7 +378,7 @@ impl AppState {
             du: Mutex::new(None),
             du_seq: AtomicU64::new(0),
             port_pids: Mutex::new((Instant::now(), Vec::new())),
-            port_procs: Mutex::new(HashMap::new()),
+            port_procs: Mutex::new((None, HashMap::new())),
         }
     }
 

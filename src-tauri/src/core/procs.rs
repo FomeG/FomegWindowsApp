@@ -477,6 +477,66 @@ impl Details {
     }
 }
 
+/// Một PID tra ngay, không đợi luồng đo.
+pub enum Lookup {
+    Alive { data: Box<ProcStatic>, mem: u64 },
+    /// đã thoát; các tiến trình con còn chạy của nó
+    Gone(Vec<ProcStatic>),
+}
+
+/// Tra vài PID trong một ảnh chụp mới (chỉ mở đúng các tiến trình được hỏi). None = không đọc được danh sách.
+pub fn lookup(pids: &[u32]) -> Option<HashMap<u32, Lookup>> {
+    let mut buf = vec![0u64; 2 * 1024 * 1024 / size_of::<u64>()];
+    let mut offsets = Vec::with_capacity(512);
+    // bộ đệm thiếu thì query_snapshot tự nới cho lần sau
+    let used = (0..3).find_map(|_| query_snapshot(&mut buf))?;
+    let snapshot = bytes(&buf, used);
+    if !snapshot_offsets(snapshot, &mut offsets) {
+        return None;
+    }
+    // Các vị trí đã được kiểm tra đủ 256 byte và cấu trúc chỉ chứa số nguyên.
+    let all: HashMap<u32, RawProc> = offsets
+        .iter()
+        .map(|&o| unsafe { snapshot.as_ptr().add(o).cast::<RawProc>().read_unaligned() })
+        .filter(|r| r.pid != 0 && r.threads > 0)
+        .map(|r| (r.pid as u32, r))
+        .collect();
+    let mut details = Details::new();
+    let mut read = |raw: &RawProc| {
+        let mut data = details.read(raw, snapshot);
+        data.own = chain_is_own(data.pid, |pid| {
+            all.get(&pid).map(|r| (r.ppid as u32, r.created, r.name.decode(snapshot).eq_ignore_ascii_case(WEBVIEW_EXE)))
+        });
+        data
+    };
+    let out = pids.iter().map(|&pid| {
+        let found = match all.get(&pid) {
+            Some(raw) => Lookup::Alive { data: Box::new(read(raw)), mem: raw.private_ws.max(0) as u64 },
+            None => Lookup::Gone(all.values().filter(|r| r.ppid == pid as usize).map(&mut read).collect()),
+        };
+        (pid, found)
+    });
+    Some(out.collect())
+}
+
+/// App này hoặc một tiến trình WebView2 do nó mở (lần ngược theo mẹ; cùng luật với `proc_actions::own_pids`).
+/// `info(pid)` = (PID mẹ, lúc mở, có phải msedgewebview2.exe).
+fn chain_is_own(pid: u32, info: impl Fn(u32) -> Option<(u32, i64, bool)>) -> bool {
+    let me = std::process::id();
+    let mut cur = pid;
+    for _ in 0..8 {
+        if cur == me {
+            return true;
+        }
+        let Some((ppid, created, true)) = info(cur) else { return false };
+        if info(ppid).is_none_or(|(_, parent, _)| parent > created) {
+            return false;
+        }
+        cur = ppid;
+    }
+    false
+}
+
 pub(super) fn account_name(sid: PSID) -> String {
     let mut name = [0u16; 256];
     let mut domain = [0u16; 256];
@@ -869,23 +929,10 @@ impl ProcSampler {
         self.live.get(&pid).map(|p| &p.data)
     }
 
-    /// App này hoặc một tiến trình WebView2 do nó mở (lần ngược theo cha; cùng luật với `proc_actions::own_pids`).
     fn is_own(&self, pid: u32) -> bool {
-        let me = std::process::id();
-        let mut cur = pid;
-        for _ in 0..8 {
-            if cur == me {
-                return true;
-            }
-            let Some(proc) = self.live.get(&cur).filter(|p| p.data.name.eq_ignore_ascii_case(WEBVIEW_EXE)) else {
-                return false;
-            };
-            if self.live.get(&proc.data.ppid).is_none_or(|parent| parent.created > proc.created) {
-                return false;
-            }
-            cur = proc.data.ppid;
-        }
-        false
+        chain_is_own(pid, |pid| {
+            self.live.get(&pid).map(|p| (p.data.ppid, p.created, p.data.name.eq_ignore_ascii_case(WEBVIEW_EXE)))
+        })
     }
 
     pub fn exe_of(&self, pid: u32) -> Option<&str> {

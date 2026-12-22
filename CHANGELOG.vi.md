@@ -71,6 +71,11 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trang Khởi động thấy đúng Zalo, Discord và các app mở qua tệp trung gian.** RAM và trạng thái tính cả bản đang chạy trong thư mục phiên bản, thay vì "Không chạy". Mục chạy qua cmd, PowerShell hay rundll32 ghi "Không rõ".
 - **RAM của dịch vụ dùng chung `svchost` chỉ tính một lần.** Tổng RAM khi chọn nhiều dịch vụ và danh sách "Tốn RAM nhất" không còn cộng lặp; số PID đã sang chương trình khác không còn tính cho dịch vụ.
 - **Chế độ Cây ở trang Tiến trình xếp đúng tiến trình mẹ.** Khi Windows dùng lại PID, tiến trình từng nằm dưới một chương trình không liên quan, có lúc mất cả nhánh.
+- **Tạm dừng cập nhật không còn làm các trang trống.** Mở trang Tiến trình, Hiệu năng hay Cổng, hoặc bấm Làm mới lúc đang tạm dừng thì app đọc số liệu một lần; cạnh đó có dòng "Đã tạm dừng cập nhật" với nút Tiếp tục.
+- **Trang Cổng chỉ báo "đang trống" khi cổng thật sự mở được.** App đọc được danh sách cổng rồi mới báo, và nói rõ khi Windows giữ chỗ cổng đó (Hyper-V, WSL, Docker) hoặc có chương trình đang giữ mà chưa nghe.
+- **Giải phóng được cổng của chương trình đã thoát.** Cổng còn bận vì một tiến trình con giữ thì trang Cổng nêu tên tiến trình con và kết thúc được nó sau khi bạn xác nhận.
+- **Đề xuất đóng cổng của trợ lý AI có tên chương trình ngay lần đầu.** Trước đây lần mở đầu tiên thường ghi "?" và không chọn được cổng nào.
+- **Bảng cổng không còn bị ép mất khi cửa sổ thấp.** Thẻ "Công cụ lập trình & máy chủ" co lại trước.
 
 ### Bảo mật
 

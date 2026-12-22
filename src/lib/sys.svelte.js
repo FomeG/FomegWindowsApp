@@ -113,8 +113,15 @@ class Sys {
     tick(win.hidden);
   }
 
+  /** Tiếp tục cập nhật với chu kỳ trước khi tạm dừng (mở app lúc đang tạm dừng: 1 giây). */
+  resume() {
+    return this.setInterval(this.#runMs);
+  }
+  #runMs = prefs.interval || 1000;
+
   async setInterval(ms, silent = false) {
     const prev = prefs.interval;
+    if (ms) this.#runMs = ms;
     prefs.set('interval', ms);
     try {
       await api.setTickInterval(ms);

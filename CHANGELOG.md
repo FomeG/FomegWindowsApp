@@ -71,6 +71,11 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The Startup page finds Zalo, Discord and other apps that open through a launcher.** RAM and status include the copy running in a version folder instead of saying "Not running". Entries that run through cmd, PowerShell or rundll32 say "Unknown".
 - **RAM of services that share a `svchost` counts once.** The total for several selected services and the "Most RAM" list no longer add it repeatedly, and a PID that now belongs to another program no longer counts for the service.
 - **The Tree view on the Processes page shows the right parent.** When Windows reused a PID, a process could appear under an unrelated program, and sometimes a whole branch was missing.
+- **Pausing updates no longer leaves pages empty.** Opening Processes, Performance or Ports, or pressing Refresh while updates are paused reads the numbers once; a "Updates paused" note next to them has a Resume button.
+- **The Ports page says a port is free only when it can really be opened.** It waits until the port list has been read, and tells when Windows has reserved the port (Hyper-V, WSL, Docker) or a program holds it without listening.
+- **A port of a program that has exited can be freed.** When a child process still holds the port, the Ports page names it and can end it after you confirm.
+- **The AI assistant's suggestions to close ports show program names the first time.** The first popup often said "?" and no port could be chosen.
+- **The table of ports is no longer squeezed out in a low window.** The "Developer tools & servers" card shrinks first.
 
 ### Security
 

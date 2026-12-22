@@ -528,7 +528,9 @@ select.inp { flex: none; width: 100%; }
 .res-bar.thin { height: 3px; margin-bottom: 4px; }
 
 /* ---------- trang Cổng ---------- */
-.ports-page { overflow: hidden; }
+/* cửa sổ thấp: thẻ công cụ co lại trước (danh sách của nó cuộn), vẫn không đủ chỗ thì cả trang cuộn */
+.ports-page { overflow: hidden auto; }
+.ports-page > * { flex-shrink: 0; }
 .ports-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
 .ports-sum b { color: var(--text); font-weight: 600; }
 .ports-sum b.warn-text { color: var(--orange); }
@@ -540,10 +542,12 @@ select.inp { flex: none; width: 100%; }
 .input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .input::placeholder { color: var(--faint); }
 .port-input { width: 92px; }
-.tools-card { flex: none; padding: 10px 14px 10px; }
+.tools-card { flex: 0 1 auto; min-height: 132px; display: flex; flex-direction: column; padding: 10px 14px 10px; }
+.ports-page > .tools-card { flex-shrink: 1; }
+.ports-page > .dt { min-height: 172px; }
 .tools-card .card-head { margin-bottom: 6px; flex-wrap: wrap; }
 .tools-ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.tools-scroll { max-height: 240px; overflow: auto; overscroll-behavior: contain; }
+.tools-scroll { flex: 0 1 auto; min-height: 0; max-height: 240px; overflow: auto; overscroll-behavior: contain; }
 table.tools { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: auto; }
 table.tools th { position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 500; color: var(--muted); padding: 4px 8px; white-space: nowrap; }
 table.tools td { padding: 3px 8px; white-space: nowrap; max-width: 280px; }

@@ -1,5 +1,6 @@
 // Kết thúc tiến trình: phần dùng chung của trang Tiến trình, trang Cổng và popup đề xuất của trợ lý.
 import * as api from './api.js';
+import { procText } from './ports.js';
 import { t } from './i18n.svelte.js';
 
 /** Đích gửi backend: PID + lúc bắt đầu, lấy từ chính đối tượng đang hiện (không tra lại theo PID, vì Windows dùng lại PID). */
@@ -30,15 +31,8 @@ export function killOutcome(res, nameOf = () => '') {
   return out;
 }
 
-/** Danh sách cổng; lần đo gần nhất chưa có tên của chương trình nào đó thì đợi lần đo tới rồi đọc lại một lần. */
-export async function readPorts() {
-  let r = await api.portsList(true);
-  if (r?.pending) {
-    await new Promise((done) => setTimeout(done, 600));
-    r = await api.portsList(true);
-  }
-  return r?.uses || [];
-}
+/** Các tiến trình cần kết thúc để cổng trống: chương trình giữ cổng, hoặc các tiến trình con của nó khi nó đã thoát. */
+export const ownersOf = (u) => (u.block === 'gone' ? u.holders || [] : [u]);
 
 /** Kết thúc các chương trình đang giữ cổng. `uses` = các dòng PortUse người dùng đã xác nhận. Chương trình đã thôi giữ
  *  cổng thì không đụng tới. -> Map cổng -> '' (cổng đã trống) | lý do chưa trống */
@@ -46,15 +40,21 @@ export async function freePorts(uses) {
   const id = (u) => `${u.pid}:${u.proto}:${u.port}`;
   const before = new Set(((await api.portsList(true))?.uses || []).map(id));
   const held = uses.filter((u) => before.has(id(u)));
-  const targets = [...new Map(held.map((u) => [u.pid, procRef(u)])).values()];
+  const targets = [...new Map(held.flatMap(ownersOf).map((p) => [p.pid, procRef(p)])).values()];
   const by = new Map(((targets.length && (await api.procKill(targets))) || []).map((x) => [x.pid, x]));
-  // đọc lại: chương trình có thể được mở lại ngay (dịch vụ giám sát, nodemon…) và giữ cổng tiếp
-  const after = (await readPorts()).filter((u) => uses.some((v) => v.port === u.port && v.proto === u.proto));
+  // đọc lại vài lần trong ~1 s: chương trình có thể được mở lại ngay (dịch vụ giám sát, nodemon…) và giữ cổng tiếp, hoặc Windows cần
+  // một lúc mới bỏ cổng khỏi bảng
+  let after = [];
+  for (let i = 0; i < 4; i++) {
+    if (i) await new Promise((done) => setTimeout(done, 300));
+    after = ((await api.portsList(true))?.uses || []).filter((u) => uses.some((v) => v.port === u.port && v.proto === u.proto));
+    if (!after.length) break;
+  }
   return new Map([...new Set(uses.map((u) => u.port))].map((port) => {
     const still = after.filter((u) => u.port === port);
     if (!still.length) return [port, ''];
-    const bad = held.filter((u) => u.port === port).map((u) => by.get(u.pid) ?? { pid: u.pid }).find((x) => !x.ok && x.code !== 'gone');
+    const bad = held.filter((u) => u.port === port).flatMap(ownersOf).map((p) => by.get(p.pid) ?? { pid: p.pid }).find((x) => !x.ok && x.code !== 'gone');
     if (bad) return [port, `PID ${bad.pid}: ${bad.error || t('procs.err.no_reply')}`];
-    return [port, t('ports.err.held_again', { procs: [...new Set(still.map((u) => `${u.name || '?'} (${u.pid})`))].join(', ') })];
+    return [port, t(still.some((u) => u.block === 'gone') ? 'ports.err.held_by_kids' : 'ports.err.held_again', { procs: procText(still) })];
   }));
 }

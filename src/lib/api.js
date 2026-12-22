@@ -201,6 +201,8 @@ export const leftoversForget = (name) => call('leftovers_forget', { name });
 // ---------- Cổng (xem docs/contract-v2.md "Ports") ----------
 /** { uses: [{ proto, port, addrs, pid, conns, reach, name, exe, cpu, mem }], took_ms, pending } */
 export const portsList = (udp) => call('ports_list', { udp });
+/** Cổng không ai nghe có mở được không: 'free' | 'reserved' (Windows giữ chỗ) | 'held' (có chương trình gắn mà không nghe). */
+export const portProbe = (port) => call('port_probe', { port });
 export const openPort = (port) => call('open_port', { port });
 /** name ∈ services | tasks | startup_folder */
 export const openTool = (name) => call('open_tool', { name });
