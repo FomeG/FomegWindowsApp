@@ -2347,7 +2347,9 @@ mod tests {
             fn CfCreatePlaceholders(dir: *const u16, list: *mut Placeholder, n: u32, flags: u32, done: *mut u32) -> i32;
         }
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let base = tmp("cloud");
+        // đường dẫn thật: %TEMP% có thể là tên ngắn 8.3 (máy CI), cây đọc từ MFT chỉ có tên dài
+        let real = std::fs::canonicalize(tmp("cloud")).unwrap();
+        let base = std::path::PathBuf::from(real.to_str().unwrap().trim_start_matches(r"\\?\"));
         let root = base.join("Đám mây");
         std::fs::create_dir_all(root.join("Ảnh")).unwrap();
         std::fs::write(root.join("Ảnh/có sẵn.bin"), vec![1u8; 20_000]).unwrap();
