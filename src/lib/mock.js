@@ -1050,6 +1050,8 @@ export function createMockBackend() {
   };
 
   return {
+    /** tên mọi lệnh có trong mock (tests/js/contract.test.mjs so với backend) */
+    commands: Object.keys(handlers),
     async invoke(cmd, args = {}) {
       const h = handlers[cmd];
       if (!h) throw `Lệnh không tồn tại: ${cmd}`;

@@ -227,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_reaches_the_open_app_through_the_pipe_read_only() {
+    fn machine_mcp_reaches_the_open_app_through_the_pipe_read_only() {
         let name = format!(r"\\.\pipe\fomeg-agent-test-{}", std::process::id());
         spawn(name.clone(), Arc::new(Fake));
         let mut remote = None;

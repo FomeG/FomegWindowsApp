@@ -93,10 +93,24 @@ Sync command (reads two flags). `main.js` subscribes to `tray` first, then calls
 `{ restart_apps, is_admin, log_path, log_dir, log_dir_custom, data_dir }`. `log_dir` is the folder holding `log.txt`
 (the user's choice, else `data_dir` = `%LOCALAPPDATA%\fomeg-windows-app`).
 
+### Commands `set_restart_apps({ on })`, `open_log()`
+`set_restart_apps` writes the Windows setting "restart apps after signing in" (`restart_apps` in `Settings`). `open_log` opens `log.txt`
+in Notepad (creates it when missing).
+
 ### Command `set_log_dir({ dir })` → `Settings`
 `dir` = an absolute folder (from `du_pick_folder`), or `null` = back to the default. Refused: drive roots, UNC paths,
 `du::protected` folders, anything under Windows / Program Files (the app runs elevated). The folder is created and
 write-tested before it is saved to `<data_dir>\log_dir.txt`; an existing `log.txt` is moved over when the new folder has none.
+
+## Startup items and services — `core/scan.rs`, `core/actions.rs`
+
+`Item` is documented on the struct in `core/mod.rs` (`kind`, `key1`–`key3`). A service appears twice: `Svc` in `services` and a `Service` copy in `startup`.
+
+- `scan()` → `{ startup: Item[], services: Item[], took_ms, timings: [[name, ms]], warnings: string[] }`
+- `toggle_items({ items, on })` → `[{ id, ok, item?, error? }]` — `item` = the entry read again after the change.
+- `service_set_mode({ names, mode })` → `[{ name, ok, error?, service? }]` — `mode` ∈ auto|delayed|demand|disabled. `service` is the state read again, also on failure.
+- `service_control({ names, action })` → same rows — `action` ∈ start|stop; waits for each service, all in parallel.
+- `open_location({ item })` — selects its file in Explorer, or shows where the entry is stored when the file is gone (Registry Editor, Task Scheduler, Services, Startup folder).
 
 ## Autostart (Cài đặt → Windows → "Chạy app cùng Windows") — `core/autostart.rs`
 The app needs admin rights (`requireAdministrator`), and Windows never starts such an exe from Registry Run or the Startup folder at sign-in. "Start with Windows" is therefore one Scheduled Task per Windows account: `\fomeg-windows-app\Autostart-<SID of the current user>`, registered from XML (`ITaskFolder::RegisterTask`, `TASK_CREATE_OR_UPDATE`, `TASK_LOGON_INTERACTIVE_TOKEN`). Its settings:
@@ -427,6 +441,7 @@ apps_measure_stop() -> ()
 
 apps_uninstall({ id }) -> name            // starts the app's own uninstaller (or RemovePackageAsync); one at a time
 event app_uninstall { id, name, removed /* entry gone */, error: string|null, took_ms }
+apps_uninstall_stop() -> ()               // stop waiting for the running uninstaller (it keeps running; app_uninstall still arrives)
 apps_modify({ id }) -> ()                 // ModifyPath / MsiExec /I, not tracked
 apps_open({ id, what: 'folder'|'registry' }) -> ()
 ```

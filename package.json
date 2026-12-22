@@ -9,6 +9,9 @@
     "tauri": "tauri",
     "build:mcp": "node scripts/build-mcp.mjs",
     "build:setup": "npm run build:mcp && tauri build --config src-tauri/tauri.release.conf.json",
+    "test": "node scripts/check.mjs",
+    "test:full": "node scripts/check.mjs --full",
+    "test:js": "node --import ./tests/js/hook.mjs --test --test-force-exit \"tests/js/*.test.mjs\"",
     "check:i18n": "node scripts/i18n-check.mjs",
     "bump": "node scripts/bump.mjs",
     "notes": "node scripts/release-notes.mjs"

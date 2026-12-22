@@ -322,7 +322,7 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::GetMenuStringW;
 
     #[test]
-    fn native_menu_has_explorer_items_and_app_items() {
+    fn machine_native_menu_has_explorer_items_and_app_items() {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }

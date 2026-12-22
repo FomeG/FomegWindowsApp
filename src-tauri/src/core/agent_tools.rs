@@ -973,7 +973,7 @@ mod tests {
 
     /// Chạy thật mọi tool trên máy này (chỉ đọc) và in kết quả.
     #[test]
-    fn real_tools_run() {
+    fn machine_real_tools_run() {
         let mut t = Toolbox::new(None);
         let me = std::process::id();
         for (name, args) in [

@@ -1133,7 +1133,7 @@ mod restart_tests {
     use std::os::windows::ffi::OsStrExt;
 
     #[test]
-    fn restart_accepts_the_original_exiting_on_its_own() {
+    fn machine_restart_accepts_the_original_exiting_on_its_own() {
         // Giữ stdin mở để cmd chờ đến khi đã lấy được handle và thời điểm tạo.
         let cmd = windows_directory(GetSystemDirectoryW).unwrap().join("cmd.exe");
         let mut child = Command::new(cmd)
@@ -1154,7 +1154,7 @@ mod restart_tests {
     }
 
     #[test]
-    fn rejects_restricted_tokens_and_different_integrity_levels() {
+    fn machine_rejects_restricted_tokens_and_different_integrity_levels() {
         use windows::Win32::Security::{
             CreateRestrictedToken, CreateWellKnownSid, SetTokenInformation, WinLowLabelSid,
             CREATE_RESTRICTED_TOKEN_FLAGS, DISABLE_MAX_PRIVILEGE, TOKEN_ADJUST_DEFAULT,

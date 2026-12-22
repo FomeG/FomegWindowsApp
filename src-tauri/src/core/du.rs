@@ -1327,28 +1327,30 @@ impl Scan {
     /// Như `after_delete` nhưng khi không có `EntryInfo` lấy trước (vd. sau lệnh xoá / cắt của menu Windows, hoặc sau khi
     /// dọn dẹp): loại mục lấy từ đĩa, nếu đã mất thì từ cây (có nút thư mục = là thư mục). `budget` giới hạn lần đo lại nhánh.
     pub fn sync_path(&self, path: &str, budget: Duration) -> Option<SyncResult> {
-        let is_dir = match entry_info(path) {
-            Some(i) => i.is_dir,
-            None => self.find(path).is_some(),
-        };
+        // hỏi cây trước: đường dẫn ngoài lần quét thì không chạm ổ đĩa (ổ mạng đã mất có thể treo hàng chục giây)
+        let known = self.find(path).is_some();
+        if !known && parent_path(path).and_then(|p| self.find(&p)).is_none() {
+            return None;
+        }
+        let is_dir = entry_info(path).map_or(known, |i| i.is_dir);
         self.sync_path_as(path, is_dir, budget)
     }
 
     fn sync_path_as(&self, path: &str, is_dir: bool, budget: Duration) -> Option<SyncResult> {
-        let exists = std::fs::symlink_metadata(path).is_ok();
+        let exists = || std::fs::symlink_metadata(path).is_ok();
         if is_dir {
             let id = self.find(path)?;
             if id == 0 {
                 return None; // gốc lần quét: người dùng quét lại / đóng
             }
-            return Some(if exists { self.sync_dir(id, budget) } else { self.forget(id); SyncResult::Gone });
-        }
-        if exists {
-            return None;
+            return Some(if exists() { self.sync_dir(id, budget) } else { self.forget(id); SyncResult::Gone });
         }
         // tệp: đọc lại tệp trực tiếp của thư mục cha (không trừ theo kích thước lúc này: tệp có thể đã đổi cỡ từ lúc quét);
         // cha chưa được lần quét đang chạy liệt kê -> `Busy` (lần quét sẽ đếm đúng, nhưng báo "có thể chưa chính xác")
         let dir = self.find(&parent_path(path)?)?;
+        if exists() {
+            return None;
+        }
         Some(self.resync_files(dir))
     }
 }
@@ -1702,7 +1704,11 @@ mod tests {
         assert_eq!(idle.after_delete(&top, &top_info), Some(SyncResult::Busy));
         assert_eq!(lock(&idle.tree).get(0).size, 0);
         // đường dẫn ngoài lần quét: không làm gì
-        assert_eq!(s.after_delete(r"Z:\khong\co", &EntryInfo { is_dir: true, size: 0, alloc: 0 }), None);
+        let outside = format!(r"{}\khong-co\x", std::env::temp_dir().display());
+        for is_dir in [true, false] {
+            assert_eq!(s.after_delete(&outside, &EntryInfo { is_dir, size: 0, alloc: 0 }), None);
+        }
+        assert_eq!(s.sync_path(&outside, SYNC_BUDGET), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1781,8 +1787,10 @@ mod tests {
     #[test]
     fn missing_root_is_an_error_and_protected_paths() {
         // thư mục tạm không tồn tại (không dùng ổ mạng: có thể treo tới hết thời gian chờ của mạng)
-        let missing = tmp("missing").join("khong-ton-tai");
-        assert!(Scan::start(2, missing.to_str().unwrap()).is_err());
+        let dir = tmp("missing");
+        let missing = Scan::start(2, dir.join("khong-ton-tai").to_str().unwrap()).is_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(missing);
         let sys = std::env::var("SystemRoot").unwrap();
         assert!(protected(&sys));
         assert!(protected(r"C:\"));

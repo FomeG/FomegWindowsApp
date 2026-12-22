@@ -530,7 +530,7 @@ mod tests {
     use std::time::Instant;
 
     #[test]
-    fn adapter_info_matches_sampler() {
+    fn machine_adapter_info_matches_sampler() {
         let start = Instant::now();
         let info = adapter_info();
         println!("Liệt kê {} GPU qua DXGI: {:?}", info.len(), start.elapsed());

@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn own_listener_shows_up_with_its_pid_and_connection() {
+    fn machine_own_listener_shows_up_with_its_pid_and_connection() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let _c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

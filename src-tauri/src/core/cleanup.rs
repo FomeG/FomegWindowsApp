@@ -2054,9 +2054,10 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Quét thật trên máy này (chỉ đọc): in số liệu và thời gian.
+    /// Quét thật trên máy này (chỉ đọc): in số liệu và thời gian. Tối đa 2 phút cho mọi mục đang đo.
     #[test]
-    fn real_scan_is_fast_and_reads_only() {
+    fn machine_real_scan_reads_only() {
+        let deadline = Instant::now() + Duration::from_secs(120);
         let t = Instant::now();
         let n = discover(&Folders::get(), crate::is_elevated()).len();
         println!("tìm {n} mục trong {} ms", t.elapsed().as_millis());
@@ -2068,7 +2069,7 @@ mod tests {
         let pending = first.items.iter().filter(|x| x.pending).count();
         println!("trả kết quả sau {ms} ms: {} mục, {pending} mục đang đo", first.items.len());
         for _ in 0..pending {
-            let id = rx.recv_timeout(Duration::from_secs(300)).expect("đo quá lâu");
+            let id = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("đo quá lâu");
             println!("  xong {id} sau {} ms", t.elapsed().as_millis());
         }
         let items = c.plan.lock().unwrap().as_ref().unwrap().items.clone();

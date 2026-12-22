@@ -229,7 +229,27 @@ pub fn is_ms_publisher(p: &str) -> bool {
     p.to_ascii_lowercase().contains("microsoft")
 }
 
+static TEST_DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Chỉ cho tests/*.rs (link thư viện thường, không có cfg(test)): dữ liệu của app nằm trong thư mục tạm. Không dùng biến môi
+/// trường vì bản release chạy quyền Admin cũng sẽ nghe theo.
+#[doc(hidden)]
+pub fn use_test_data_dir() {
+    let _ = TEST_DATA_DIR.set(test_data_dir());
+}
+
+fn test_data_dir() -> PathBuf {
+    std::env::temp_dir().join("fomeg-windows-app-test")
+}
+
 pub fn data_dir() -> Option<PathBuf> {
+    // test không bao giờ đụng dữ liệu thật của người dùng
+    if cfg!(test) {
+        return Some(test_data_dir());
+    }
+    if let Some(d) = TEST_DATA_DIR.get() {
+        return Some(d.clone());
+    }
     std::env::var("LOCALAPPDATA").ok().map(|d| Path::new(&d).join("fomeg-windows-app"))
 }
 
@@ -469,6 +489,15 @@ mod tests {
         assert!(!log_dir_allowed(&Path::new(&win).join("System32")));
         assert!(!log_dir_allowed(&Path::new(&pf).join("Some App")));
         assert!(log_dir_allowed(&std::env::temp_dir().join("fomeg-logs")));
+    }
+
+    #[test]
+    fn exe_path_parsing() {
+        assert_eq!(exe_path(r#""C:\Program Files\A b\x.exe" --min"#), r"C:\Program Files\A b\x.exe");
+        assert_eq!(exe_path(r"C:\Tools\app.exe -silent"), r"C:\Tools\app.exe");
+        assert!(exe_path(r"%windir%\system32\svchost.exe -k netsvcs").to_lowercase().ends_with(r"\system32\svchost.exe"));
+        assert!(exe_path(r"\SystemRoot\System32\smss.exe").to_lowercase().ends_with(r"\system32\smss.exe"));
+        assert!(exe_path("rundll32.exe foo.dll,Bar").to_lowercase().ends_with(r"\system32\rundll32.exe"));
     }
 
     #[test]

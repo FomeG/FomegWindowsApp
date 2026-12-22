@@ -1,6 +1,6 @@
 # Kiểm tra trước khi vào main. Chạy khi: mở / cập nhật PR vào main (và PR vào dev, vd. Dependabot); sau khi merge vào main
 # (lưu cache cho các PR sau – cache tạo trong PR không dùng lại được ở PR khác); bấm tay ở tab Actions.
-# Push lên dev KHÔNG chạy (tự kiểm tra trên máy: npm run check:i18n, npm run build, cargo clippy). Không phát hành gì.
+# Push lên dev KHÔNG chạy (tự kiểm tra trên máy: npm test, npm run build, cargo clippy). Không phát hành gì.
 # Không lọc theo đường dẫn: branch protection bắt buộc CI xanh thì PR chỉ sửa tài liệu vẫn có kết quả để merge.
 name: CI
 
@@ -55,13 +55,17 @@ jobs:
       - name: Kiểm tra đa ngôn ngữ (khoá thiếu, chữ viết cứng)
         run: node scripts/i18n-check.mjs
 
+      - name: Test (giao diện)
+        run: npm run test:js
+
       # dist/ phải có trước khi biên dịch Rust (tauri::generate_context! đọc frontendDist)
       - name: Build giao diện
         run: npm run build
 
       # profile ci = release không LTO (Cargo.toml ở gốc): nhanh hơn nhiều, cùng manifest và cùng tối ưu cơ bản
-      - name: Test (unit)
-        run: cargo test --profile ci --lib --locked -p fomeg-windows-app
+      # chạy cả các test machine_* (đọc Windows thật): đây là máy sạch duy nhất kiểm tra chúng; ai_http chỉ dùng cổng nội bộ
+      - name: Test (Rust)
+        run: cargo test --profile ci --lib --test ai_http --locked -p fomeg-windows-app
 
       # cả workspace: app + crate MCP (dùng lại thư viện vừa biên dịch, chỉ thêm vài giây)
       - name: Clippy

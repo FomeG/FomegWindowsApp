@@ -343,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_this_machine() {
+    fn machine_reads_this_machine() {
         let t = std::time::Instant::now();
         let s = read();
         eprintln!("SMBIOS ({:?}): {s:#?}", t.elapsed());

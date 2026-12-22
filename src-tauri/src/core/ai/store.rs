@@ -160,7 +160,7 @@ pub struct ChatStore {
     dir: Option<PathBuf>,
     /// ai.json: đọc lại tuỳ chọn ngay dưới khoá trước mỗi lần ghi.
     config: Option<PathBuf>,
-    /// Chỉ bản của app ghi log (log_line luôn ghi vào %LOCALAPPDATA% thật, test không được đụng tới).
+    /// Chỉ bản của app ghi log (tests/*.rs dùng thư viện thường nên log_line ghi vào %LOCALAPPDATA% thật).
     log: bool,
     state: Mutex<State>,
 }

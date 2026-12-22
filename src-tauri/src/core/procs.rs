@@ -919,3 +919,24 @@ fn make_sample(
         windows,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lấy mẫu thật như luồng monitor: đọc được RAM của tiến trình SYSTEM và đường dẫn exe của chính test.
+    #[test]
+    fn machine_sampler_reads_system_and_own_process() {
+        let mut s = ProcSampler::new();
+        s.sample();
+        let sample = s.sample();
+        let mem = |pid: u32| sample.rows.iter().find(|r| r.pid == pid).map_or(0, |r| r.mem);
+        let svchost: u64 = s.all_static().iter().filter(|p| p.name.eq_ignore_ascii_case("svchost.exe")).map(|p| mem(p.pid)).sum();
+        assert!(svchost > 0, "phải đọc được RAM của svchost (tiến trình SYSTEM)");
+        let me = std::process::id();
+        assert!(mem(me) > 0);
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(s.exe_of(me).map(str::to_lowercase), Some(exe.to_string_lossy().to_lowercase()));
+        assert!(super::super::metrics::MetricsSampler::new().sample().mem.total > 0);
+    }
+}

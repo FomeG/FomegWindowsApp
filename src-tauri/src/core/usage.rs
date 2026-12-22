@@ -295,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn real_read() {
+    fn machine_real_read() {
         let t = Instant::now();
         let u = read();
         println!("usage: {} đường dẫn, {} tên (Prefetch), {} app Store, đủ quyền: {}, {} ms", u.paths.len(), u.names.len(), u.families.len(), u.full, t.elapsed().as_millis());

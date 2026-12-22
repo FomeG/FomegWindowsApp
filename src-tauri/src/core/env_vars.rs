@@ -261,10 +261,6 @@ pub fn list() -> ListOut {
 // ---------------- ghi ----------------
 
 fn history_path() -> Option<std::path::PathBuf> {
-    // test không bao giờ ghi vào lịch sử thật của người dùng
-    if cfg!(test) {
-        return Some(std::env::temp_dir().join(format!("fomeg_env_history_{}.json", std::process::id())));
-    }
     super::util::data_dir().map(|d| d.join("env_history.json"))
 }
 
@@ -453,8 +449,16 @@ mod tests {
 
     /// Ghi thật vào HKCU\Environment một biến tạm, đọc lại, hoàn tác, rồi xoá – không đụng biến khác.
     #[test]
-    fn writes_user_variable_and_undoes() {
-        let name = format!("FOMEG_TEST_{}", std::process::id());
+    fn machine_writes_user_variable_and_undoes() {
+        /// Test hỏng giữa chừng cũng không để lại biến trong máy.
+        struct Clean(String);
+        impl Drop for Clean {
+            fn drop(&mut self) {
+                let _ = set("user", &self.0, None);
+            }
+        }
+        let clean = Clean(format!("FOMEG_TEST_{}", std::process::id()));
+        let name = clean.0.clone();
         let c = set("user", &name, Some(r"%USERPROFILE%\x".into())).unwrap().unwrap();
         assert!(c.old.is_none());
         let v = read_one("user", &name).unwrap();

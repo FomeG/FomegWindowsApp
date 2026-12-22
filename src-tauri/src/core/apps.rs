@@ -1073,7 +1073,7 @@ mod tests {
 
     /// Danh sách thật trên máy này (chỉ đọc) + đo vài thư mục.
     #[test]
-    fn real_list() {
+    fn machine_real_list() {
         let r = list();
         println!("{} app, {} ms, lỗi Store: {:?}", r.apps.len(), r.took_ms, r.store_error);
         assert!(!r.apps.is_empty());

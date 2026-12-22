@@ -1,4 +1,4 @@
-// cargo test --release --test tick -- --nocapture
+// Chạy tay (ngủ 15 giây, chỉ in số liệu): cargo test --release --test tick -- --ignored --nocapture
 // Đo chi phí một nhịp đo hoàn chỉnh như luồng monitor: tiến trình + chỉ số hệ thống + GPU.
 use fomeg_windows_app_lib::core::{gpu::GpuSampler, metrics::MetricsSampler, procs::ProcSampler};
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ fn thread_cpu_ms() -> f64 {
 }
 
 #[test]
+#[ignore = "đo chi phí, không kiểm tra gì"]
 fn full_tick_cost() {
     let t = Instant::now();
     let mut ps = ProcSampler::new();

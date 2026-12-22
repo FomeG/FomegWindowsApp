@@ -390,17 +390,19 @@ npm run tauri dev      # bản debug, chạy không có quyền Admin nên thao 
 npm run dev            # chỉ giao diện, chạy trong trình duyệt với dữ liệu giả lập (mock)
 npm run tauri build    # exe portable: target\release\fomeg-windows-app.exe (đã nhúng máy chủ MCP, không tự cập nhật)
 npm run build:mcp      # riêng máy chủ MCP: target\release\fomeg-windows-app-mcp.exe
+npm test               # kiểm tra nhanh: test Rust + test JS + đa ngôn ngữ, phần nào không đổi thì bỏ qua
+npm run test:full      # chạy hết, kể cả các test chạm vào máy thật (machine_*)
 npm run check:i18n     # thiếu khoá dịch / chữ tiếng Việt viết cứng
 ```
 
-Kiểm thử backend (trong `src-tauri`):
+Riêng backend (trong `src-tauri`):
 
 ```powershell
-cargo clippy --release
-cargo test --release --lib --test scan --test tick -- --nocapture
+cargo clippy
+cargo test --lib --test ai_http -- --skip machine_
 ```
 
-Gõ `cargo test --release` không kèm target sẽ lỗi 740 (manifest bản release đòi quyền Admin), nên hãy chạy các target `--lib` / `--test` như trên.
+Không cần `--release` khi chạy test: bản đó biên dịch lâu hơn nhiều, chỉ dùng để đo thời gian và để phát hành.
 
 Đọc thêm:
 

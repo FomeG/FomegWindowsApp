@@ -16,7 +16,6 @@ pub mod proc_actions;
 pub mod procs;
 pub mod folders;
 pub mod mcp;
-pub mod mem;
 pub mod migrate;
 pub mod registry;
 pub mod scan;

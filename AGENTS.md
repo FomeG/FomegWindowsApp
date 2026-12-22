@@ -24,18 +24,22 @@ npm run dev             # UI only in a browser, mock backend (src/lib/mock.js + 
 npm run tauri build     # target\release\fomeg-windows-app.exe (builds and embeds the MCP exe first)
 npm run build:mcp       # target\release\fomeg-windows-app-mcp.exe (no admin manifest)
 npm run build:setup     # NSIS installer like CI (needs TAURI_SIGNING_PRIVATE_KEY)
-npm run check:i18n      # missing i18n keys / hard-coded Vietnamese (CI runs it)
+npm test                # daily check: quick Rust tests + JS tests + i18n in parallel, skips what did not change
+npm run test:full       # everything, also the machine_* tests that read (one writes and undoes) the real PC
+npm run test:js         # only tests/js (frontend logic + commands vs mocks vs contract)
+npm run check:i18n      # missing i18n keys (frontend + tr!) / hard-coded Vietnamese (CI runs it)
 npm run bump 0.3.1      # or patch|minor|major; package.json is the only version source
 npm run notes           # preview the GitHub Release body
 
 # backend: inside src-tauri/, or at the root with -p fomeg-windows-app
 cargo check
-cargo clippy --release
-cargo test --release --lib --test scan --test tick -- --nocapture
-cargo test --release --test scan exe_path_parsing   # single test
+cargo clippy
+cargo test --lib --test ai_http -- --skip machine_
+cargo test --lib exe_path_parsing                   # single test
+cargo test --release --test tick -- --ignored --nocapture   # timing only
 ```
 
-- Plain `cargo test --release` fails with os error 740 on the `main.rs` test binary (the release manifest requires elevation). Always run the `--lib` / `--test` targets.
+- Test in the dev profile (a one-line edit builds in seconds); `--release` links with LTO for minutes and is only for timing and shipping. A test that touches the real PC (registry, processes, scans) starts with `machine_`: `npm test` skips it, `test:full` and CI run it. Under `cfg!(test)` `util::data_dir()` is a temp folder (`tests/*.rs` call `util::use_test_data_dir()`).
 - `build.rs` picks the manifest: release = `app.manifest` (`requireAdministrator`), debug = `app-dev.manifest` (`asInvoker`). `FOMEG_NO_ADMIN=1` builds a release exe without admin. Both manifests must keep the Common-Controls v6 dependency (Tauri needs it).
 - Release has no console (`windows_subsystem = "windows"`) and `panic = "abort"`, so any panic kills the app: bounds-check raw byte parsing. Diagnose with `util::log_line` (`%LOCALAPPDATA%\fomeg-windows-app\log.txt`) or by returning `Err(String)` to the UI.
 - `tauri.conf.json` must keep `plugins.updater` (pubkey `""`) or the app fails at startup. The release `productName` uses a typographic `’`; an ASCII apostrophe breaks Tauri's NSIS script.
