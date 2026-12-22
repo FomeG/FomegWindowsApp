@@ -85,6 +85,10 @@ pub fn run(mcp_exe: &'static [u8]) {
             }
         })
         .setup(move |app| {
+            // cửa sổ (tauri.conf.json) đã tạo xong trước khi vào đây: chương trình app mở không thừa hưởng thiết lập WebView2 của app
+            if !cfg!(debug_assertions) {
+                crate::core::autostart::clear_webview_env();
+            }
             monitor::spawn(app.handle().clone(), st.clone());
             tray::setup(app.handle());
             tray::listen(app.handle().clone());
