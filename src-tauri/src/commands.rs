@@ -36,12 +36,13 @@ pub async fn cleanup_apply(app: AppHandle, state: St<'_>, id: u64, items: Vec<St
     blocking(move || {
         let _job = jobs::start(jobs::Kind::Cleanup);
         let st = state.clone();
+        let win = app.clone();
         let out = state.cleanup.apply(id, &items, &parts.unwrap_or_default(), keep_recent, move |p| {
             if p.stage != "delete" || st.shown() {
                 let _ = app.emit("cleanup_progress", p);
             }
         })?;
-        du_sync_cleaned(&state, &out);
+        du_sync_cleaned(&win, &state, &out);
         Ok(out)
     })
     .await?
@@ -90,8 +91,8 @@ pub async fn leftovers_scan() -> Result<crate::core::leftovers::ScanOut, String>
 /// Dọn các thư mục đã chọn (popup gỡ cài đặt, tab "Còn sót lại"): đọc lại danh sách ứng dụng trước, bỏ thư mục mà một app
 /// đang cài dùng (app vừa được cài lại…), rồi xoá như `du_delete_paths`.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn leftovers_delete(state: St<'_>, items: Vec<crate::core::leftovers::Pick>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
-    let scan = state.du.lock().ok().and_then(|g| g.clone());
+pub async fn leftovers_delete(app: AppHandle, state: St<'_>, items: Vec<crate::core::leftovers::Pick>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
+    let st = state.inner().clone();
     blocking(move || {
         let _job = jobs::start(jobs::Kind::Delete);
         let (mut out, mut todo) = (Vec::new(), Vec::new());
@@ -104,7 +105,7 @@ pub async fn leftovers_delete(state: St<'_>, items: Vec<crate::core::leftovers::
                 None => todo.push(p.path.clone()),
             }
         }
-        out.extend(delete_paths(scan.as_deref(), todo, permanent));
+        out.extend(delete_paths(&app, &st, todo, permanent));
         out
     })
     .await
@@ -1001,12 +1002,8 @@ pub async fn ai_chats_clear(state: St<'_>) -> Result<usize, String> {
 // ---------------------------------------------------------------------------
 use crate::core::{du, shell};
 
-fn du_current(state: &AppState, scan: u64) -> Result<Arc<du::Scan>, String> {
-    let g = state.du.lock().map_err(|_| tr!("errors.lock"))?;
-    match g.as_ref() {
-        Some(s) if s.id == scan => Ok(s.clone()),
-        _ => Err(tr!("du.err.scan_ended")),
-    }
+fn du_current(state: &AppState) -> Option<Arc<du::Scan>> {
+    state.du.lock().ok().and_then(|g| g.clone())
 }
 
 #[tauri::command]
@@ -1014,19 +1011,31 @@ pub async fn du_drives() -> Result<Vec<du::Drive>, String> {
     blocking(du::drives).await
 }
 
-/// Bắt đầu quét (huỷ lần quét trước). Sự kiện `du` (Progress) phát ~4 lần/giây tới khi xong.
+/// Mở `root` rồi mới thay lần quét đang hiện: thư mục không mở được thì kết quả cũ còn nguyên. None = trong lúc mở (ổ mạng có thể
+/// mất cả chục giây) đã có lần bắt đầu mới hơn hoặc người dùng đã đóng.
+fn du_begin(st: &AppState, id: u64, root: &str) -> Result<Option<Arc<du::Scan>>, String> {
+    let scan = du::Scan::start(id, root)?;
+    let old = {
+        let mut g = st.du.lock().map_err(|_| tr!("errors.lock"))?;
+        if st.du_seq.load(Ordering::SeqCst) != id {
+            scan.close();
+            return Ok(None);
+        }
+        g.replace(scan.clone())
+    };
+    if let Some(old) = old {
+        old.close();
+    }
+    Ok(Some(scan))
+}
+
+/// Bắt đầu quét (thay lần quét trước). Sự kiện `du` (Progress) phát ~4 lần/giây tới khi xong. null = xem `du_begin`.
 #[tauri::command]
-pub async fn du_start(app: AppHandle, state: St<'_>, root: String) -> Result<du::Progress, String> {
+pub async fn du_start(app: AppHandle, state: St<'_>, root: String) -> Result<Option<du::Progress>, String> {
     let st = state.inner().clone();
+    let id = st.du_seq.fetch_add(1, Ordering::SeqCst) + 1;
     blocking(move || {
-        let id = st.du_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        if let Some(old) = st.du.lock().ok().and_then(|mut g| g.take()) {
-            old.cancel();
-        }
-        let scan = du::Scan::start(id, &root)?;
-        if let Ok(mut g) = st.du.lock() {
-            *g = Some(scan.clone());
-        }
+        let Some(scan) = du_begin(&st, id, &root)? else { return Ok(None) };
         let first = scan.progress();
         let weak = Arc::downgrade(&scan);
         let _ = std::thread::Builder::new().name("du-progress".into()).spawn(move || loop {
@@ -1039,7 +1048,7 @@ pub async fn du_start(app: AppHandle, state: St<'_>, root: String) -> Result<du:
                 break;
             }
         });
-        Ok(first)
+        Ok(Some(first))
     })
     .await?
 }
@@ -1049,13 +1058,13 @@ pub fn du_progress(state: St<'_>) -> Option<du::Progress> {
     state.du.lock().ok().and_then(|g| g.as_ref().map(|s| s.progress()))
 }
 
-/// Con của nhiều thư mục cùng lúc (các nút đang mở) – một lần gọi mỗi nhịp làm mới.
+/// Con của nhiều thư mục cùng lúc (các nút đang mở) – một lần gọi mỗi nhịp làm mới. null = lần quét `scan` không còn.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn du_children(state: St<'_>, scan: u64, ids: Vec<u32>, sort: String, desc: bool, limit: usize) -> Result<Vec<du::ChildrenOut>, String> {
-    let s = du_current(&state, scan)?;
+pub async fn du_children(state: St<'_>, scan: u64, ids: Vec<u32>, sort: String, desc: bool, limit: usize) -> Result<Option<Vec<du::ChildrenOut>>, String> {
+    let Some(s) = du_current(&state).filter(|s| s.id == scan) else { return Ok(None) };
     let limit = limit.clamp(1, 5000);
     // sắp xếp con của mọi nút đang mở + chờ khoá của cây (lần quét đang ghi): không làm trên luồng chính
-    blocking(move || ids.into_iter().filter_map(|id| s.children(id, &sort, desc, limit)).collect()).await
+    blocking(move || Some(ids.into_iter().filter_map(|id| s.children(id, &sort, desc, limit)).collect())).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1063,21 +1072,24 @@ pub async fn du_files(path: String, limit: usize) -> Result<du::FilesOut, String
     blocking(move || du::list_files(&path, limit.clamp(1, 20000))).await?
 }
 
+/// Nút Dừng: ngừng quét (giữ phần đã có), hoặc ngừng lần đo lại đang chạy.
 #[tauri::command(rename_all = "snake_case")]
 pub fn du_cancel(state: St<'_>) {
-    if let Some(s) = state.du.lock().ok().and_then(|g| g.clone()) {
-        s.cancel();
+    if let Some(s) = du_current(&state) {
+        s.stop();
     }
 }
 
 /// Đóng kết quả quét, giải phóng bộ nhớ của cây.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_close(state: St<'_>) -> Result<(), String> {
+    // lần bắt đầu còn đang mở thư mục thì bỏ luôn
+    state.du_seq.fetch_add(1, Ordering::SeqCst);
     let taken = state.du.lock().ok().and_then(|mut g| g.take());
     // huỷ + giải phóng cây (hàng chục MB) ở luồng nền
     blocking(move || {
         if let Some(s) = taken {
-            s.cancel();
+            s.close();
         }
     })
     .await
@@ -1099,18 +1111,21 @@ pub struct DuDeleteOut {
 /// cây quét hiện tại được cập nhật NGAY ở backend (xem `du_sync_deleted`), kể cả khi Windows báo lỗi (có thể đã xoá
 /// được một phần): giao diện chỉ cần làm mới, không quét lại. Mỗi đường dẫn được ghi log.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<DuDeleteOut, String> {
-    let scan = state.du.lock().ok().and_then(|g| g.clone());
+pub async fn du_delete(app: AppHandle, state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<DuDeleteOut, String> {
+    let st = state.inner().clone();
     blocking(move || {
         if let Some(p) = paths.iter().find(|p| du::delete_blocked(p)) {
-            return Err(tr!("du.err.protected_path", p = p));
+            return Err(if du::odd_name(p) { tr!("du.err.odd_name") } else { tr!("du.err.protected_path", p = p) });
         }
         // kích thước thật TRƯỚC khi xoá (sau đó không còn đọc được)
-        let before: Vec<(String, Option<du::EntryInfo>)> = paths.iter().filter_map(|p| du::normalize_abs(p)).map(|p| { let i = du::entry_info(&p); (p, i) }).collect();
+        let before: Vec<(String, Option<du::EntryInfo>)> = paths.iter().filter_map(|p| du::exact_abs(p)).map(|p| { let i = du::entry_info(&p); (p, i) }).collect();
         let _job = jobs::start(jobs::Kind::Delete);
         log_delete_start(permanent, &paths);
         let res = shell::delete(&paths, permanent);
-        let inexact = du_sync_deleted(scan.as_deref(), &before);
+        let inexact = du_sync_deleted(du_current(&st).as_deref(), &before, du::SYNC_BUDGET);
+        if !permanent {
+            du_refresh(&app, &st, recycle_bins(&paths));
+        }
         let error = match &res {
             Ok(true) => None,
             // bị huỷ / bỏ qua ở hộp thoại của Windows mà mục còn đó -> nói rõ lý do (trước đây giao diện báo "bị khoá")
@@ -1128,8 +1143,9 @@ pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Re
 /// Sau một lần xoá (kể cả thất bại một phần): đưa cây quét về đúng với đĩa mà chỉ đụng nhánh bị ảnh hưởng, và bỏ các
 /// bộ nhớ đệm khác liên quan (kích thước ứng dụng, thư mục còn sót). Trả các đường dẫn có số liệu có thể chưa chính xác
 /// (`Stale`: quá lớn so với thời gian đo lại / không đọc được; `Busy`: lần quét còn đang chạy ở nhánh đó).
-fn du_sync_deleted(scan: Option<&du::Scan>, items: &[(String, Option<du::EntryInfo>)]) -> Vec<String> {
+fn du_sync_deleted(scan: Option<&du::Scan>, items: &[(String, Option<du::EntryInfo>)], budget: std::time::Duration) -> Vec<String> {
     let all: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
+    du::note_deleted(&all);
     apps::forget_sizes(&all);
     crate::core::leftovers::invalidate();
     let mut inexact = Vec::new();
@@ -1142,7 +1158,7 @@ fn du_sync_deleted(scan: Option<&du::Scan>, items: &[(String, Option<du::EntryIn
         // không có thông tin lấy trước (lệnh của menu Windows…): loại mục lấy từ đĩa / cây
         let r = match info {
             Some(info) => scan.after_delete(path, info),
-            None => scan.sync_path(path, du::SYNC_BUDGET),
+            None => scan.sync_path(path, budget),
         };
         if matches!(r, Some(du::SyncResult::Stale | du::SyncResult::Busy)) {
             inexact.push(path.clone());
@@ -1172,33 +1188,74 @@ pub struct DuSyncOut {
 
 /// Sau khi một thao tác NGOÀI app đã đổi đĩa (lệnh xoá / cắt / dán… của menu chuột phải Windows): đưa cây quét hiện tại về
 /// đúng với đĩa cho các đường dẫn này, cùng logic với `du_delete` (mục đã mất: gỡ / đọc lại tệp của thư mục cha; thư mục còn
-/// lại một phần: đo lại riêng nhánh đó). Không quét lại ổ.
+/// lại một phần: đo lại riêng nhánh đó). Không quét lại ổ. `budget_s`: thời gian đo lại tối đa (mặc định 8 s, lệnh "Đo lại thư mục này"
+/// cho lâu hơn; `du_cancel` dừng được).
 #[tauri::command(rename_all = "snake_case")]
-pub async fn du_sync_paths(state: St<'_>, paths: Vec<String>) -> Result<DuSyncOut, String> {
-    let scan = state.du.lock().ok().and_then(|g| g.clone());
+pub async fn du_sync_paths(app: AppHandle, state: St<'_>, paths: Vec<String>, budget_s: Option<u64>) -> Result<DuSyncOut, String> {
+    let st = state.inner().clone();
     blocking(move || {
-        let items: Vec<(String, Option<du::EntryInfo>)> = paths.iter().take(20).filter_map(|p| du::normalize_abs(p)).map(|p| (p, None)).collect();
-        DuSyncOut { inexact: du_sync_deleted(scan.as_deref(), &items) }
+        let items: Vec<(String, Option<du::EntryInfo>)> = paths.iter().take(20).filter_map(|p| du::exact_abs(p)).map(|p| (p, None)).collect();
+        let budget = budget_s.map_or(du::SYNC_BUDGET, |s| std::time::Duration::from_secs(s.clamp(1, 600)));
+        let inexact = du_sync_deleted(du_current(&st).as_deref(), &items, budget);
+        // lệnh Xoá của menu Windows chuyển mục vào Thùng rác của ổ đó
+        du_refresh(&app, &st, recycle_bins(items.iter().map(|i| &i.0).filter(|p| shell::gone(p))));
+        DuSyncOut { inexact }
     })
     .await
 }
 
-/// Sau khi Dọn dẹp xong: nếu đang có một lần quét ổ cứng, đo lại các thư mục gốc của mục vừa dọn nằm trong lần quét đó
-/// (chỉ các nhánh này, mỗi nhánh tối đa `SYNC_BUDGET`, tổng ≤ 20 s; quá 10 thư mục thì bỏ qua) để cây Ổ cứng không giữ số cũ.
-fn du_sync_cleaned(state: &AppState, out: &cleanup::ApplyOut) {
-    let Some(scan) = state.du.lock().ok().and_then(|g| g.clone()) else { return };
-    let roots: Vec<&String> = out.items.iter().filter(|i| i.id != "recycle").flat_map(|i| i.paths.iter()).filter(|p| scan.find(p).is_some()).collect();
-    if roots.is_empty() || roots.len() > 10 {
+/// `X:\$Recycle.Bin` của các ổ chứa những đường dẫn này: mục xoá vào Thùng rác vẫn chiếm chỗ, chỉ chuyển sang đó.
+fn recycle_bins<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let drives: std::collections::BTreeSet<char> = paths.into_iter().filter(|p| p.get(1..3) == Some(":\\")).filter_map(|p| p.chars().next()).map(|c| c.to_ascii_uppercase()).collect();
+    drives.into_iter().map(|d| format!(r"{d}:\$Recycle.Bin")).collect()
+}
+
+/// Đo lại ở nền các đường dẫn này trong lần quét đang mở (nhánh lớn trước, tổng ≤ 20 s), rồi phát sự kiện `du` kèm `changed` để giao
+/// diện đọc lại. Đường dẫn ngoài lần quét thì bỏ qua; lần quét bị đóng hoặc thay giữa chừng thì thôi.
+fn du_refresh(app: &AppHandle, st: &Arc<AppState>, mut paths: Vec<String>) {
+    let Some(scan) = du_current(st) else { return };
+    paths.retain(|p| scan.covers(p));
+    if paths.is_empty() {
         return;
     }
-    let t0 = std::time::Instant::now();
-    for p in roots {
-        let left = std::time::Duration::from_secs(20).saturating_sub(t0.elapsed());
+    let (app, st) = (app.clone(), st.clone());
+    let _ = std::thread::Builder::new().name("du-refresh".into()).spawn(move || {
+        let emit = |changed: &[String]| {
+            if du_current(&st).is_some_and(|s| Arc::ptr_eq(&s, &scan)) {
+                let _ = app.emit("du", du::Changed { progress: scan.progress(), changed: changed.to_vec() });
+            }
+        };
+        du_remeasure(&scan, &mut paths, std::time::Duration::from_secs(20), std::time::Duration::from_millis(500), emit);
+    });
+}
+
+fn du_remeasure(scan: &du::Scan, paths: &mut [String], budget: std::time::Duration, every: std::time::Duration, emit: impl Fn(&[String])) {
+    paths.sort_by_cached_key(|p| std::cmp::Reverse(scan.dir_stats(p).map_or(0, |s| s.0)));
+    let start = std::time::Instant::now();
+    let (mut sent, mut last) = (0, start);
+    for i in 0..paths.len() {
+        let left = budget.saturating_sub(start.elapsed());
         if left.is_zero() {
             break;
         }
-        scan.sync_path(p, left.min(du::SYNC_BUDGET));
+        scan.sync_path(&paths[i], left.min(du::SYNC_BUDGET));
+        if last.elapsed() >= every {
+            emit(&paths[sent..=i]);
+            (sent, last) = (i + 1, std::time::Instant::now());
+        }
     }
+    emit(&paths[sent..]);
+}
+
+/// Sau khi Dọn dẹp xong: nếu đang có một lần quét ổ cứng, đo lại ở nền các thư mục vừa dọn (và Thùng rác, nếu vừa làm trống) để cây
+/// Ổ cứng không giữ số cũ. Trình duyệt có hàng trăm thư mục cache nên không đợi xong mới trả lời.
+fn du_sync_cleaned(app: &AppHandle, st: &Arc<AppState>, out: &cleanup::ApplyOut) {
+    let mut paths: Vec<String> = out.items.iter().filter(|i| i.id != "recycle").flat_map(|i| i.paths.iter().cloned()).collect();
+    du::note_deleted(&paths);
+    if out.items.iter().any(|i| i.id == "recycle") {
+        paths.extend(du_current(st).into_iter().flat_map(|s| recycle_bins([&s.root])));
+    }
+    du_refresh(app, st, paths);
 }
 
 #[derive(Serialize)]
@@ -1216,34 +1273,47 @@ pub struct DuLookup {
     /// xoá được nhưng nên xem kỹ (thư mục cài của chương trình, thư mục cá nhân): giao diện không tích sẵn
     #[serde(skip_serializing_if = "Option::is_none")]
     warn: Option<String>,
+    /// nằm trong thư mục đám mây (OneDrive…): xoá ở đây là xoá cả bản trên mạng
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cloud: bool,
+}
+
+impl DuLookup {
+    /// Không xét tiếp: không xoá được.
+    fn refused(path: String, why: String) -> Self {
+        DuLookup { path, exists: false, is_dir: false, size: None, files: None, blocked: Some(why), warn: None, cloud: false }
+    }
 }
 
 fn block_reason(path: &str) -> Option<String> {
-    if du::delete_blocked(path) {
+    if du::odd_name(path) {
+        Some(tr!("du.err.odd_name"))
+    } else if du::delete_blocked(path) {
         Some(tr!("du.err.protected"))
     } else {
         None
     }
 }
 
-/// Thông tin các đường dẫn AI đề xuất xoá (để người dùng xem lại trước khi chọn).
+/// Thông tin các đường dẫn sắp xoá, để người dùng xem lại trước. `exact`: đường dẫn lấy từ cây quét (trang Ổ cứng), giữ đúng từng chữ;
+/// không có thì là chữ trợ lý AI viết, được bỏ khoảng trắng và ngoặc kép ở hai đầu.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn du_lookup(state: St<'_>, paths: Vec<String>) -> Result<Vec<DuLookup>, String> {
-    let scan = state.du.lock().ok().and_then(|g| g.clone());
+pub async fn du_lookup(state: St<'_>, paths: Vec<String>, exact: Option<bool>) -> Result<Vec<DuLookup>, String> {
+    let scan = du_current(&state);
     blocking(move || {
+        let clouds = du::cloud_roots();
+        let read = if exact == Some(true) { du::exact_abs } else { du::normalize_abs };
         paths
             .into_iter()
             .take(200)
             .map(|raw| {
-                let Some(path) = du::normalize_abs(&raw) else {
-                    return DuLookup { path: raw, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.not_absolute")), warn: None };
-                };
+                let Some(path) = read(&raw) else { return DuLookup::refused(raw, tr!("du.err.not_absolute")) };
                 // đường dẫn mạng do trợ lý đề xuất: chỉ đụng tới khi nằm trong thư mục người dùng đang quét (mở nó là Windows đăng nhập vào
                 // máy đó)
                 if path.starts_with(r"\\") && !scan.as_ref().is_some_and(|s| s.covers(&path)) {
-                    return DuLookup { path, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.network")), warn: None };
+                    return DuLookup::refused(path, tr!("du.err.network"));
                 }
-                let meta = std::fs::symlink_metadata(&path).ok();
+                let meta = std::fs::symlink_metadata(du::verbatim(&path)).ok();
                 let exists = meta.is_some();
                 let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
                 let (size, files) = if is_dir {
@@ -1252,8 +1322,9 @@ pub async fn du_lookup(state: St<'_>, paths: Vec<String>) -> Result<Vec<DuLookup
                     (meta.as_ref().map(|m| m.len()), None)
                 };
                 let blocked = if exists { block_reason(&path) } else { Some(tr!("du.err.gone")) };
-                let warn = if blocked.is_none() { du::delete_warning(&path).map(|k| tr!(k)) } else { None };
-                DuLookup { path, exists, is_dir, size, files, blocked, warn }
+                let warn = if blocked.is_none() { du::delete_warning(&path, &clouds).map(|k| tr!(k)) } else { None };
+                let cloud = du::in_cloud(&path, &clouds);
+                DuLookup { path, exists, is_dir, size, files, blocked, warn, cloud }
             })
             .collect()
     })
@@ -1274,20 +1345,20 @@ pub struct DuDeleted {
 /// Xoá nhiều mục người dùng đã chọn (vào Thùng rác hoặc vĩnh viễn), trả kết quả từng mục và bỏ các mục
 /// đã xoá khỏi cây quét hiện tại.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn du_delete_paths(state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
-    let scan = state.du.lock().ok().and_then(|g| g.clone());
-    blocking(move || delete_paths(scan.as_deref(), paths, permanent)).await
+pub async fn du_delete_paths(app: AppHandle, state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
+    let st = state.inner().clone();
+    blocking(move || delete_paths(&app, &st, paths, permanent)).await
 }
 
 /// Một lần SHFileOperation cho cả nhóm; nhóm LỖI thì thử lại từng mục để biết mục nào hỏng; bị huỷ / bỏ qua (Ok(false))
 /// thì không thử lại (không hỏi lại từng mục). Mỗi mục đã thử được ghi log.
-fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) -> Vec<DuDeleted> {
+fn delete_paths(app: &AppHandle, st: &Arc<AppState>, paths: Vec<String>, permanent: bool) -> Vec<DuDeleted> {
     let mut out = Vec::with_capacity(paths.len());
     // (đường dẫn, kích thước thật lấy TRƯỚC khi xoá) của các mục được phép xoá
     let mut todo: Vec<(String, Option<du::EntryInfo>)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for raw in paths.into_iter().take(200) {
-        let Some(path) = du::normalize_abs(&raw) else {
+        let Some(path) = du::exact_abs(&raw) else {
             out.push(DuDeleted { path: raw, ok: false, error: Some(tr!("du.err.not_absolute")), inexact: false });
             continue;
         };
@@ -1315,7 +1386,7 @@ fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) ->
     for (path, _) in &todo {
         let mut error = None;
         // cả nhóm LỖI -> thử lại riêng mục này để biết lỗi cụ thể (có thể xoá thêm được một phần)
-        if batch.is_err() && !cancelled && shell::exists(path) {
+        if batch.is_err() && !cancelled && !shell::gone(path) {
             match shell::delete(std::slice::from_ref(path), permanent) {
                 Err(e) => error = Some(e),
                 Ok(false) => cancelled = true,
@@ -1332,17 +1403,21 @@ fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) ->
         out.push(DuDeleted { path: path.clone(), ok, error, inexact: false });
     }
     // cây quét: chỉ nhánh bị ảnh hưởng (mất hẳn -> trừ đúng số liệu; còn một phần -> đo lại riêng nhánh đó)
-    let inexact = du_sync_deleted(scan, &todo);
+    let inexact = du_sync_deleted(du_current(st).as_deref(), &todo, du::SYNC_BUDGET);
+    if !permanent {
+        du_refresh(app, st, recycle_bins(&all));
+    }
     for d in out.iter_mut().filter(|d| inexact.iter().any(|p| p.eq_ignore_ascii_case(&d.path))) {
         d.inexact = true;
     }
     out
 }
 
+/// false = chắc chắn không còn (sau khi xoá, sau lệnh của menu Windows). Không đọc được thì coi là còn.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_exists(path: String) -> Result<bool, String> {
     // hỏi ổ đĩa: đường dẫn trên ổ mạng đã ngắt có thể chờ vài giây
-    blocking(move || shell::exists(&path)).await
+    blocking(move || !shell::gone(&path)).await
 }
 
 /// Mở trong Explorer: thư mục -> mở thư mục; tệp -> mở thư mục chứa và chọn tệp.
@@ -1374,15 +1449,29 @@ async fn on_ui<T: Send + 'static>(window: tauri::WebviewWindow, f: impl FnOnce(w
     blocking(move || rx.recv().map_err(|_| tr!("du.err.menu_cancelled"))).await??
 }
 
-/// Menu chuột phải gốc của Windows cho `path` (kèm "Quét thư mục này" nếu là thư mục). Chỉ khi app chạy quyền thường: lệnh
+/// Menu chuột phải gốc của Windows cho `path` (kèm "Quét thư mục này", "Đo lại thư mục này" nếu là thư mục). Chỉ khi app chạy quyền thường: lệnh
 /// trong menu chạy bằng quyền của app, và chương trình khác thêm được lệnh của nó vào menu. Err -> giao diện mở menu riêng.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn du_menu(window: tauri::WebviewWindow, path: String, is_dir: bool, shift: bool) -> Result<shell::MenuPick, String> {
+pub async fn du_menu(window: tauri::WebviewWindow, state: St<'_>, path: String, is_dir: bool, shift: bool) -> Result<shell::MenuPick, String> {
     if crate::is_elevated() {
         return Err(tr!("du.err.menu_admin"));
     }
+    // Windows sẽ hiểu tên này thành mục khác và mở menu của mục đó
+    if du::odd_name(&path) {
+        return Err(tr!("du.err.odd_name"));
+    }
+    // gốc của lần quét thì đo lại = "Quét lại"
+    let inner = du_current(&state).is_some_and(|s| !s.root.eq_ignore_ascii_case(&path));
     on_ui(window, move |hwnd| {
-        let ids: &[(&str, &str)] = if is_dir { &[("scan", "du.menu.scan"), ("ask_ai", "du.menu.ask_ai"), ("copy_path", "du.menu.copy_path")] } else { &[("copy_path", "du.menu.copy_path")] };
+        let mut ids: Vec<(&str, &str)> = Vec::new();
+        if is_dir {
+            ids.push(("scan", "du.menu.scan"));
+            if inner {
+                ids.push(("measure", "du.menu.measure"));
+            }
+            ids.push(("ask_ai", "du.menu.ask_ai"));
+        }
+        ids.push(("copy_path", "du.menu.copy_path"));
         let labels: Vec<String> = ids.iter().map(|&(_, k)| tr!(k)).collect();
         let items: Vec<(&str, &str)> = ids.iter().zip(&labels).map(|(&(id, _), l)| (id, l.as_str())).collect();
         shell::context_menu(hwnd, &path, &items, shift)
@@ -1559,6 +1648,62 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
     use std::sync::Mutex;
+
+    fn du_wait(s: &du::Scan) {
+        while !s.is_done() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// Thư mục gõ sai không làm mất kết quả đang hiện; lần bắt đầu cũ xong sau thì bị bỏ, không đè lên lần mới hơn.
+    #[test]
+    fn a_failed_or_late_start_keeps_the_scan_on_screen() {
+        let dir = std::env::temp_dir().join(format!("fomeg-du-begin-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        let root = dir.to_string_lossy().into_owned();
+        let st = AppState::new();
+        let next = || st.du_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let first = du_begin(&st, next(), &root).unwrap().unwrap();
+        assert!(du_begin(&st, next(), &dir.join("khong-co").to_string_lossy()).is_err());
+        assert!(du_current(&st).is_some_and(|s| Arc::ptr_eq(&s, &first)) && !first.progress().cancelled);
+        let (old, new) = (next(), next());
+        let shown = du_begin(&st, new, &root).unwrap().unwrap();
+        assert!(du_begin(&st, old, &root).unwrap().is_none());
+        assert!(du_current(&st).is_some_and(|s| Arc::ptr_eq(&s, &shown)));
+        assert!(first.progress().cancelled, "lần bị thay phải dừng");
+        du_wait(&shown);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Dọn cache của một trình duyệt là hàng trăm thư mục: mọi thư mục đều được đo lại, và giao diện nhận đủ các đường dẫn đã đổi.
+    #[test]
+    fn every_cleaned_folder_is_measured_again() {
+        let dir = std::env::temp_dir().join(format!("fomeg-du-clean-{}", std::process::id()));
+        let subs: Vec<std::path::PathBuf> = (0..30).map(|i| dir.join(format!("Cache{i}"))).collect();
+        for (i, s) in subs.iter().enumerate() {
+            std::fs::create_dir_all(s).unwrap();
+            std::fs::write(s.join("x.bin"), vec![0u8; 1000 + i]).unwrap();
+        }
+        let scan = du::Scan::start(1, &dir.to_string_lossy()).unwrap();
+        du_wait(&scan);
+        for s in &subs {
+            std::fs::remove_file(s.join("x.bin")).unwrap();
+        }
+        let mut paths: Vec<String> = subs.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+        let seen = Mutex::new(Vec::new());
+        du_remeasure(&scan, &mut paths, std::time::Duration::from_secs(20), std::time::Duration::from_millis(5), |c| seen.lock().unwrap().push(c.to_vec()));
+        assert_eq!(scan.children(0, "size", true, 100).unwrap().node.size, 0);
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen.concat(), paths);
+        assert!(paths[0].ends_with("Cache29"), "nhánh lớn trước");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recycled_items_move_to_the_bin_of_their_drive() {
+        let p = |v: &[&str]| recycle_bins(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(p(&[r"c:\a", r"C:\b\c", r"D:\x", r"\\may\chung\y"]), [r"C:\$Recycle.Bin", r"D:\$Recycle.Bin"]);
+    }
 
     /// Dừng cả nhóm: dịch vụ còn dịch vụ khác chạy nhờ nó được thử lại tới khi cả chuỗi dừng, không báo lỗi oan.
     #[test]

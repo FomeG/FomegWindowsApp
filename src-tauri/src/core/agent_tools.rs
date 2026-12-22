@@ -846,7 +846,13 @@ fn scan_folder(path: &str, depth: usize, limit: usize) -> Result<String, String>
             let _ = writeln!(s, "{pad}(tệp nằm trực tiếp) · {} · {} tệp", sz(out.node.own_size), fmt_n(u64::from(out.node.own_files)));
         }
         for c in &out.children {
-            let flags = format!("{}{}", if c.denied { " · không có quyền" } else { "" }, if c.link { " · liên kết (không theo)" } else { "" });
+            let flags = [
+                (c.denied, " · không có quyền"),
+                (c.link, " · liên kết (không theo)"),
+                (c.cloud, " · đồng bộ đám mây (xoá ở đây là xoá cả bản trên mạng)"),
+                (c.online, " · chỉ có trên mạng, không đo"),
+            ];
+            let flags: String = flags.iter().filter(|f| f.0).map(|f| f.1).collect();
             let _ = writeln!(s, "{pad}{} · {} · {} tệp · {}{flags}", c.name, sz(c.size), fmt_n(c.files), du::ym((c.mtime / 1000).clamp(0, i64::from(u32::MAX)) as u32));
             if level + 1 < depth && c.kids > 0 && c.size > 0 {
                 if let Some(sub) = scan.children(c.id, "size", true, limit.min(8)) {

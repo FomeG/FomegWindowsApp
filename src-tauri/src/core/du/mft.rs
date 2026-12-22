@@ -7,8 +7,10 @@
 //   $DATA (kích thước; dung lượng trên đĩa cộng cả luồng phụ như WofCompressedData của tệp nén CompactOS).
 // - Tệp chỉ được cộng dồn vào thư mục cha (không giữ tên tệp); chỉ thư mục được giữ lại để dựng cây – cùng
 //   loại cây với cách quét thường (`Tree`), nên mọi chức năng xem / xoá / đồng bộ lại dùng chung.
-// - Hard link chỉ tính MỘT lần (WinSxS ↔ System32), như WizTree; liệt kê thư mục thì đếm mỗi tên một lần.
-// - Thư mục reparse (junction, symlink, thư mục OneDrive…) là nút "liên kết", không tính nội dung – giống cách quét thường.
+// - Hard link chỉ tính MỘT lần (WinSxS ↔ System32), ở thư mục của tên đầu tiên, như WizTree; liệt kê thư mục thì đếm mỗi tên một
+//   lần. Phần nằm ở các thư mục của tên khác được ghi riêng (`Tree.shared`).
+// - Junction, symlink là nút "liên kết", không tính nội dung – giống cách quét thường. Thư mục đám mây (OneDrive…) cũng là reparse
+//   nhưng nội dung nằm ngay tại đó: nhận ra bằng thẻ trong $REPARSE_POINT, hoặc vì nó có mục con (NTFS chỉ cho thẻ đám mây có con).
 // - Tệp hệ thống của NTFS ($MFT, $LogFile, $Extend\…) không tính, giống Explorer.
 // - Không mở được ổ (không Admin, không phải NTFS, ổ mạng…) -> Err, `Scan::run` quay về cách liệt kê thư mục.
 //
@@ -19,7 +21,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{ft_ms, secs, Scan, Tree, ATTR_REPARSE, F_LISTED, F_LINK, NONE, OPEN_EXISTING};
+use super::{counted, ft_ms, is_cloud, secs, Scan, Shared, Tree, ATTR_REPARSE, F_CLOUD, F_LINK, F_LISTED, NONE, OPEN_EXISTING};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -45,6 +47,7 @@ const AT_STANDARD_INFORMATION: u32 = 0x10;
 const AT_ATTRIBUTE_LIST: u32 = 0x20;
 const AT_FILE_NAME: u32 = 0x30;
 const AT_DATA: u32 = 0x80;
+const AT_REPARSE_POINT: u32 = 0xC0;
 const AT_END: u32 = 0xFFFF_FFFF;
 const NS_DOS: u8 = 2;
 
@@ -199,6 +202,10 @@ struct Rec<'a> {
     si: Option<(u32, u32)>,
     /// (bản ghi thư mục cha, tên UTF-16LE) của tên đầu tiên không phải tên ngắn DOS
     name: Option<(u32, &'a [u8])>,
+    /// thư mục cha của các tên còn lại (hard link)
+    more: Vec<u32>,
+    /// thẻ của $REPARSE_POINT, 0 = không có
+    tag: u32,
     /// kích thước luồng dữ liệu chính
     size: Option<u64>,
     /// dung lượng trên đĩa của mọi luồng dữ liệu
@@ -232,14 +239,19 @@ fn parse(r: &[u8]) -> Option<Rec<'_>> {
                 x.si = Some((secs(ft_ms(u64_at(v, 0x08)? as i64)), u32_at(v, 0x20)?));
             }
             AT_ATTRIBUTE_LIST => x.list = true,
-            AT_FILE_NAME if resident && x.name.is_none() => {
+            AT_FILE_NAME if resident => {
                 let v = value(a)?;
                 if *v.get(0x41)? != NS_DOS {
                     let n = usize::from(*v.get(0x40)?);
                     let parent = u32::try_from(u64_at(v, 0)? & REF_MASK).ok()?;
-                    x.name = Some((parent, v.get(0x42..0x42 + 2 * n)?));
+                    if x.name.is_none() {
+                        x.name = Some((parent, v.get(0x42..0x42 + 2 * n)?));
+                    } else {
+                        x.more.push(parent);
+                    }
                 }
             }
+            AT_REPARSE_POINT if resident => x.tag = u32_at(value(a)?, 0)?,
             AT_DATA if resident => {
                 if unnamed {
                     x.size = Some(u64::from(u32_at(a, 0x10)?));
@@ -354,7 +366,7 @@ struct DirRec {
     rec: u32,
     parent: u32,
     mtime: u32,
-    link: bool,
+    flags: u8,
     name_off: u32,
     name_len: u32,
 }
@@ -366,6 +378,8 @@ struct Part {
     dir: bool,
     si: Option<(u32, u32)>,
     name: Option<(u32, String)>,
+    more: Vec<u32>,
+    tag: u32,
     size: Option<u64>,
     alloc: u64,
 }
@@ -377,6 +391,8 @@ struct Out {
     names: Vec<u8>,
     /// (thư mục cha, số tệp, kích thước, dung lượng trên đĩa), đã gộp theo cha trong mỗi khối
     files: Vec<(u32, u32, u64, u64)>,
+    /// như `files` cho các tên khác của tệp đã tính ở thư mục của tên đầu tiên
+    shared: Vec<(u32, u32, u64, u64)>,
     parts: Vec<Part>,
 }
 
@@ -389,14 +405,17 @@ fn utf16_to(dst: &mut Vec<u8>, b: &[u8]) {
 }
 
 impl Out {
-    fn dir(&mut self, rec: u32, parent: u32, si: Option<(u32, u32)>, name: impl FnOnce(&mut Vec<u8>)) {
+    fn dir(&mut self, rec: u32, parent: u32, si: Option<(u32, u32)>, tag: u32, name: impl FnOnce(&mut Vec<u8>)) {
         let off = self.names.len();
         name(&mut self.names);
         self.dirs.push(DirRec {
             rec,
             parent,
             mtime: si.map_or(0, |s| s.0),
-            link: si.is_some_and(|s| s.1 & ATTR_REPARSE != 0),
+            flags: match si {
+                Some((_, a)) if a & ATTR_REPARSE != 0 => if is_cloud(tag) { F_CLOUD } else { F_LINK },
+                _ => 0,
+            },
             name_off: off as u32,
             name_len: (self.names.len() - off) as u32,
         });
@@ -408,6 +427,7 @@ fn worker(s: &Scan, letter: char, g: &Geo, pieces: &[Piece], records: u64, next:
     let mut buf = ABuf::new(READ_BYTES);
     let mut out = Out::default();
     let mut by_parent: HashMap<u32, (u32, u64, u64)> = HashMap::new();
+    let mut shared: HashMap<u32, (u32, u64, u64)> = HashMap::new();
     while !s.cancel.load(Ordering::Relaxed) {
         let Some(pc) = pieces.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
         let b = buf.get(pc.len);
@@ -437,6 +457,8 @@ fn worker(s: &Scan, letter: char, g: &Geo, pieces: &[Piece], records: u64, next:
                         utf16_to(&mut v, n);
                         (p, String::from_utf8(v).unwrap_or_default())
                     }),
+                    more: x.more,
+                    tag: x.tag,
                     size: x.size,
                     alloc: x.alloc,
                 });
@@ -444,17 +466,22 @@ fn worker(s: &Scan, letter: char, g: &Geo, pieces: &[Piece], records: u64, next:
             }
             let Some((parent, name)) = x.name else { continue };
             if x.dir {
-                out.dir(recno, parent, x.si, |v| utf16_to(v, name));
+                out.dir(recno, parent, x.si, x.tag, |v| utf16_to(v, name));
                 nd += 1;
             } else {
+                let size = counted(x.size.unwrap_or(0), x.alloc, x.si.map_or(0, |s| s.1), x.tag);
                 let e = by_parent.entry(parent).or_default();
-                let size = x.size.unwrap_or(0);
                 *e = (e.0 + 1, e.1 + size, e.2 + x.alloc);
+                for p in x.more {
+                    let e = shared.entry(p).or_default();
+                    *e = (e.0 + 1, e.1 + size, e.2 + x.alloc);
+                }
                 nf += 1;
                 bytes += size;
             }
         }
         out.files.extend(by_parent.drain().map(|(p, (n, sz, al))| (p, n, sz, al)));
+        out.shared.extend(shared.drain().map(|(p, (n, sz, al))| (p, n, sz, al)));
         s.mft_done.fetch_add(1, Ordering::Relaxed);
         s.dirs.fetch_add(nd, Ordering::Relaxed);
         s.files.fetch_add(nf, Ordering::Relaxed);
@@ -471,11 +498,16 @@ fn merge_parts(outs: &mut [Out]) -> Out {
     for group in parts.chunk_by(|a, b| a.base == b.base) {
         let Some(b0) = group.first().filter(|p| p.is_base) else { continue };
         let Some((parent, name)) = group.iter().find_map(|p| p.name.as_ref()) else { continue };
+        let tag = group.iter().map(|p| p.tag).find(|&t| t != 0).unwrap_or(0);
         if b0.dir {
-            m.dir(b0.base, *parent, b0.si, |v| v.extend_from_slice(name.as_bytes()));
+            m.dir(b0.base, *parent, b0.si, tag, |v| v.extend_from_slice(name.as_bytes()));
         } else {
-            let size = group.iter().find_map(|p| p.size).unwrap_or(0);
-            m.files.push((*parent, 1, size, group.iter().map(|p| p.alloc).sum()));
+            let alloc = group.iter().map(|p| p.alloc).sum();
+            let size = counted(group.iter().find_map(|p| p.size).unwrap_or(0), alloc, b0.si.map_or(0, |s| s.1), tag);
+            m.files.push((*parent, 1, size, alloc));
+            // các tên còn lại, ở bản ghi chính hay bản ghi phụ
+            let names = group.iter().filter_map(|p| p.name.as_ref()).skip(1).map(|n| n.0);
+            m.shared.extend(names.chain(group.iter().flat_map(|p| p.more.iter().copied())).map(|p| (p, 1, size, alloc)));
         }
     }
     m
@@ -486,6 +518,7 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
     let mut dirs = Vec::new();
     let mut names = Vec::new();
     let mut files = Vec::new();
+    let mut shared = Vec::new();
     for mut o in outs {
         let base = names.len() as u32;
         names.append(&mut o.names);
@@ -494,6 +527,7 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
             d
         }));
         files.push(o.files);
+        shared.push(o.shared);
     }
     // bản ghi -> chỉ số trong `dirs`
     let mut idx = vec![NONE; records];
@@ -524,10 +558,22 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
         }
     }
     drop(fill);
+    // chỉ thư mục đám mây mới vừa mang thẻ reparse vừa có mục con; junction / symlink luôn rỗng. Nên có con là không phải liên kết
+    // (thẻ không đọc được từ bản ghi, hoặc thẻ của loại khác cũng chứa nội dung tại chỗ).
+    for i in 0..dirs.len() {
+        if start[i + 1] > start[i] {
+            dirs[i].flags &= !F_LINK;
+        }
+    }
+    for &(parent, ..) in files.iter().flatten() {
+        if let Some(d) = idx.get(parent as usize).and_then(|&i| dirs.get_mut(i as usize)) {
+            d.flags &= !F_LINK;
+        }
+    }
 
-    let mut tree = Tree::default();
+    let mut tree = Tree { mft: true, ..Default::default() };
     let root_i = idx.get(ROOT as usize).copied().unwrap_or(NONE);
-    tree.add(NONE, root_name, if root_i == NONE { 0 } else { dirs[root_i as usize].mtime }, false);
+    tree.add(NONE, root_name, if root_i == NONE { 0 } else { dirs[root_i as usize].mtime }, 0);
     let mut tid = vec![NONE; dirs.len()];
     if root_i != NONE {
         tid[root_i as usize] = 0;
@@ -536,13 +582,10 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
         while let Some(&p) = queue.get(qi) {
             qi += 1;
             let p = p as usize;
-            if p != root_i as usize && dirs[p].link {
-                continue; // không đi vào thư mục liên kết
-            }
             for &c in &kids[start[p] as usize..start[p + 1] as usize] {
                 let d = &dirs[c as usize];
                 let name = std::str::from_utf8(&names[d.name_off as usize..(d.name_off + d.name_len) as usize]).unwrap_or("?");
-                tid[c as usize] = tree.add(tid[p], name, d.mtime, d.link);
+                tid[c as usize] = tree.add(tid[p], name, d.mtime, d.flags);
                 queue.push(c);
             }
         }
@@ -551,13 +594,20 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
     for list in files {
         for (parent, n, sz, al) in list {
             let i = idx.get(parent as usize).copied().unwrap_or(NONE);
-            if i == NONE || tid[i as usize] == NONE || (i != root_i && dirs[i as usize].link) {
+            if i == NONE || tid[i as usize] == NONE {
                 continue;
             }
             let d = tree.get_mut(tid[i as usize]);
             d.size += sz;
             d.alloc += al;
             d.files = d.files.saturating_add(n);
+        }
+    }
+    for (parent, n, sz, al) in shared.into_iter().flatten() {
+        let i = idx.get(parent as usize).copied().unwrap_or(NONE);
+        if i != NONE && tid[i as usize] != NONE {
+            let x = tree.shared.entry(tid[i as usize]).or_default();
+            *x = Shared { files: x.files.saturating_add(n), size: x.size + sz, alloc: x.alloc + al };
         }
     }
     // tổng đệ quy: từ lá lên gốc
@@ -738,23 +788,75 @@ mod tests {
 
     #[test]
     fn builds_tree_with_hard_links_once_and_links_not_followed() {
+        const JUNCTION: u32 = 0xA000_0003;
         let mut o = Out::default();
-        let si = |link| Some((100, if link { ATTR_REPARSE } else { 0 }));
-        o.dir(ROOT, ROOT, si(false), |v| v.extend_from_slice(b"."));
-        o.dir(20, ROOT, si(false), |v| v.extend_from_slice(b"Windows"));
-        o.dir(21, 20, si(false), |v| v.extend_from_slice(b"System32"));
-        o.dir(22, ROOT, si(true), |v| v.extend_from_slice(b"Junction"));
-        o.dir(23, 22, si(false), |v| v.extend_from_slice(b"Inside"));
-        o.dir(24, 11, si(false), |v| v.extend_from_slice(b"$Extend child"));
-        o.files = vec![(21, 3, 300, 400), (20, 1, 10, 0), (ROOT, 2, 5, 8), (23, 9, 999, 999), (24, 1, 1, 1)];
+        let mut dir = |rec, parent, tag: Option<u32>, name: &str| o.dir(rec, parent, Some((100, if tag.is_some() { ATTR_REPARSE } else { 0 })), tag.unwrap_or(0), |v| v.extend_from_slice(name.as_bytes()));
+        dir(ROOT, ROOT, None, ".");
+        dir(20, ROOT, None, "Windows");
+        dir(21, 20, None, "System32");
+        dir(22, ROOT, Some(JUNCTION), "Junction");
+        dir(24, 11, None, "$Extend child");
+        dir(25, 20, None, "Fonts");
+        o.files = vec![(21, 3, 300, 400), (20, 1, 10, 0), (ROOT, 2, 5, 8), (24, 1, 1, 1)];
+        o.shared = vec![(25, 2, 150, 200), (25, 1, 7, 8), (24, 1, 1, 1), (63, 1, 1, 1)];
         let t = build(r"C:\", 64, vec![o]);
-        assert_eq!(t.len, 4, "gốc, Windows, System32, Junction (không có Inside, $Extend)");
+        assert_eq!(t.len, 5, "gốc, Windows, System32, Fonts, Junction (không có $Extend)");
         let root = *t.get(0);
-        assert_eq!((root.size, root.alloc, root.files, root.dirs), (315, 408, 6, 3));
+        assert_eq!((root.size, root.alloc, root.files, root.dirs), (315, 408, 6, 4));
+        // thư mục chỉ có tên khác của tệp đã tính ở System32: 0 byte, nhưng biết là có tệp dùng chung
+        let fonts = Scan::out(&t, t.find(r"C:\", r"C:\Windows\Fonts").unwrap());
+        assert_eq!((fonts.size, fonts.own_files, fonts.shared_files, fonts.shared_size), (0, 0, 3, 157));
+        assert_eq!(t.shared.len(), 1);
         assert_eq!(t.path(t.find(r"C:\", r"C:\Windows\System32").unwrap()), r"C:\Windows\System32");
         let j = t.find(r"C:\", r"C:\Junction").unwrap();
         assert!(t.get(j).flags & F_LINK != 0 && t.get(j).size == 0);
         assert!((0..t.len).all(|i| t.get(i).left == 0));
+    }
+
+    /// Thư mục đám mây mang thuộc tính reparse như junction, nhưng nội dung nằm ngay tại đó nên phải được tính.
+    #[test]
+    fn cloud_folders_are_counted_and_online_files_take_their_space_on_disk() {
+        const ONEDRIVE: u32 = 0x9000_701A;
+        let reparse = |tag: u32| {
+            let mut v = vec![0u8; 16];
+            v[0..4].copy_from_slice(&tag.to_le_bytes());
+            resident(AT_REPARSE_POINT, 0, &v)
+        };
+        let si = |attrs: u32| {
+            let mut v = vec![0u8; 0x30];
+            v[0x20..0x24].copy_from_slice(&attrs.to_le_bytes());
+            resident(AT_STANDARD_INFORMATION, 0, &v)
+        };
+        let mut r = record(3, 0, &[si(ATTR_REPARSE | 0x10), file_name(5, 1, "OneDrive"), reparse(ONEDRIVE)]);
+        fixup(&mut r).unwrap();
+        assert_eq!(parse(&r).unwrap().tag, ONEDRIVE);
+        // hai tên ở hai thư mục, thêm tên ngắn DOS
+        let mut r = record(1, 0, &[si(0), file_name(7, 1, "a.ttf"), file_name(7, NS_DOS, "A~1.TTF"), file_name(9, 1, "a.ttf"), nonresident_data(0, 4096, 4000, None)]);
+        fixup(&mut r).unwrap();
+        let x = parse(&r).unwrap();
+        assert_eq!((x.name.unwrap().0, x.more.as_slice()), (7, &[9u32][..]));
+
+        assert_eq!(counted(5 << 20, 0, 0x40_0000 | ATTR_REPARSE, ONEDRIVE), 0);
+        assert_eq!(counted(5 << 20, 5 << 20, ATTR_REPARSE, ONEDRIVE), 5 << 20, "tệp đám mây đã có đủ trên máy");
+        assert_eq!(counted(5 << 20, 4096, ATTR_REPARSE, ONEDRIVE), 4096, "không có cờ nhưng chưa tải về");
+        assert_eq!(counted(5 << 20, 4096, 0, 0), 5 << 20, "tệp nén / thưa thường");
+
+        let mut o = Out::default();
+        let mut dir = |rec, parent, tag: Option<u32>, name: &str| o.dir(rec, parent, Some((1, if tag.is_some() { ATTR_REPARSE } else { 0 })), tag.unwrap_or(0), |v| v.extend_from_slice(name.as_bytes()));
+        dir(ROOT, ROOT, None, ".");
+        dir(20, ROOT, Some(ONEDRIVE), "OneDrive");
+        dir(21, 20, Some(ONEDRIVE), "Pictures");
+        dir(22, ROOT, Some(0), "NoTag"); // thẻ không đọc được, nhưng có tệp bên trong
+        dir(23, ROOT, Some(0), "OldJunction");
+        o.files = vec![(20, 1, 100, 100), (21, 2, 900, 900), (22, 1, 5, 5)];
+        let t = build(r"C:\", 64, vec![o]);
+        assert_eq!((t.get(0).size, t.get(0).files), (1005, 4));
+        let node = |p: &str| Scan::out(&t, t.find(r"C:\", p).unwrap());
+        let (od, pics, no_tag, old) = (node(r"C:\OneDrive"), node(r"C:\OneDrive\Pictures"), node(r"C:\NoTag"), node(r"C:\OldJunction"));
+        assert!(!od.link && od.cloud && od.size == 1000);
+        assert!(!pics.link && !pics.cloud && pics.size == 900, "chỉ thư mục gốc mang nhãn");
+        assert!(!no_tag.link && no_tag.size == 5);
+        assert!(old.link && old.size == 0);
     }
 
     /// `cargo test --release --lib du::mft -- --ignored --nocapture` trong cửa sổ Admin: so với cách liệt kê thư mục.

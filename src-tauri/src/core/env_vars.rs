@@ -271,8 +271,7 @@ fn entry_key(expanded: &str) -> String {
 
 /// Ổ mạng tài khoản này đặt kết nối lại mỗi lần đăng nhập. App mở bằng quyền Admin không thấy chữ cái của chúng.
 fn saved_network_letters() -> HashSet<char> {
-    let k = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Network", KEY_READ);
-    k.map(|k| k.enum_keys().filter_map(Result::ok).filter(|n| n.len() == 1).filter_map(|n| n.chars().next()).map(|c| c.to_ascii_uppercase()).collect()).unwrap_or_default()
+    util::saved_network_drives().into_iter().map(|(c, _)| c).collect()
 }
 
 /// Kiểm một mục: (còn tồn tại, vì sao không kiểm được). Chỉ nói "không còn" khi Windows trả lời đúng là không thấy.

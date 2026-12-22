@@ -3,15 +3,18 @@ _version: 2
 du.err.thread:
   vi: 'Không tạo được luồng quét: %{e}'
   en: 'Could not start the scan thread: %{e}'
-du.err.scan_ended:
-  vi: 'Lần quét này đã kết thúc hoặc đã được thay bằng lần quét khác.'
-  en: 'This scan has ended or was replaced by a newer one.'
 du.err.protected_path:
   vi: 'Không cho phép xoá thư mục hệ thống / gốc ổ: %{p}'
   en: 'Deleting system folders / drive roots is not allowed: %{p}'
 du.err.protected:
   vi: 'Thư mục hệ thống / gốc ổ – không cho phép xoá'
   en: 'System folder / drive root – deleting is not allowed'
+du.err.odd_name:
+  vi: 'Tên kết thúc bằng dấu chấm hoặc khoảng trắng, hoặc là tên Windows dành riêng (CON, NUL…): Windows sẽ hiểu thành mục khác nên app không xoá.'
+  en: 'The name ends in a dot or a space, or is reserved by Windows (CON, NUL…): Windows would take it for another item, so the app does not delete it.'
+du.warn.cloud:
+  vi: 'Đồng bộ với đám mây: bản trên mạng và trên máy khác cũng bị xoá'
+  en: 'Synced with the cloud: the copies online and on other PCs are deleted too'
 du.warn.program:
   vi: 'Thư mục cài của một chương trình: nên gỡ ở trang Ứng dụng'
   en: 'A program’s own folder: better to uninstall it on the Apps page'
@@ -45,6 +48,9 @@ du.err.menu_cancelled:
 du.menu.scan:
   vi: 'Quét thư mục này'
   en: 'Scan this folder'
+du.menu.measure:
+  vi: 'Đo lại thư mục này'
+  en: 'Measure this folder again'
 du.menu.ask_ai:
   vi: 'Hỏi trợ lý AI về thư mục này'
   en: 'Ask the AI assistant about this folder'

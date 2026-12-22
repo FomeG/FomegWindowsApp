@@ -11,17 +11,17 @@ import { errText } from './format.js';
 import { loadPref, savePref } from './prefs.svelte.js';
 import { t } from './i18n.svelte.js';
 
-// Lỗi "lần quét đã kết thúc / bị thay" của du_children -> không báo. Chuỗi backend theo ngôn ngữ nên khớp cả hai
-// (viết bằng mã \u để công cụ kiểm tra i18n không coi là chữ hiển thị).
-const SCAN_GONE = /\u0111\u00e3 k\u1ebft th\u00fac|\bended\b|\bno longer\b|\breplaced\b/i;
 const LIMIT = 500; // tối đa thư mục con mỗi nút gửi về (backend chọn top-k)
+const MEASURE_S = 300; // "Đo lại thư mục này": người dùng tự yêu cầu và dừng được, nên đo lâu hơn lần đo lại tự động
+const same = (a, b) => (a || '').replace(/\\+$/, '').toLowerCase() === (b || '').replace(/\\+$/, '').toLowerCase();
 
 class Du {
   version = $state(0);
   progress = $state(null); // Progress mới nhất
   drives = $state([]);
   drivesLoading = $state(false);
-  starting = $state(false);
+  starting = $state(''); // thư mục đang mở để quét ('' = không). Ổ mạng không trả lời có thể mất vài chục giây
+  measuring = $state.raw(null); // { id, path } đang đo lại theo yêu cầu
   sort = $state(loadPref('du:sort', { key: 'size', desc: true }));
 
   scan = $state(0); // id lần quét hiện tại
@@ -33,6 +33,9 @@ class Du {
   files = new Map(); // dirId -> { total, items, loading, error }
   filesOpen = new Set();
 
+  #req = 0; // lần bắt đầu / đóng mới nhất: câu trả lời của lần cũ hơn thì bỏ
+  #reopen = new Set(); // đường dẫn (chữ thường) cần mở lại sau khi quét lại đúng gốc đó
+  #stopped = false; // người dùng đã bấm Dừng trong lúc đo lại
   #unlisten = null;
   #busy = false;
   #dirty = false;
@@ -89,8 +92,9 @@ class Du {
     this.filesOpen.clear();
   }
 
-  #adopt(p) {
+  #adopt(p, reopen = []) {
     this.#reset();
+    this.#reopen = new Set(reopen);
     this.scan = p.scan;
     this.root = p.root;
     this.progress = p;
@@ -99,39 +103,79 @@ class Du {
     this.refresh();
   }
 
+  /** Backend mở được `root` rồi mới thay kết quả đang hiện; không mở được thì kết quả cũ còn nguyên. */
   async start(root) {
-    root = (root || '').trim().replace(/^"|"$/g, '');
     if (!root) return;
-    this.starting = true;
+    const req = ++this.#req;
+    this.starting = root;
     try {
       const p = await api.duStart(root);
-      this.#adopt(p);
+      if (!p || req !== this.#req) return;
+      const open = same(p.root, this.root) ? [...this.expanded].filter((id) => id !== 0).map((id) => (this.paths.get(id) || '').toLowerCase()) : [];
+      this.#adopt(p, open);
     } catch (e) {
+      if (req !== this.#req) return;
       toasts.error(t('disk.toast.scan_failed', { root }), [errText(e)]);
+      await this.#follow(); // một lần bắt đầu trước đó có thể vừa thay kết quả mà câu trả lời đã bị bỏ qua
     } finally {
-      this.starting = false;
+      if (req === this.#req) this.starting = '';
     }
   }
 
-  async cancel() {
-    try { await api.duCancel(); } catch {}
+  /** Hiện đúng lần quét mà backend đang giữ. false = không còn lần nào. */
+  async #follow() {
+    const p = await api.duProgress().catch(() => null);
+    if (p && p.scan !== this.scan) this.#adopt(p);
+    return !!p;
   }
 
-  async close() {
-    try { await api.duClose(); } catch {}
+  #clear() {
     this.#reset();
+    this.#reopen.clear();
     this.scan = 0;
     this.root = '';
     this.progress = null;
     this.version++;
+  }
+
+  /** Dừng quét, hoặc dừng lần đo lại đang chạy. */
+  async cancel() {
+    this.#stopped = true;
+    try { await api.duCancel(); } catch {}
+  }
+
+  async close() {
+    this.#req++;
+    this.starting = '';
+    try { await api.duClose(); } catch {}
+    this.#clear();
     this.loadDrives();
+  }
+
+  /** Đo lại riêng thư mục `id`, giữ nguyên phần còn lại của cây. Trả các đường dẫn chưa đo xong, hoặc null nếu không đo được lúc này. */
+  async measure(id) {
+    const path = this.paths.get(id);
+    if (!path || this.measuring || this.scanning) return null;
+    const scan = this.scan;
+    this.measuring = { id, path };
+    this.#stopped = false;
+    try {
+      const r = await api.duSyncPaths([path], MEASURE_S);
+      const gone = !(await api.duExists(path));
+      if (scan === this.scan) await this.#dirChanged(id, gone);
+      return this.#stopped ? [] : r?.inexact || [];
+    } finally {
+      this.measuring = null;
+    }
   }
 
   #onProgress(p) {
     if (!p || p.scan !== this.scan) return;
     const wasDone = !!this.progress?.done;
-    this.progress = p;
-    if (p.done && !wasDone) this.loadDrives(true); // quét xong: số ổ trống hiện cạnh số liệu của cây phải mới
+    const { changed, ...progress } = p;
+    this.progress = progress;
+    if (changed) this.#dropFilesAt(changed); // backend vừa đo lại các thư mục này (dọn dẹp, chuyển vào Thùng rác…)
+    if (changed || (p.done && !wasDone)) this.loadDrives(true); // số ổ trống hiện cạnh số liệu của cây phải mới
     this.refresh();
   }
 
@@ -143,8 +187,17 @@ class Du {
     const scan = this.scan;
     try {
       const ids = only ? [only] : [...this.expanded];
-      const res = (await api.duChildren(scan, ids, this.sort.key, this.sort.desc, LIMIT)) || [];
+      const res = await api.duChildren(scan, ids, this.sort.key, this.sort.desc, LIMIT);
       if (scan !== this.scan) return;
+      if (!res) {
+        // lần quét này không còn ở backend. Đang có lần bắt đầu khác thì câu trả lời của nó sẽ thay cây; không thì phải nói rõ,
+        // nếu không trên màn hình là một cây chết.
+        if (!this.starting && !(await this.#follow()) && scan === this.scan && !this.starting) {
+          this.#clear();
+          toasts.warn(t('disk.toast.scan_gone'), []);
+        }
+        return;
+      }
       // nút đã bị gỡ khỏi cây (xoá / đo lại một phần): backend không trả nữa -> bỏ trạng thái cục bộ của nó
       const got = new Set(res.map((r) => r.node.id));
       for (const id of ids) if (id !== 0 && !got.has(id)) this.#drop(id);
@@ -156,11 +209,16 @@ class Du {
         for (const c of r.children) {
           this.nodes.set(c.id, c);
           this.paths.set(c.id, base + c.name);
+          if (this.#reopen.size && this.#reopen.delete((base + c.name).toLowerCase())) {
+            this.expanded.add(c.id);
+            this.#dirty = true; // lấy tiếp con của nó
+          }
         }
       }
+      if (this.progress?.done && !this.#dirty) this.#reopen.clear();
       this.version++;
     } catch (e) {
-      if (scan === this.scan && !SCAN_GONE.test(String(errText(e)))) toasts.error(t('disk.toast.read_failed'), [errText(e)]);
+      if (scan === this.scan) toasts.error(t('disk.toast.read_failed'), [errText(e)]);
     } finally {
       this.#busy = false;
       if (this.#dirty) { this.#dirty = false; this.refresh(); }
@@ -191,7 +249,8 @@ class Du {
     this.filesOpen.add(dirId);
     const path = this.paths.get(dirId);
     const cur = this.files.get(dirId);
-    if (!cur || cur.error || (this.nodes.get(dirId)?.own_files ?? 0) !== cur.total) {
+    const n = this.nodes.get(dirId);
+    if (!cur || cur.error || (n?.own_files ?? 0) + (n?.shared_files ?? 0) !== cur.total) {
       this.files.set(dirId, { total: 0, items: [], loading: true });
       this.version++;
       try {
@@ -270,8 +329,8 @@ class Du {
     const norm = (p) => String(p).replace(/[\\/]+$/, '').toLowerCase();
     const del = paths.map(norm);
     const parentOf = (p) => p.slice(0, Math.max(0, p.lastIndexOf('\\')));
-    for (const [id, p0] of [...this.paths]) {
-      const p = norm(p0);
+    for (const id of [...this.files.keys()]) {
+      const p = norm(this.paths.get(id) || '');
       if (del.some((d) => p === d || p.startsWith(d + '\\') || p === parentOf(d))) {
         this.files.delete(id);
         this.filesOpen.delete(id);

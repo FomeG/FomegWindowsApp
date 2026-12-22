@@ -17,6 +17,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Choose the performance history length.** In Settings → Updates & performance → "Performance history length", pick 15 minutes, 30 minutes, 1 hour (default), 3 hours or 6 hours; each choice shows the estimated RAM for your PC. The Performance page gets 3 h and 6 h ranges (shown up to the chosen length), and the AI assistant / MCP can look back over the whole period.
 - **Option to permanently delete related folders after uninstalling.** Settings → Pages → "Clean related folders after uninstall" offers Move to Recycle Bin (default) or Delete permanently. Whenever there are folders to clean, the uninstall popup and Clean in the Leftovers tab (Apps page) show a "Delete permanently (skip the Recycle Bin)" box that follows the setting and can be switched for each run; while it is ticked, the confirm button says the folders are deleted permanently.
 - **AI assistant conversations survive closing the app (on by default).** Reopen the app and the assistant panel, and the conversation you were in is back, with the assistant still remembering what was said. The "Saved conversations" button at the top of the panel lists the 20 most recent to reopen or delete. Conversations are stored encrypted on this PC (DPAPI), and the app tells you right away if one cannot be saved; turn this off in Settings → AI assistant → "Keep conversations when the app closes", which also deletes the saved ones.
+- **Measure a single folder again on the Disk page.** Right-click a folder → "Measure this folder again" to update its numbers without rescanning the drive, or to finish what was left when you pressed Stop.
 
 ### Changed
 
@@ -84,6 +85,13 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The Startup page is more complete and accurate.** It now lists 32-bit RunOnce entries; tasks whose "at logon" trigger is switched off no longer count as starting at sign-in.
 - **The Environment variables page no longer says "missing" when it can't know.** Entries on a network drive or on an unplugged drive are labelled as such and are left out of the button that removes broken entries. Entries with %NAME% in a REG_SZ variable are reported as having no effect, with a "Fix the type" button. A variable you just created is used right away when %NAME% is expanded, without reopening the app.
 - **You can click the variable you just left.** On the Environment variables page, after adding a new variable or deleting one, clicking the highlighted row opens its details again instead of doing nothing.
+- **The Disk page measures OneDrive and other cloud folders.** They used to show 0 B, like a link. Files that are only online count with the space they take on this PC and are not downloaded; when you delete something there, the app says that the online copy goes too.
+- **The Disk page is up to date after cleaning and deleting.** Cleaning a browser's cache (hundreds of folders), emptying the Recycle Bin and moving items to it now update the open scan, and items just deleted don't come back when you scan the whole drive right after.
+- **Stopping a scan no longer leaves spinners running.** Folders that were not finished on the Disk page are labelled "not fully measured".
+- **A mistyped path no longer discards the scan you are viewing.** The Disk page replaces the result only once the new folder has opened; "Scan again" keeps the folders you had expanded.
+- **Network drives can be scanned from their card.** Click a network drive on the Disk page to scan it, also while the app runs as administrator; if the drive doesn't answer, there is a "Cancel" button.
+- **Folders with shared files no longer look empty.** In a whole-drive scan, folders such as `Windows\Fonts` get a "shares files" label with the number and size of the files counted in another folder.
+- **No more deleting the wrong item when a name ends in a dot or a space.** Windows takes such a name for another item, so the Disk page still shows and measures it but doesn't delete it, and says why.
 
 ### Security
 

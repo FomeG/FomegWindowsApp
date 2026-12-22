@@ -690,6 +690,21 @@ pub fn session_env() -> Option<HashMap<String, String>> {
     )
 }
 
+/// Ổ mạng đã gắn và được nhớ cho lần đăng nhập sau (`HKCU\Network\<chữ>`): (chữ ổ, \\máy\thư mục). Cửa sổ quyền Admin có danh sách ổ
+/// riêng nên không thấy các chữ này. Chỉ đọc registry, không chạm mạng.
+pub fn saved_network_drives() -> Vec<(char, String)> {
+    let Ok(k) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey_with_flags("Network", winreg::enums::KEY_READ) else { return Vec::new() };
+    let mut v: Vec<(char, String)> = k
+        .enum_keys()
+        .filter_map(Result::ok)
+        .filter(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_alphabetic())
+        .filter_map(|n| Some((n.chars().next()?.to_ascii_uppercase(), k.open_subkey_with_flags(&n, winreg::enums::KEY_READ).ok()?.get_value::<String, _>("RemotePath").ok()?)))
+        .filter(|(_, r)| r.starts_with(r"\\"))
+        .collect();
+    v.sort_unstable();
+    v
+}
+
 /// Chữ cái ổ đĩa trỏ tới đâu, chỉ hỏi bảng tên thiết bị trên máy (không chạm mạng: hỏi loại ổ của một ổ mạng mất kết nối có thể treo
 /// hàng chục giây). None = lúc này không có ổ mang chữ cái đó.
 pub fn drive_is_network(letter: char) -> Option<bool> {

@@ -17,6 +17,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Chọn độ dài lịch sử hiệu năng.** Ở Cài đặt → Cập nhật & hiệu năng → "Độ dài lịch sử hiệu năng", chọn 15 phút, 30 phút, 1 giờ (mặc định), 3 giờ hoặc 6 giờ; mỗi lựa chọn ghi kèm dung lượng RAM ước tính cho máy của bạn. Trang Hiệu năng có thêm khoảng xem 3 giờ và 6 giờ (chỉ hiện tới độ dài đã chọn), và trợ lý AI / MCP xem lại được cả khoảng đó.
 - **Chọn xoá vĩnh viễn thư mục liên quan sau khi gỡ.** Cài đặt → Các trang → "Dọn thư mục liên quan sau khi gỡ" có hai cách: Chuyển vào Thùng rác (mặc định) hoặc Xoá vĩnh viễn. Khi có thư mục để dọn, popup gỡ cài đặt và nút Dọn ở tab Còn sót lại (trang Ứng dụng) có ô "Xoá vĩnh viễn (không qua Thùng rác)" lấy theo cài đặt, đổi được cho từng lần, và khi tích thì nút xác nhận ghi rõ "xoá vĩnh viễn".
 - **Giữ cuộc trò chuyện với trợ lý AI khi đóng app (mặc định bật).** Mở lại app rồi mở panel trợ lý là thấy cuộc trò chuyện đang dở, và trợ lý vẫn nhớ những gì đã trao đổi. Nút "Cuộc trò chuyện đã lưu" trên đầu panel liệt kê 20 cuộc gần nhất để mở lại hoặc xoá. Cuộc trò chuyện được lưu mã hoá trên máy này (DPAPI), không lưu được thì app báo ngay; tắt ở Cài đặt → Trợ lý AI → "Giữ cuộc trò chuyện khi đóng app", tắt là xoá các cuộc đã lưu.
+- **Đo lại riêng một thư mục ở trang Ổ cứng.** Bấm chuột phải vào thư mục → "Đo lại thư mục này" để cập nhật số liệu của nó mà không phải quét lại cả ổ, hoặc để đo tiếp phần còn dở sau khi bấm Dừng.
 
 ### Thay đổi
 
@@ -84,6 +85,13 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trang Khởi động liệt kê đủ và đúng hơn.** Có thêm mục RunOnce 32-bit; tác vụ có lịch "khi đăng nhập" đang tắt không còn được tính là chạy lúc đăng nhập.
 - **Trang Biến môi trường không báo "không tồn tại" khi chưa chắc.** Mục nằm trên ổ mạng hoặc ổ rời đang rút ra được ghi đúng như vậy và không bị gom vào nút bỏ mục hỏng. Mục có %TÊN% trong biến kiểu REG_SZ được báo là không có tác dụng, kèm nút "Sửa kiểu biến". Biến vừa tạo được dùng ngay khi mở rộng %TÊN%, không cần mở lại app.
 - **Bấm lại được đúng biến vừa rời đi.** Trên trang Biến môi trường, sau khi bấm thêm biến mới hoặc xoá một biến, bấm vào hàng đang sáng sẽ mở lại chi tiết thay vì không có gì xảy ra.
+- **Trang Ổ cứng đo được thư mục OneDrive và các thư mục đám mây khác.** Trước đây chúng hiện 0 B như một liên kết. Tệp chỉ có trên mạng được tính bằng phần đang chiếm trên máy và không bị tải về; xoá một mục trong đó thì app nói rõ bản trên mạng cũng mất.
+- **Dọn dẹp hay xoá xong thì trang Ổ cứng có số mới.** Dọn cache của trình duyệt (hàng trăm thư mục), làm trống Thùng rác hoặc chuyển mục vào Thùng rác đều được cập nhật vào kết quả quét đang mở, và mục vừa xoá không hiện lại khi quét cả ổ ngay sau đó.
+- **Dừng quét không còn để vòng xoay chạy mãi.** Thư mục chưa đo xong ở trang Ổ cứng có nhãn "chưa đo hết".
+- **Gõ sai đường dẫn không làm mất kết quả quét đang xem.** Trang Ổ cứng chỉ thay kết quả khi đã mở được thư mục mới; bấm "Quét lại" thì các thư mục đang mở vẫn mở.
+- **Quét được ổ mạng ngay từ thẻ của nó.** Bấm vào ổ mạng ở trang Ổ cứng để quét, kể cả khi app chạy quyền Admin; ổ không trả lời thì có nút "Huỷ".
+- **Thư mục chứa tệp dùng chung không còn trông như trống.** Khi quét cả ổ, thư mục như `Windows\Fonts` có nhãn "dùng chung tệp" ghi số tệp và dung lượng đã tính ở thư mục khác.
+- **Không xoá nhầm mục nằm cạnh khi tên có dấu chấm hoặc khoảng trắng ở cuối.** Windows hiểu tên như vậy thành một mục khác, nên trang Ổ cứng vẫn hiện và đo mục đó nhưng không xoá, và nói rõ lý do.
 
 ### Bảo mật
 

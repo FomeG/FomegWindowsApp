@@ -344,33 +344,42 @@ Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or s
 
 ## Disk usage (trang Ổ cứng) — `core/du.rs`, `core/shell.rs`
 
-One scan at a time (a new `du_start` cancels the previous one). The full folder tree lives in Rust; the UI asks only
+One scan at a time. `du_start` opens the new root first and only then replaces the scan on screen, so a mistyped path or a dead
+network drive keeps the current result. The full folder tree lives in Rust; the UI asks only
 for the children of folders it shows, so a whole drive (≈600k folders) costs ~45 MB in Rust and almost nothing in JS.
 Files are NOT kept in the tree: `du_files` lists one folder's files on demand (the "[N tệp]" row).
 
 | Command | Args | Returns |
 |---|---|---|
-| `du_drives` | – | `[{ root:"C:\\", letter:"C:", label, fs, kind: fixed\|removable\|network\|cdrom\|ram, total, free, ready }]` (network drives are detected locally and never queried; every drive answers within 1.5 s) |
-| `du_start` | `root` (drive root or folder) | `Progress` (below); error text if the path can't be opened |
+| `du_drives` | – | `[{ root:"C:\\", letter:"C:", label, fs, kind: fixed\|removable\|network\|cdrom\|ram, total, free, ready, remote? }]` (network drives are detected locally and never queried, so they are `ready: false` with sizes 0; `remote` = their `\\server\share`; mapped drives this session doesn't have, e.g. in the elevated app, come from `HKCU\Network`; every drive answers within 1.5 s) |
+| `du_start` | `root` (drive root or folder; `Z:\…` of a mapped drive this session doesn't have is read through its `\\server\share`) | `Progress` (below); `null` if a newer `du_start` or `du_close` came while the root was being opened (a network drive can take half a minute); error text if the path can't be opened |
 | `du_progress` | – | current `Progress` or `null` (used to restore the page) |
-| `du_children` | `scan, ids[], sort: size\|alloc\|files\|dirs\|name\|mtime, desc, limit` | `[{ node: Node, path, children: Node[] (top-k by sort), more }]` |
-| `du_files` | `path, limit` | `{ total, items: [{ name, size, alloc, mtime }] }` largest first |
-| `du_cancel` / `du_close` | – | stop / stop and free the tree |
-| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`. `done` = nothing was aborted. `error` = Windows' message (the deletion may be partial), or the translated `du.err.cancelled` when the operation was cancelled / skipped (a Windows dialog answered No / Skip / Cancel, e.g. "too big for the Recycle Bin, delete permanently?", or a silent abort) and a path is still there. `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses every path `du::delete_blocked` blocks (see "Delete guard" below). Each path is logged |
-| `du_exists` | `path` | bool (after a native-menu command) |
+| `du_children` | `scan, ids[], sort: size\|alloc\|files\|dirs\|name\|mtime, desc, limit` | `[{ node: Node, path, children: Node[] (top-k by sort), more }]`; `null` if `scan` is no longer the current scan |
+| `du_files` | `path, limit` | `{ total, items: [{ name, size, alloc, mtime, online? }] }` largest first; `online` = full size of a file that is only in the cloud (`size` = what it takes on this PC) |
+| `du_cancel` | – | stops the scan (what was measured stays usable) or, when the scan is over, the re-measure that is running |
+| `du_close` | – | stops and frees the tree, and drops a `du_start` that is still opening its root |
+| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`. `done` = nothing was aborted. `error` = Windows' message (the deletion may be partial), or the translated `du.err.cancelled` when the operation was cancelled / skipped (a Windows dialog answered No / Skip / Cancel, e.g. "too big for the Recycle Bin, delete permanently?", or a silent abort) and a path is still there. `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses every path `du::delete_blocked` blocks (see "Delete guard" below). Each path is logged. Items sent to the Recycle Bin still take space, so the drive's `$Recycle.Bin` is re-measured in the background (see "Background refresh") |
+| `du_exists` | `path` | bool (after a native-menu command). `false` only when the item is certainly gone; a path that can't be read counts as existing |
 | `du_open` | `path, is_dir` | folder → opens it in Explorer; file → Explorer with the file selected |
-| `du_menu` | `path, is_dir, shift` | error while the app is elevated (menu commands run with the app's rights and any program can add one), and the page opens its own menu. Otherwise the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed, also "Delete" / "Cut" on paths `delete_blocked` blocks). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
-| `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn? }]`; a network path (`\\server\share`) outside the current scan is `blocked` without being touched; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder): the review popup shows it and does not pre-tick the row |
+| `du_menu` | `path, is_dir, shift` | error while the app is elevated (menu commands run with the app's rights and any program can add one), and the page opens its own menu. Otherwise the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Đo lại thư mục này" (not on the scan's root), "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed, also "Delete" / "Cut" on paths `delete_blocked` blocks). Error for names Windows would take for another item (`du::odd_name`). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"measure"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
+| `du_lookup` | `paths[]` (≤ 200), `exact?` (true = paths from the scan tree, kept letter for letter; default = text written by the AI, trimmed and unquoted) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn?, cloud? }]`; `cloud: true` = inside a synced cloud folder, so deleting it also deletes the online copy (the Disk page says so in its question); a network path (`\\server\share`) outside the current scan is `blocked` without being touched; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder, a cloud folder): the review popup shows it and does not pre-tick the row |
 | `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item only when the batch FAILED. After a cancel / skip (batch or retry), nothing more is retried and items still there get `du.err.cancelled`, so the user is not asked again for each folder. Refuses relative paths and those `delete_blocked` blocks. Every attempted item is logged (`[Xoá] vĩnh viễn\|vào Thùng rác <path>: xong\|<error>`). The current scan tree is synced (see "Tree sync") |
-| `du_sync_paths` | `paths[]` (first 20 used) | `{ inexact: string[] }`. Called after an operation outside the app that changed the disk (Windows context menu delete / cut / paste). Applies the same tree-sync rules as `du_delete` (no sizes taken beforehand, so the item kind is read from the disk, or from the tree if it is gone). Does not rescan the drive |
+| `du_sync_paths` | `paths[]` (first 20 used), `budget_s?` (1–600, default 8) | `{ inexact: string[] }`. Called after an operation outside the app that changed the disk (Windows context menu delete / cut / paste), and by "Đo lại thư mục này" with a longer budget (`du_cancel` stops it). Applies the same tree-sync rules as `du_delete` (no sizes taken beforehand, so the item kind is read from the disk, or from the tree if it is gone). Does not rescan the drive |
 | `du_pick_folder` | – | folder path from the Windows folder picker, or `null` |
+
+**Names and paths.** Paths that come from the scan tree are used letter for letter (`du::exact_abs`: `D:\a ` and `D:\a` are two folders);
+typed, AI-written and registry paths go through `du::normalize_abs` (trimmed, unquoted). The app shows items whose name ends in a dot or a
+space, is a device name (CON, NUL…) or can't be decoded, but never deletes them or opens their Windows menu (`du::odd_name`): Windows
+would act on another item.
 
 **Delete guard (`du::delete_blocked`).** One check for every delete command and for the native menu. It judges the normalized spelling (`/`, `.`, `..`,
 trailing dots, `\\?\`) and the real name on disk (8.3 names, links in a parent folder); a link itself may be deleted. Blocked: drive roots and boot
 files, share roots and admin shares (`X$`), names with `*` / `?`, everything inside Windows except `Temp`, `SoftwareDistribution\Download`, the Delivery
 Optimization cache, `Minidump`, `LiveKernelReports`, `Logs` and `MEMORY.DMP`; the containers Program Files, Common Files, ProgramData,
 ProgramData\Microsoft, Users, every profile and its AppData / Documents / Desktop… folders themselves (their contents stay deletable); WindowsApps
-and Package Cache with their contents. A path on the system drive whose real name can't be read is blocked.
+and Package Cache with their contents; the OneDrive folder itself (`OneDrive*` environment variables); every `du::odd_name`. Everything
+inside a synced folder (`du::cloud_roots`: OneDrive, Dropbox, iCloud…) is deletable with a warning. A path on the system drive whose real
+name can't be read is blocked.
 
 **Deleting (`core/shell.rs::delete`).** `SHFileOperationW` with `FOF_NOCONFIRMATION` (+ `FOF_ALLOWUNDO | FOF_WANTNUKEWARNING` when not
 `permanent`), with Windows' own progress and error dialogs (no owner window). Result: 0 = done unless `fAnyOperationsAborted`;
@@ -386,6 +395,7 @@ before deleting it and then:
 - a folder that is gone is removed from the tree and its totals are subtracted from every ancestor (`forget`);
 - a folder that still exists (e.g. files in use) is re-measured on its own branch, in place (`sync_dir`, 8 s budget);
 - a file that is gone makes the backend re-list its parent's direct files (`resync_files`); a file that is still there is unchanged.
+  In a whole-drive scan, a deleted file that had other names (hard links) changes nothing: its space is still in use.
 
 This also runs when Windows reports an error, because a partial delete still changed the disk. `inexact` (per path;
 `inexact: true` on the `du_delete_paths` row) flags a path whose numbers may still be off:
@@ -394,15 +404,27 @@ This also runs when Windows reports an error, because a partial delete still cha
 
 Those paths are not re-measured again in this call. Application sizes and leftover caches that mention a changed path are dropped at the same time.
 
-`cleanup_apply` also syncs an open Disk scan: for each cleaned item's root that is in the scan, its branch is re-measured with the same
-rules (8 s each, 20 s in total). If there are more than 10 such roots, none are re-measured. The result does not report `inexact`.
+**Background refresh (`du_refresh`).** `cleanup_apply` (every cleaned folder inside the open scan, and `$Recycle.Bin` when the bin was
+emptied) and every delete that goes to the Recycle Bin (`$Recycle.Bin` of the item's drive) answer first; the branches are then re-measured
+on a background thread, largest first, 8 s each and 20 s in total. Results arrive as `du` events with `changed`; `inexact` is not reported.
+
+A whole-drive scan reads the disk directly, where a deletion of the last seconds may not be written yet. Items the app deleted or cleaned
+from 15 s before the scan started are therefore checked again when the tree is ready (`Scan::settle`, ≤ 3 s).
+
+**Stopped scans.** Folders that were not finished keep `done: false` for good; the page marks them "chưa đo hết" instead of a spinner, and
+"Đo lại thư mục này" measures one of them completely. Deleting inside a stopped scan syncs the tree like in a finished one.
 
 `Progress`: `{ scan, root, files, dirs, bytes, errors, elapsed_ms, done, cancelled, fraction? }` (`fraction` 0..1 only while a whole NTFS drive is read from the MFT – the UI shows a progress bar; absent for listing scans and when done), emitted as event `du` every 250 ms
-while scanning and once at the end.
+while scanning and once at the end. After a background refresh the same event also carries `changed: string[]`, the paths whose numbers and
+file lists may differ now; the page reloads them.
 
-`Node`: `{ id, name, size, alloc, files, dirs, own_files, own_size, own_alloc, mtime (ms), done, denied?, link?, kids }`.
+`Node`: `{ id, name, size, alloc, files, dirs, own_files, own_size, own_alloc, mtime (ms), done, denied?, link?, cloud?, online?, shared_files?, shared_size?, kids }`.
 Totals are recursive and grow while the scan runs; `done` = this folder and everything below it is final. `own_*` = files
 directly in the folder. `link` = junction/symlink (not followed, counted as 0). `denied` = couldn't be listed.
+`cloud` = the top of a synced cloud folder (measured like any folder). `online` = a folder whose content isn't on this PC: it is not opened,
+because listing it would download it. Files that are only online count with the space they take on this PC, in `size` too.
+`shared_files` / `shared_size` = files in this folder that were counted in another folder (hard links; whole-drive scans only); they are not
+part of `own_*` or of any total.
 
 ### Disk usage → AI
 

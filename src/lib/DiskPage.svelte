@@ -50,6 +50,19 @@
   });
   let pathFocused = false;
 
+  // chỉ nói "đang mở" khi lâu (ổ mạng, ổ quang): bình thường mất vài chục ms
+  let slowStart = $state(false);
+  $effect(() => {
+    if (!du.starting) {
+      slowStart = false;
+      return;
+    }
+    const id = setTimeout(() => (slowStart = true), 400);
+    return () => clearTimeout(id);
+  });
+  const live = $derived(du.scanning);
+  const startTyped = () => du.start(pathInput.trim().replace(/^"|"$/g, ''));
+
   // ---------- hàng ----------
   const sortVal = (key, x) => (key === 'alloc' ? x.alloc : key === 'files' ? x.files : x.size);
   const rows = $derived.by(() => {
@@ -62,7 +75,8 @@
       const n = du.nodes.get(id);
       if (!n) return;
       const open = du.expanded.has(id);
-      const expandable = n.kids > 0 || n.own_files > 0 || (!n.done && !n.link && !n.denied);
+      const files = n.own_files + (n.shared_files || 0);
+      const expandable = n.kids > 0 || files > 0 || (live && !n.done && !n.link && !n.denied);
       out.push({ key: 'd' + id, type: 'dir', id, n, depth, open, expandable, parentSize });
       if (!open) return;
       const k = du.kids.get(id);
@@ -71,8 +85,8 @@
         const c = du.nodes.get(cid);
         if (c) entries.push({ dir: cid, v: c });
       }
-      if (n.own_files > 0) {
-        const fe = { files: true, v: { size: n.own_size, alloc: n.own_alloc, files: n.own_files } };
+      if (files > 0) {
+        const fe = { files: true, v: { size: n.own_size, alloc: n.own_alloc, files } };
         // chèn "[N tệp]" đúng vị trí theo kích thước (như TreeSize); sắp theo tên/thời gian -> cuối
         let at = entries.length;
         if (key === 'size' || key === 'alloc' || key === 'files') {
@@ -86,14 +100,14 @@
         if (e.dir != null) walk(e.dir, depth + 1, n.size);
         else {
           const fopen = du.filesOpen.has(id);
-          out.push({ key: 'f' + id, type: 'files', id, depth: depth + 1, open: fopen, expandable: true, size: n.own_size, alloc: n.own_alloc, count: n.own_files, parentSize: n.size });
+          out.push({ key: 'f' + id, type: 'files', id, depth: depth + 1, open: fopen, expandable: true, size: n.own_size, alloc: n.own_alloc, count: files, shared: n.shared_files || 0, sharedSize: n.shared_size || 0, parentSize: n.size });
           if (fopen) {
             const f = du.files.get(id);
             if (!f || f.loading) out.push({ key: 'fl' + id, type: 'note', depth: depth + 2, text: t('disk.note.reading_files'), busy: true });
             else if (f.error) out.push({ key: 'fe' + id, type: 'note', depth: depth + 2, text: f.error, warn: true });
             else {
               const items = sortFiles(f.items, key, desc);
-              for (const it of items) out.push({ key: `x${id}/${it.name}`, type: 'file', dir: id, f: it, depth: depth + 2, parentSize: n.own_size });
+              for (const it of items) out.push({ key: `x${id}/${it.name}`, type: 'file', dir: id, f: it, depth: depth + 2, parentSize: n.own_size + (n.shared_size || 0) });
               if (f.total > f.items.length) out.push({ key: 'fm' + id, type: 'note', depth: depth + 2, text: t('disk.note.more_files', { count: f.total - f.items.length, n: fmtInt(f.total - f.items.length) }) });
             }
           }
@@ -132,6 +146,8 @@
     if (d.kind === 'network') return `${t('disk.drive.network')} (${d.letter})`;
     return `${d.label || t(d.kind === 'removable' ? 'disk.drive.removable' : d.kind === 'cdrom' ? 'disk.drive.cdrom' : 'disk.drive.local')} (${d.letter})`;
   }
+
+  const sharedTip = (count, size) => t('disk.tree.shared_tip', { count, n: fmtInt(count), size: fmtBytes(size) });
 
   // ---------- chọn / phím ----------
   function targetOf(r) {
@@ -222,13 +238,24 @@
     if (res?.inexact?.length) toasts.warn(t('disk.toast.inexact'), [t('disk.toast.inexact_detail')]);
     return gone;
   }
+  let checking = false;
   async function del(tg, permanent) {
-    if (!tg || tg.filesRow) return;
+    if (!tg || tg.filesRow || checking) return;
+    // hỏi trước: có xoá được không, có phải bản đồng bộ với đám mây không
+    let info = null;
+    checking = true;
+    try { info = (await api.duLookup([tg.path], true))?.[0]; } catch {} finally { checking = false; }
+    if (info?.blocked) {
+      toasts.error(t(tg.isDir ? 'disk.toast.del_dir_failed' : 'disk.toast.del_file_failed'), [info.blocked]);
+      if (!info.exists) syncShell(tg);
+      return;
+    }
     const size = tg.r.type === 'dir' ? tg.r.n.size : tg.r.f.size;
     const params = { path: tg.path, size: fmtBytes(size) };
+    const ask = t(permanent ? (tg.isDir ? 'disk.confirm.nuke_dir' : 'disk.confirm.nuke_file') : tg.isDir ? 'disk.confirm.recycle_dir' : 'disk.confirm.recycle_file', params);
     const ok = await store.confirm({
       title: t(permanent ? 'disk.confirm.nuke_title' : 'disk.confirm.recycle_title'),
-      message: t(permanent ? (tg.isDir ? 'disk.confirm.nuke_dir' : 'disk.confirm.nuke_file') : tg.isDir ? 'disk.confirm.recycle_dir' : 'disk.confirm.recycle_file', params),
+      message: info?.cloud ? `${ask}\n\n${t('disk.confirm.cloud')}` : ask,
       okLabel: t(permanent ? 'disk.confirm.nuke_ok' : 'disk.confirm.recycle_ok'),
       danger: true,
     });
@@ -243,10 +270,22 @@
     try { gone = !(await api.duExists(tg.path)); } catch {}
     if (tg.r.type === 'dir') du.deletedDir(tg.r.id, gone);
     else if (gone) du.deletedFile(tg.r.dir, tg.r.f);
-    if (gone) toasts.success(t(permanent ? 'disk.toast.nuked' : 'disk.toast.recycled', { name: tg.r.n?.name || tg.r.f?.name }), permanent ? [] : [t('disk.toast.recycled_hint')]);
+    if (gone && !err) toasts.success(t(permanent ? 'disk.toast.nuked' : 'disk.toast.recycled', { name: tg.r.n?.name || tg.r.f?.name }), permanent ? [] : [t('disk.toast.recycled_hint')]);
     else if (err) toasts.error(t(tg.isDir ? 'disk.toast.del_dir_failed' : 'disk.toast.del_file_failed'), [errText(err)]);
     else toasts.error(t('disk.toast.partial'), [t('disk.toast.partial_detail')]);
     if (res?.inexact?.length) toasts.warn(t('disk.toast.inexact'), [t('disk.toast.inexact_detail')]);
+  }
+  async function measure(tg) {
+    if (du.scanning || du.measuring) {
+      toasts.warn(t('disk.toast.measure_busy'), []);
+      return;
+    }
+    try {
+      const inexact = await du.measure(tg.r.id);
+      if (inexact?.length) toasts.warn(t('disk.toast.inexact'), [t('disk.toast.measure_failed')]);
+    } catch (e) {
+      toasts.error(t('disk.toast.inexact'), [errText(e)]);
+    }
   }
   async function properties(tg) {
     try { await api.procProperties(tg.path); } catch (e) { toasts.error(t('disk.toast.props_failed'), [errText(e)]); }
@@ -261,6 +300,7 @@
         const pick = await api.duMenu(tg.path, tg.isDir, shift);
         if (pick?.kind === 'app') {
           if (pick.id === 'scan') du.start(tg.path);
+          else if (pick.id === 'measure') measure(tg);
           else if (pick.id === 'ask_ai') ai.askFolder(tg.path);
           else if (pick.id === 'copy_path') copyPath(tg);
         } else if (pick?.kind === 'shell') {
@@ -280,7 +320,7 @@
     const root = tg.r.type === 'dir' && tg.r.id === 0;
     return [
       { id: 'open', label: t(tg.isDir ? 'disk.menu.open_dir' : 'disk.menu.reveal'), glyph: 'folder', hint: 'Enter' },
-      ...(tg.isDir && !root ? [{ id: 'scan', label: t('disk.menu.scan'), glyph: 'search' }] : []),
+      ...(tg.isDir && !root ? [{ id: 'scan', label: t('disk.menu.scan'), glyph: 'search' }, { id: 'measure', label: t('disk.menu.measure'), glyph: 'refresh' }] : []),
       ...(tg.isDir ? [{ id: 'ask_ai', label: t('disk.menu.ask_ai'), glyph: 'chat' }] : []),
       { id: 'copy', label: t('disk.menu.copy'), glyph: 'copy' },
       { sep: true },
@@ -295,6 +335,7 @@
     if (!tg) return;
     if (id === 'open') open(tg);
     else if (id === 'scan') du.start(tg.path);
+    else if (id === 'measure') measure(tg);
     else if (id === 'ask_ai') ai.askFolder(tg.path);
     else if (id === 'copy') copyPath(tg);
     else if (id === 'del') del(tg, false);
@@ -333,10 +374,10 @@
     </div>
     {#if du.scan}
       <div class="ph-actions">
-        {#if du.scanning}
-          <button type="button" class="btn" onclick={() => du.cancel()}><Glyph name="stop" size={12} /> {t('disk.stop')}</button>
+        {#if live || du.measuring}
+          <button type="button" class="btn" onclick={() => du.cancel()}><Glyph name="stop" size={12} /> {t(live ? 'disk.stop' : 'disk.stop_measure')}</button>
         {:else}
-          <RefreshButton onclick={() => du.start(du.root)} disabled={du.starting} label={t('disk.rescan')} />
+          <RefreshButton onclick={() => du.start(du.root)} disabled={!!du.starting} label={t('disk.rescan')} />
         {/if}
         <button type="button" class="btn" onclick={() => du.close()} title={t('disk.close_tip')}><Glyph name="close" size={11} /> {t('disk.close')}</button>
       </div>
@@ -351,7 +392,7 @@
         <div class="du-drives" role="menu" aria-label={t('disk.drives')} tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (drivesOpen = false)}>
           <div class="du-drives-title">{t('disk.drives')}</div>
           {#each du.drives as d (d.root)}
-            <button type="button" role="menuitem" class="du-drive" disabled={!d.ready} onclick={() => startDrive(d)}>
+            <button type="button" role="menuitem" class="du-drive" disabled={!d.ready && d.kind !== 'network'} title={d.remote} onclick={() => startDrive(d)}>
               <Glyph name={d.kind === 'network' ? 'network' : 'disk'} size={15} />
               <span class="ellipsis">{driveName(d)}</span>
               {#if d.ready}<span class="faint small">{fmtBytes(d.total - d.free, 0)} / {fmtBytes(d.total, 0)}</span>{/if}
@@ -363,23 +404,31 @@
       {/if}
     </div>
     <button type="button" class="btn" onclick={pickFolder}><Glyph name="folder" size={13} /> {t('disk.pick_folder')}</button>
-    <form class="du-path" onsubmit={(e) => { e.preventDefault(); du.start(pathInput); }}>
+    <form class="du-path" onsubmit={(e) => { e.preventDefault(); startTyped(); }}>
       <Glyph name="search" size={12} />
       <input type="text" bind:value={pathInput} placeholder={t('disk.path_ph')} spellcheck="false" aria-label={t('disk.path_label')} onfocus={() => (pathFocused = true)} onblur={() => (pathFocused = false)} />
     </form>
   </div>
 
+  {#if slowStart}
+    <div class="du-status small" role="status">
+      <span class="spin sm"></span>
+      <span>{t('disk.status.opening', { root: du.starting })}</span>
+      {#if !du.scan}<button type="button" class="btn xs" onclick={() => du.close()}>{t('disk.status.opening_cancel')}</button>{/if}
+    </div>
+  {/if}
   {#if !du.scan}
     <!-- chưa quét: chọn nhanh một ổ -->
     <div class="du-pick">
       {#each du.drives as d (d.root)}
         {@const used = d.total - d.free}
-        <button type="button" class="du-card" disabled={!d.ready || du.starting} onclick={() => du.start(d.root)}>
+        <button type="button" class="du-card" disabled={(!d.ready && d.kind !== 'network') || !!du.starting} onclick={() => du.start(d.root)}>
           <div class="du-card-head"><Glyph name={d.kind === 'network' ? 'network' : 'disk'} size={18} /><b class="ellipsis">{driveName(d)}</b></div>
           {#if d.ready}
             <div class="res-bar"><span style="width:{pctOf(used, d.total)}%; background:{pctOf(used, d.total) > 90 ? 'var(--red)' : 'var(--accent)'}"></span></div>
             <div class="muted small">{t('disk.card.free', { free: fmtBytes(d.free), total: fmtBytes(d.total) })}{d.fs ? ` · ${d.fs}` : ''}</div>
           {:else}
+            {#if d.remote}<div class="muted small ellipsis" title={d.remote}>{d.remote}</div>{/if}
             <div class="muted small">{d.kind === 'network' ? t('disk.card.network') : t('disk.card.not_ready')}</div>
           {/if}
         </button>
@@ -392,7 +441,9 @@
   {:else}
     {@const p = du.progress}
     <div class="du-status small" role="status">
-      {#if p && !p.done}
+      {#if du.measuring}
+        <span class="spin sm"></span><span>{t('disk.status.measuring', { path: du.measuring.path })}</span>
+      {:else if p && !p.done}
         {@const sp = around('disk.status.scanning', 'root')}
         <span class="spin sm"></span>
         <span>{sp[0]}<b>{du.root}</b>{sp[1]}</span>
@@ -461,14 +512,22 @@
                       <FsIcon kind={r.depth === 0 ? 'disk' : 'folder'} link={r.n.link} denied={r.n.denied} />
                       <span class="ellipsis" class:b={r.depth === 0} title={du.paths.get(r.id)}>{r.depth === 0 ? du.root : r.n.name}</span>
                       {#if r.n.link}<span class="tag" title={t('disk.tree.link_tip')}>{t('disk.tree.link')}</span>{/if}
+                      {#if r.n.cloud}<span class="tag" title={t('disk.tree.cloud_tip')}>{t('disk.tree.cloud')}</span>{/if}
+                      {#if r.n.online}<span class="tag" title={t('disk.tree.online_dir_tip')}>{t('disk.tree.online')}</span>{/if}
+                      {#if r.n.shared_files && r.n.shared_size >= r.n.size}<span class="tag" title={sharedTip(r.n.shared_files, r.n.shared_size)}>{t('disk.tree.shared')}</span>{/if}
                       {#if r.n.denied}<span class="warn-text" title={t('disk.tree.denied_tip')}><Glyph name="lock" size={11} /></span>{/if}
-                      {#if !r.n.done && !r.n.link && !r.n.denied}<span class="spin xs" title={t('disk.tree.scanning_tip')}></span>{/if}
+                      {#if du.measuring?.id === r.id}<span class="spin xs" title={t('disk.tree.measuring_tip')}></span>
+                      {:else if !r.n.done && !r.n.link && !r.n.denied}
+                        {#if live}<span class="spin xs" title={t('disk.tree.scanning_tip')}></span>
+                        {:else}<span class="tag" title={t('disk.tree.partial_tip')}>{t('disk.tree.partial')}</span>{/if}
+                      {/if}
                     {:else if r.type === 'files'}
                       <FsIcon kind="files" size={13} />
-                      <span class="muted">{t('disk.tree.files_row', { count: r.count, n: fmtInt(r.count) })}</span>
+                      <span class="muted" title={r.shared ? sharedTip(r.shared, r.sharedSize) : undefined}>{t('disk.tree.files_row', { count: r.count, n: fmtInt(r.count) })}</span>
                     {:else}
                       <FsIcon kind="file" size={13} />
                       <span class="ellipsis" title={r.f.name}>{r.f.name}</span>
+                      {#if r.f.online != null}<span class="tag" title={t('disk.tree.online_tip', { size: fmtBytes(r.f.online) })}>{t('disk.tree.online')}</span>{/if}
                     {/if}
                   </div>
                   <div class="pc r" role="gridcell">{fmtBytes(size)}</div>

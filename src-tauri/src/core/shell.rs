@@ -223,7 +223,7 @@ fn hold_all(paths: &[String]) -> Result<Vec<Held>, String> {
     let paths: Vec<String> = paths
         .iter()
         .map(|p| {
-            let n = super::du::normalize_abs(p).unwrap_or_else(|| p.clone());
+            let n = super::du::exact_abs(p).unwrap_or_else(|| p.clone());
             super::du::long_name(n.strip_prefix(r"\\?\").unwrap_or(&n).trim_end_matches('\\'))
         })
         .collect();
@@ -298,6 +298,8 @@ fn op_result(code: i32, aborted: bool) -> Result<bool, String> {
         0x78 | 5 => Err(tr!("shell.err.delete_denied")),
         0x20 => Err(tr!("shell.err.in_use")),
         2 | 3 | 0x7C => Err(tr!("shell.err.not_found")),
+        // DE_PATHTOODEEP, DE_FILENAMETOOLONG, DE_ERROR_MAX
+        0x79 | 0x81 | 0xB7 => Err(tr!("shell.err.too_long")),
         _ => Err(tr!("shell.err.delete_code", code = format!("{code:#x}"))),
     }
 }
@@ -329,9 +331,11 @@ pub fn exists(path: &str) -> bool {
 
 /// CHẮC CHẮN không còn: Windows trả lời "không có" và ổ đĩa vẫn đọc được (rút ổ giữa chừng không phải là đã xoá).
 pub fn gone(path: &str) -> bool {
-    match std::path::Path::new(path).symlink_metadata() {
+    // hỏi đúng tên này: "D:\a " mà hỏi theo cách thường thì Windows trả lời cho "D:\a"
+    let p = super::du::verbatim(path);
+    match p.symlink_metadata() {
         Err(e) if e.raw_os_error() == Some(2) => true,
-        Err(e) if e.raw_os_error() == Some(3) => std::path::Path::new(path).ancestors().last().is_some_and(|root| root.metadata().is_ok()),
+        Err(e) if e.raw_os_error() == Some(3) => p.ancestors().last().is_some_and(|root| root.metadata().is_ok()),
         _ => false,
     }
 }

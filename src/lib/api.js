@@ -139,17 +139,20 @@ export const aiChatsClear = () => call('ai_chats_clear');
 // ---------- Ổ cứng (phân tích dung lượng, xem docs/contract-v2.md "Disk usage") ----------
 // Sự kiện: 'du' (Progress, ~4 lần/giây trong lúc quét và một lần khi xong).
 export const duDrives = () => call('du_drives');
+/** -> Progress, hoặc null khi đã có lần bắt đầu mới hơn / đã đóng trong lúc mở thư mục */
 export const duStart = (root) => call('du_start', { root });
 export const duProgress = () => call('du_progress');
+/** -> [{ node, path, children, more }], hoặc null khi lần quét `scan` không còn */
 export const duChildren = (scan, ids, sort = 'size', desc = true, limit = 500) => call('du_children', { scan, ids, sort, desc, limit });
 export const duFiles = (path, limit = 2000) => call('du_files', { path, limit });
 export const duCancel = () => call('du_cancel');
 export const duClose = () => call('du_close');
-/** Sau thao tác ngoài app đã đổi đĩa (menu Windows): đưa cây quét về đúng với đĩa cho các đường dẫn này -> { inexact: string[] } */
-export const duSyncPaths = (paths) => call('du_sync_paths', { paths });
+/** Đưa cây quét về đúng với đĩa cho các đường dẫn này -> { inexact: string[] }. `budgetS`: đo tối đa bao nhiêu giây (mặc định 8). */
+export const duSyncPaths = (paths, budgetS = null) => call('du_sync_paths', { paths, budget_s: budgetS });
 export const duDelete = (paths, permanent) => call('du_delete', { paths, permanent });
-/** Thông tin các đường dẫn trợ lý đề xuất xoá: [{ path, exists, is_dir, size, files, blocked? }] */
-export const duLookup = (paths) => call('du_lookup', { paths });
+/** Thông tin các đường dẫn sắp xoá: [{ path, exists, is_dir, size, files, blocked?, warn?, cloud? }]. `exact`: đường dẫn của cây quét, giữ
+ *  đúng từng chữ (tên có thể kết thúc bằng khoảng trắng); không có thì là chữ trợ lý viết. */
+export const duLookup = (paths, exact = false) => call('du_lookup', { paths, exact });
 /** Xoá nhiều mục đã chọn (permanent = không qua Thùng rác), trả [{ path, ok, error?, inexact? }] và bỏ chúng khỏi cây quét.
  *  Bị huỷ / bỏ qua ở hộp thoại của Windows -> mục còn đó có error = du.err.cancelled (không hỏi lại từng mục). */
 export const duDeletePaths = (paths, permanent) => call('du_delete_paths', { paths, permanent });

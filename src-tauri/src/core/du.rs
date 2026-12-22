@@ -8,7 +8,9 @@
 //   nên giao diện đọc được cây đang lớn dần bất cứ lúc nào (hiện ngay trong lúc quét).
 // - Chỉ lưu THƯ MỤC trong RAM (nút 56 byte, xem phần "cây"); tệp của một thư mục chỉ được liệt kê khi người
 //   dùng mở mục "[N tệp]" (list_files), nên quét cả ổ hàng trăm nghìn tệp vẫn nhẹ.
-// - Không đi theo junction / symlink (không đếm trùng, không lặp vô hạn) – giống TreeSize.
+// - Không đi theo junction / symlink (không đếm trùng, không lặp vô hạn) – giống TreeSize. Thư mục đám mây (OneDrive, Dropbox…)
+//   cũng mang thuộc tính "reparse" nhưng nội dung nằm ngay tại đó: phân biệt bằng thẻ (`is_cloud`), đếm như thư mục thường;
+//   tệp chỉ có trên mạng tính bằng chỗ nó thật sự chiếm trên đĩa.
 // - Đường dẫn dạng \\?\ để đọc được thư mục sâu > 260 ký tự.
 // - Quét GỐC một ổ NTFS khi có quyền Admin: đọc thẳng MFT (du/mft.rs) – nhanh hơn nhiều lần, ra cùng loại cây;
 //   không dùng được thì tự quay về cách liệt kê ở trên.
@@ -46,6 +48,10 @@ const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const ERROR_NO_MORE_FILES: u32 = 18;
 const ATTR_DIRECTORY: u32 = 0x10;
 const ATTR_REPARSE: u32 = 0x400;
+/// Mục chỉ có trên mạng: mở nó là Windows tải về (chỉ có nghĩa này trong kết quả liệt kê thư mục).
+const ATTR_RECALL_ON_OPEN: u32 = 0x4_0000;
+/// Dữ liệu của tệp chưa nằm (hết) trên máy.
+const ATTR_RECALL_ON_DATA: u32 = 0x40_0000;
 const SEM_FAILCRITICALERRORS: u32 = 0x1;
 const NONE: u32 = u32::MAX;
 pub(crate) const BUF_U64: usize = 64 * 1024 / 8;
@@ -84,11 +90,61 @@ fn join_w(base: &[u16], name: &[u16]) -> Vec<u16> {
     v
 }
 
+/// Thẻ reparse của Cloud Files API (IO_REPARSE_TAG_CLOUD, CLOUD_1 … CLOUD_F): OneDrive, Dropbox, iCloud…
+fn is_cloud(tag: u32) -> bool {
+    tag & !0xF000 == 0x9000_001A
+}
+
+/// Tệp mà dữ liệu (gần như) chỉ có trên mạng: có cờ của Windows, hoặc là tệp đám mây chiếm ít chỗ hơn hẳn kích thước.
+fn online_only(size: u64, alloc: u64, attrs: u32, tag: u32) -> bool {
+    attrs & ATTR_RECALL_ON_DATA != 0 || (is_cloud(tag) && size > 4096 && alloc < size / 2)
+}
+
+/// Kích thước cộng vào cây: tệp chỉ có trên mạng tính bằng chỗ nó chiếm, nếu không tổng của ổ có thể lớn hơn cả ổ.
+fn counted(size: u64, alloc: u64, attrs: u32, tag: u32) -> u64 {
+    if online_only(size, alloc, attrs, tag) { size.min(alloc) } else { size }
+}
+
+/// Trong lúc còn giữ: luồng này thấy đúng thẻ và cờ của tệp đám mây (Windows che chúng với chương trình thường). Hàm có từ
+/// Windows 10 1709; không có thì liệt kê như cũ.
+struct Placeholders(Option<i8>);
+
+type ModeFn = unsafe extern "system" fn(i8) -> i8;
+
+impl Placeholders {
+    const EXPOSE: i8 = 2;
+
+    fn set() -> Option<ModeFn> {
+        use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        static F: std::sync::OnceLock<Option<ModeFn>> = std::sync::OnceLock::new();
+        *F.get_or_init(|| unsafe {
+            let ntdll = GetModuleHandleW(windows::core::w!("ntdll.dll")).ok()?;
+            let f = GetProcAddress(ntdll, windows::core::s!("RtlSetThreadPlaceholderCompatibilityMode"))?;
+            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, ModeFn>(f))
+        })
+    }
+
+    fn show() -> Self {
+        // số âm = lỗi, không đổi gì
+        Placeholders(Self::set().map(|f| unsafe { f(Self::EXPOSE) }).filter(|&old| old >= 0))
+    }
+}
+
+impl Drop for Placeholders {
+    fn drop(&mut self) {
+        if let (Some(old), Some(f)) = (self.0, Self::set()) {
+            unsafe { f(old) };
+        }
+    }
+}
+
 pub(crate) struct Entry<'a> {
     pub name: &'a [u16],
     pub size: u64,
     pub alloc: u64,
     pub attrs: u32,
+    /// thẻ reparse, 0 = không có
+    pub tag: u32,
     /// lần sửa cuối, ms Unix
     pub mtime: i64,
     /// lúc được tạo trên ổ này, ms Unix
@@ -99,6 +155,22 @@ impl Entry<'_> {
     /// Lần sau cùng giữa lúc tạo và lúc sửa: tệp vừa giải nén mang ngày sửa cũ của gói nén.
     pub fn touched(&self) -> i64 {
         self.mtime.max(self.ctime)
+    }
+    fn counted(&self) -> u64 {
+        counted(self.size, self.alloc, self.attrs, self.tag)
+    }
+    /// Cờ của nút cho thư mục này. Junction do bộ cài Windows tạo được liệt kê với thẻ 0: vẫn là liên kết.
+    fn dir_flags(&self) -> u8 {
+        let cloud = is_cloud(self.tag);
+        if self.attrs & ATTR_REPARSE != 0 && !cloud {
+            F_LINK
+        } else {
+            match (cloud, self.attrs & ATTR_RECALL_ON_OPEN != 0) {
+                (true, true) => F_CLOUD | F_ONLINE,
+                (true, false) => F_CLOUD,
+                _ => 0,
+            }
+        }
     }
 }
 
@@ -145,11 +217,14 @@ pub(crate) unsafe fn list_handle(h: *mut c_void, buf: &mut [u64], mut f: impl Fn
                 let name = std::slice::from_raw_parts(p.add(68) as *const u16, name_len);
                 let dot = name == [b'.' as u16] || name == [b'.' as u16, b'.' as u16];
                 if !dot {
+                    let attrs = rd_u32(56);
                     f(&Entry {
                         name,
                         size: rd_i64(40).max(0) as u64,
                         alloc: rd_i64(48).max(0) as u64,
-                        attrs: rd_u32(56),
+                        attrs,
+                        // ô EaSize mang thẻ reparse khi mục có thuộc tính reparse
+                        tag: if attrs & ATTR_REPARSE != 0 { rd_u32(64) } else { 0 },
                         mtime: ft_ms(rd_i64(24)),
                         ctime: ft_ms(rd_i64(8)),
                     });
@@ -184,6 +259,12 @@ const F_LINK: u8 = 2;
 const F_REMOVED: u8 = 4;
 /// các tệp TRỰC TIẾP của thư mục đã được liệt kê và cộng vào cây (thư mục con có thể còn đang quét)
 const F_LISTED: u8 = 8;
+/// thư mục đám mây (OneDrive…)
+const F_CLOUD: u8 = 16;
+/// thư mục chỉ có trên mạng: không vào, vì liệt kê nó là bắt Windows tải về
+const F_ONLINE: u8 = 32;
+/// thư mục không được đi vào
+const F_CLOSED: u8 = F_LINK | F_ONLINE;
 
 #[derive(Clone, Copy)]
 struct Dir {
@@ -209,6 +290,17 @@ struct Tree {
     chunks: Vec<Vec<Dir>>,
     names: Vec<Vec<u8>>,
     len: u32,
+    /// cây đọc từ MFT: mỗi tệp chỉ được tính một lần, ở thư mục của tên đầu tiên
+    mft: bool,
+    /// (chỉ cây đọc từ MFT) thư mục chứa tên khác của tệp đã tính ở nơi khác (hard link) -> phần không cộng vào thư mục này
+    shared: std::collections::HashMap<u32, Shared>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Shared {
+    files: u32,
+    size: u64,
+    alloc: u64,
 }
 
 struct Own {
@@ -246,7 +338,7 @@ impl Tree {
         let pos = (d.name_off as usize) & (NAME_CHUNK - 1);
         std::str::from_utf8(&self.names[ci][pos..pos + d.name_len as usize]).unwrap_or("?")
     }
-    fn add(&mut self, parent: u32, name: &str, mtime: u32, link: bool) -> u32 {
+    fn add(&mut self, parent: u32, name: &str, mtime: u32, flags: u8) -> u32 {
         let (name_off, name_len) = self.push_name(name);
         if self.chunks.last().is_none_or(|c| c.len() == CHUNK) {
             self.chunks.push(Vec::with_capacity(CHUNK));
@@ -262,11 +354,11 @@ impl Tree {
             next,
             files: 0,
             dirs: 0,
-            left: u32::from(!link),
+            left: u32::from(flags & F_CLOSED == 0),
             mtime,
             name_off,
             name_len,
-            flags: if link { F_LINK } else { 0 },
+            flags,
         });
         if parent != NONE {
             self.get_mut(parent).first = id;
@@ -374,7 +466,7 @@ impl Tree {
     }
     /// Đường dẫn -> id (gốc của cây là `root`).
     fn find(&self, root: &str, path: &str) -> Option<u32> {
-        let norm = |p: &str| p.trim().trim_matches('"').replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        let norm = |p: &str| p.trim_matches('"').replace('/', "\\").trim_end_matches('\\').to_lowercase();
         let (root_n, path_n) = (norm(root), norm(path));
         let rest = path_n.strip_prefix(&root_n)?;
         if !rest.is_empty() && !rest.starts_with('\\') {
@@ -454,7 +546,12 @@ pub struct Scan {
     tree: Mutex<Tree>,
     queue: Mutex<Queue>,
     wake: Condvar,
+    /// ngừng quét: người dùng bấm Dừng, hoặc lần quét bị đóng / thay
     cancel: AtomicBool,
+    /// đã đóng hoặc bị lần quét khác thay: không đo lại gì nữa (lần quét bị dừng giữa chừng thì vẫn đo lại được)
+    closed: AtomicBool,
+    /// tăng mỗi khi người dùng bấm Dừng: lần đo lại đang chạy thì thôi
+    stops: AtomicU64,
     done: AtomicBool,
     started: Instant,
     elapsed_ms: AtomicU64,
@@ -512,8 +609,31 @@ pub struct NodeOut {
     pub denied: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub link: bool,
+    /// gốc của một thư mục đám mây (OneDrive…): các thư mục con không nhắc lại
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cloud: bool,
+    /// thư mục chỉ có trên mạng, không đo
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub online: bool,
+    /// tệp nằm ở đây nhưng đã tính ở thư mục khác (hard link; chỉ khi quét cả ổ), không có trong `own_*`
+    #[serde(skip_serializing_if = "is_zero")]
+    pub shared_files: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub shared_size: u64,
     /// số thư mục con trực tiếp
     pub kids: u32,
+}
+
+fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// Sự kiện `du` sau khi đo lại ở nền: các đường dẫn có thể đã đổi (danh sách tệp mà giao diện đang giữ của chúng đã cũ).
+#[derive(Serialize, Clone)]
+pub struct Changed {
+    #[serde(flatten)]
+    pub progress: Progress,
+    pub changed: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -531,6 +651,9 @@ pub struct FileOut {
     pub size: u64,
     pub alloc: u64,
     pub mtime: i64,
+    /// tệp chỉ có trên mạng: kích thước đầy đủ (`size` = phần đang chiếm trên máy)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub online: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -556,6 +679,37 @@ pub enum SyncResult {
 /// Đo lại một nhánh tối đa bấy lâu; quá hạn thì giữ số cũ và báo `Stale` (không bao giờ quét lại cả ổ).
 pub const SYNC_BUDGET: Duration = Duration::from_secs(8);
 
+/// Những gì app vừa xoá / dọn. MFT đọc thẳng từ đĩa nên bản đọc có thể vẫn còn các mục này: đọc xong thì xét lại chúng.
+static RECENT: Mutex<Vec<(Instant, String)>> = Mutex::new(Vec::new());
+const RECENT_KEEP: Duration = Duration::from_secs(300);
+/// xoá trước lúc bắt đầu đọc chừng này thì NTFS có thể chưa ghi xuống đĩa
+const RECENT_BEFORE: Duration = Duration::from_secs(15);
+
+/// Ghi nhớ các mục vừa xoá. Phải gọi TRƯỚC khi đồng bộ cây: `Scan::settle` đọc danh sách này sau khi đã đặt cây mới, nên một mục
+/// hoặc được xét ở đó, hoặc được đồng bộ thẳng vào cây mới.
+pub fn note_deleted<'a>(paths: impl IntoIterator<Item = &'a String>) {
+    let now = Instant::now();
+    let mut v = lock(&RECENT);
+    v.retain(|(t, _)| now.duration_since(*t) < RECENT_KEEP);
+    v.extend(paths.into_iter().map(|p| (now, p.clone())));
+    let extra = v.len().saturating_sub(4096);
+    v.drain(..extra);
+}
+
+/// `Z:\x` -> `\\máy\thư mục\x` khi phiên này không thấy ổ Z: nhưng nó là ổ mạng đã gắn của người dùng.
+fn saved_drive_path(root: &str, visible: u32, saved: &[(char, String)]) -> Option<String> {
+    let b = root.as_bytes();
+    if b.len() < 2 || b[1] != b':' || !b[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let letter = b[0].to_ascii_uppercase();
+    if visible & (1 << (letter - b'A')) != 0 {
+        return None;
+    }
+    let remote = &saved.iter().find(|(c, _)| *c == char::from(letter))?.1;
+    Some(format!("{}{}", remote.trim_end_matches('\\'), root[2..].trim_end_matches('\\')))
+}
+
 impl Scan {
     /// Bắt đầu quét `root` ở nền; trả về ngay.
     pub fn start(id: u64, root: &str) -> Result<Arc<Scan>, String> {
@@ -564,12 +718,16 @@ impl Scan {
 
     /// `mft = false`: luôn liệt kê từng thư mục (để so sánh trong test).
     fn start_opts(id: u64, root: &str, mft: bool) -> Result<Arc<Scan>, String> {
-        let mut root = root.trim().trim_matches('"').replace('/', "\\");
+        // không cắt khoảng trắng: tên thư mục có thể kết thúc bằng khoảng trắng (chữ gõ tay thì nơi nhận đã cắt)
+        let mut root = root.trim_matches('"').replace('/', "\\");
         if root.len() == 2 && root.ends_with(':') {
             root.push('\\');
         }
         if root.len() > 3 && root.ends_with('\\') {
             root.pop();
+        }
+        if let Some(r) = saved_drive_path(&root, unsafe { GetLogicalDrives() }, &super::util::saved_network_drives()) {
+            root = r;
         }
         let wroot = long_path(&root);
         let mut probe = wroot.clone();
@@ -581,15 +739,28 @@ impl Scan {
                 return Err(err_text(e));
             }
         }
+        let scan = Arc::new(Self::idle(id, root, mft, vec![Job { id: 0, path: wroot }]));
+        let s = scan.clone();
+        std::thread::Builder::new()
+            .name("du-scan".into())
+            .spawn(move || s.run())
+            .map_err(|e| tr!("du.err.thread", e = e))?;
+        Ok(scan)
+    }
+
+    /// Lần quét chưa chạy: cây chỉ có nút gốc.
+    fn idle(id: u64, root: String, mft: bool, jobs: Vec<Job>) -> Scan {
         let mut tree = Tree::default();
-        tree.add(NONE, &root, 0, false);
-        let scan = Arc::new(Scan {
+        tree.add(NONE, &root, 0, 0);
+        Scan {
             id,
             root,
             tree: Mutex::new(tree),
-            queue: Mutex::new(Queue { jobs: vec![Job { id: 0, path: wroot }], busy: 0 }),
+            queue: Mutex::new(Queue { jobs, busy: 0 }),
             wake: Condvar::new(),
             cancel: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            stops: AtomicU64::new(0),
             done: AtomicBool::new(false),
             started: Instant::now(),
             elapsed_ms: AtomicU64::new(0),
@@ -600,13 +771,23 @@ impl Scan {
             mft,
             mft_total: AtomicU64::new(0),
             mft_done: AtomicU64::new(0),
-        });
-        let s = scan.clone();
-        std::thread::Builder::new()
-            .name("du-scan".into())
-            .spawn(move || s.run())
-            .map_err(|e| tr!("du.err.thread", e = e))?;
-        Ok(scan)
+        }
+    }
+
+    /// Cây vừa dựng từ MFT có thể còn những mục bị xoá ngay trước hoặc trong lúc đọc: xét lại từng mục, tổng ≤ 3 s.
+    fn settle(&self) {
+        let end = Instant::now() + Duration::from_secs(3);
+        let since = self.started.checked_sub(RECENT_BEFORE).unwrap_or(self.started);
+        let mut paths: Vec<String> = lock(&RECENT).iter().filter(|(t, p)| *t >= since && self.covers(p)).map(|x| x.1.clone()).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        for p in paths {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.closed.load(Ordering::Relaxed) {
+                break;
+            }
+            self.sync_path(&p, left);
+        }
     }
 
     fn run(self: Arc<Self>) {
@@ -622,6 +803,7 @@ impl Scan {
                     self.dirs.store(u64::from(r.dirs) + 1, Ordering::Relaxed);
                     self.bytes.store(r.size, Ordering::Relaxed);
                     *lock(&self.tree) = tree;
+                    self.settle();
                     self.elapsed_ms.store(self.started.elapsed().as_millis() as u64, Ordering::Relaxed);
                     self.done.store(true, Ordering::Release);
                     return;
@@ -672,10 +854,11 @@ impl Scan {
         unsafe {
             SetThreadErrorMode(SEM_FAILCRITICALERRORS, std::ptr::null_mut());
         }
+        let _cloud = Placeholders::show();
         let mut buf = vec![0u64; BUF_U64];
         // thư mục con của thư mục đang liệt kê: tên nằm liền trong một bộ đệm dùng lại (không cấp phát mỗi tên)
         let mut sub_names: Vec<u16> = Vec::new();
-        let mut subs: Vec<(usize, usize, i64, bool)> = Vec::new();
+        let mut subs: Vec<(usize, usize, i64, u8)> = Vec::new();
         let mut name = String::new();
         while let Some(job) = self.take() {
             let mut path = job.path;
@@ -685,11 +868,11 @@ impl Scan {
             let (mut nf, mut sz, mut al) = (0u32, 0u64, 0u64);
             let res = list_dir(&path, &mut buf, |e| {
                 if e.attrs & ATTR_DIRECTORY != 0 {
-                    subs.push((sub_names.len(), e.name.len(), e.mtime, e.attrs & ATTR_REPARSE != 0));
+                    subs.push((sub_names.len(), e.name.len(), e.mtime, e.dir_flags()));
                     sub_names.extend_from_slice(e.name);
                 } else {
                     nf += 1;
-                    sz += e.size;
+                    sz += e.counted();
                     al += e.alloc;
                 }
             });
@@ -712,12 +895,12 @@ impl Scan {
                     }
                     t.bubble(id, sz, al, nf, subs.len() as u32, false);
                     t.get_mut(id).flags |= F_LISTED;
-                    for &(start, len, mtime, link) in &subs {
+                    for &(start, len, mtime, flags) in &subs {
                         let w = &sub_names[start..start + len];
                         name.clear();
                         name.extend(char::decode_utf16(w.iter().copied()).map(|r| r.unwrap_or('\u{FFFD}')));
-                        let cid = t.add(id, &name, secs(mtime), link);
-                        if !link {
+                        let cid = t.add(id, &name, secs(mtime), flags);
+                        if flags & F_CLOSED == 0 {
                             t.get_mut(id).left += 1;
                             jobs.push(Job { id: cid, path: join_w(&path, w) });
                         }
@@ -746,6 +929,25 @@ impl Scan {
         self.wake.notify_all();
     }
 
+    /// Nút Dừng: ngừng quét, hoặc ngừng lần đo lại đang chạy. Kết quả vẫn dùng tiếp được.
+    pub fn stop(&self) {
+        self.stops.fetch_add(1, Ordering::Relaxed);
+        if !self.is_done() {
+            self.cancel();
+        }
+    }
+
+    /// Lần quét bị đóng hoặc bị thay: ngừng mọi việc đang làm trên cây này.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+        self.cancel();
+    }
+
+    /// Đã dừng giữa chừng: các thư mục chưa đo xong sẽ không bao giờ tự xong.
+    fn stopped(&self) -> bool {
+        self.is_done() && self.cancel.load(Ordering::Relaxed)
+    }
+
     pub fn is_done(&self) -> bool {
         self.done.load(Ordering::Acquire)
     }
@@ -769,6 +971,8 @@ impl Scan {
     fn out(t: &Tree, id: u32) -> NodeOut {
         let d = t.get(id);
         let own = t.own(id);
+        let shared = t.shared.get(&id).copied().unwrap_or_default();
+        let cloud = |id: u32| id != NONE && t.get(id).flags & F_CLOUD != 0;
         NodeOut {
             id,
             name: t.name(id).to_owned(),
@@ -783,6 +987,10 @@ impl Scan {
             done: d.left == 0,
             denied: d.flags & F_DENIED != 0,
             link: d.flags & F_LINK != 0,
+            cloud: cloud(id) && !cloud(d.parent),
+            online: d.flags & F_ONLINE != 0,
+            shared_files: shared.files,
+            shared_size: shared.size,
             kids: own.kids,
         }
     }
@@ -897,21 +1105,23 @@ impl Scan {
             }
             let d = t.get(id);
             if d.flags & F_LISTED == 0 {
-                return SyncResult::Busy;
+                // lần quét đã dừng: tệp ở đây chưa từng được cộng vào cây, không có gì để trừ
+                return if self.stopped() { SyncResult::Updated } else { SyncResult::Busy };
             }
-            if d.flags & (F_LINK | F_DENIED) != 0 {
+            if d.flags & (F_CLOSED | F_DENIED) != 0 {
                 return SyncResult::Stale;
             }
             t.path(id)
         };
         let mut p = long_path(&path);
         p.push(0);
+        let _cloud = Placeholders::show();
         let mut buf = vec![0u64; BUF_U64];
         let (mut nf, mut sz, mut al) = (0u32, 0u64, 0u64);
         let res = list_dir(&p, &mut buf, |e| {
             if e.attrs & ATTR_DIRECTORY == 0 {
                 nf += 1;
-                sz += e.size;
+                sz += e.counted();
                 al += e.alloc;
             }
         });
@@ -921,6 +1131,10 @@ impl Scan {
         let mut t = lock(&self.tree);
         if !t.valid(id) {
             return SyncResult::Gone;
+        }
+        // liệt kê thì thấy cả những tệp đã tính ở thư mục khác
+        if let Some(x) = t.shared.get(&id) {
+            (nf, sz, al) = (nf.saturating_sub(x.files), sz.saturating_sub(x.size), al.saturating_sub(x.alloc));
         }
         let own = t.own(id);
         let (ds, da, df) = (sz as i64 - own.size as i64, al as i64 - own.alloc as i64, i64::from(nf) - i64::from(own.files));
@@ -939,6 +1153,7 @@ impl Scan {
     /// bộ nhớ của cây không tăng (cây phụ bị bỏ ngay), và id của các nút còn lại giữ nguyên (giao diện không mất mở/đóng).
     pub fn sync_dir(&self, id: u32, budget: Duration) -> SyncResult {
         let t0 = Instant::now();
+        let stops = self.stops.load(Ordering::Relaxed);
         let (path, d) = {
             let t = lock(&self.tree);
             if id >= t.len || t.detached(id) {
@@ -946,7 +1161,7 @@ impl Scan {
             }
             (t.path(id), *t.get(id))
         };
-        match std::fs::symlink_metadata(&path) {
+        match std::fs::symlink_metadata(verbatim(&path)) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // đã biến mất hẳn (nút gốc của lần quét thì không gỡ được: giao diện đóng lần quét)
@@ -958,15 +1173,15 @@ impl Scan {
             }
             Err(_) => return SyncResult::Stale,
         }
-        if d.flags & F_LINK != 0 {
-            return SyncResult::Updated; // không đi theo liên kết: không có gì để đo
+        if d.flags & F_CLOSED != 0 {
+            return SyncResult::Updated; // không đi vào liên kết, thư mục chỉ có trên mạng: không có gì để đo
         }
-        if d.left > 0 {
+        if d.left > 0 && !self.stopped() {
             return SyncResult::Busy; // lần quét còn đang chạy ở nhánh này, nó sẽ đọc trạng thái mới nhất
         }
         let Ok(sub) = Scan::start(0, &path) else { return SyncResult::Stale };
         while !sub.is_done() {
-            if t0.elapsed() > budget || self.cancel.load(Ordering::Relaxed) {
+            if t0.elapsed() > budget || self.closed.load(Ordering::Relaxed) || self.stops.load(Ordering::Relaxed) != stops {
                 sub.cancel();
                 return SyncResult::Stale; // quá lớn: giữ số cũ, giao diện báo "có thể cũ"
             }
@@ -978,10 +1193,9 @@ impl Scan {
             return SyncResult::Gone;
         }
         let old = *t.get(id);
-        if old.left > 0 {
+        if old.left > 0 && !self.stopped() {
             return SyncResult::Busy;
         }
-        let new = *st.get(0);
         // Cây phụ chỉ được thay số cũ khi đọc ĐƯỢC mọi nơi mà cây cũ đọc được: thư mục không đọc được (lỗi / thiếu quyền) mà
         // cây cũ chưa đánh dấu `denied` nghĩa là số mới thiếu -> giữ số cũ, báo Stale (không ghi đè bằng số thấp hơn).
         let mut check = vec![(id, 0u32)];
@@ -992,14 +1206,20 @@ impl Scan {
             }
             check.extend(matched);
         }
+        let mut fix = Vec::new();
         let mut stack = vec![(id, 0u32)];
         while let Some((m, sn)) = stack.pop() {
             let sd = *st.get(sn);
+            if let Some(x) = t.shared.get(&m) {
+                let own = st.own(sn);
+                fix.push((m, Shared { files: x.files.min(own.files), size: x.size.min(own.size), alloc: x.alloc.min(own.alloc) }));
+            }
             {
                 let n = t.get_mut(m);
                 (n.size, n.alloc, n.files, n.dirs, n.left) = (sd.size, sd.alloc, sd.files, sd.dirs, 0);
-                const KEEP: u8 = F_DENIED | F_LISTED | F_LINK;
-                n.flags = (n.flags & !KEEP) | (sd.flags & KEEP);
+                // gốc của cây phụ không biết mình có phải thư mục đám mây không
+                let keep = F_DENIED | F_LISTED | F_LINK | if m == id { 0 } else { F_CLOUD | F_ONLINE };
+                n.flags = (n.flags & !keep) | (sd.flags & keep);
                 if m != id {
                     n.mtime = sd.mtime;
                 }
@@ -1020,11 +1240,28 @@ impl Scan {
             }
             for sc in fresh {
                 let c = *st.get(sc);
-                let nid = t.add(m, st.name(sc), c.mtime, c.flags & F_LINK != 0);
+                let nid = t.add(m, st.name(sc), c.mtime, c.flags & (F_CLOSED | F_CLOUD));
                 stack.push((nid, sc));
             }
             stack.extend(matched);
         }
+        // tệp đã tính ở thư mục khác (hard link): cây phụ đếm mọi tên nên phải bớt lại
+        for (m, x) in fix {
+            t.shared.insert(m, x);
+            let mut cur = m;
+            loop {
+                let n = t.get_mut(cur);
+                (n.size, n.alloc, n.files) = (n.size.saturating_sub(x.size), n.alloc.saturating_sub(x.alloc), n.files.saturating_sub(x.files));
+                if cur == id {
+                    break;
+                }
+                cur = n.parent;
+            }
+        }
+        if old.left > 0 {
+            t.finish(old.parent); // lần quét đã dừng: nhánh này giờ mới xong
+        }
+        let new = *t.get(id);
         // phần chênh của cả nhánh lên các thư mục cha (số của chính `id` đã đặt tuyệt đối ở trên)
         let (ds, da) = (new.size as i64 - old.size as i64, new.alloc as i64 - old.alloc as i64);
         let (df, dd) = (i64::from(new.files) - i64::from(old.files), i64::from(new.dirs) - i64::from(old.dirs));
@@ -1083,7 +1320,8 @@ impl Scan {
             for _ in 0..15 {
                 let Some((size, id)) = heap.pop() else { break };
                 let d = t.get(id);
-                let _ = writeln!(s, "{} {} ({} tệp)", sz(size), t.path(id), num(u64::from(d.files)));
+                let cloud = if d.flags & F_CLOUD != 0 { " [đồng bộ đám mây: xoá ở đây là xoá cả trên mạng]" } else { "" };
+                let _ = writeln!(s, "{} {} ({} tệp){cloud}", sz(size), t.path(id), num(u64::from(d.files)));
                 heap.extend(t.kids(id).map(|c| (t.get(c).size, c)).filter(|x| x.0 >= min));
             }
 
@@ -1093,7 +1331,8 @@ impl Scan {
             while let Some(id) = stack.pop() {
                 for c in t.kids(id) {
                     let d = t.get(c);
-                    if d.size < JUNK_MIN || d.flags & F_LINK != 0 {
+                    // xoá trong thư mục đám mây là xoá cả bản trên mạng: không gợi ý
+                    if d.size < JUNK_MIN || d.flags & (F_CLOSED | F_CLOUD) != 0 {
                         continue;
                     }
                     match JUNK.iter().find(|(comps, _)| t.ends_with(c, comps)) {
@@ -1277,10 +1516,15 @@ pub(crate) fn free_space(path: &str) -> (u64, u64) {
     }
 }
 
-/// Đường dẫn tuyệt đối đã chuẩn hoá (\ thay /, bỏ ngoặc kép và \ cuối), None nếu không phải đường dẫn tuyệt đối
-/// (không bao giờ xoá theo đường dẫn tương đối – sẽ tính từ thư mục hiện hành của app).
+/// Đường dẫn do người dùng gõ, trợ lý AI viết hoặc đọc từ registry: bỏ khoảng trắng và ngoặc kép ở hai đầu rồi như `exact_abs`.
 pub fn normalize_abs(p: &str) -> Option<String> {
-    let mut s = p.trim().trim_matches('"').trim().replace('/', "\\");
+    exact_abs(p.trim().trim_matches('"').trim())
+}
+
+/// Đường dẫn tuyệt đối đã chuẩn hoá (\ thay /, bỏ \ cuối), None nếu không phải đường dẫn tuyệt đối (không bao giờ xoá theo đường
+/// dẫn tương đối – sẽ tính từ thư mục hiện hành của app). Giữ nguyên khoảng trắng: `D:\a ` và `D:\a` là hai thư mục khác nhau.
+pub fn exact_abs(p: &str) -> Option<String> {
+    let mut s = p.replace('/', "\\");
     while s.len() > 3 && s.ends_with('\\') {
         s.pop();
     }
@@ -1288,6 +1532,49 @@ pub fn normalize_abs(p: &str) -> Option<String> {
     let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\';
     let unc = s.starts_with(r"\\") && s.len() > 2;
     (drive || unc).then_some(s)
+}
+
+/// Tên mà Windows Shell và các hàm tệp thông thường hiểu thành mục KHÁC: phần đường dẫn kết thúc bằng dấu chấm hoặc khoảng trắng (bị
+/// cắt đi), tên thiết bị (CON, NUL, COM1…), hoặc tên có ký tự không đọc được (đã bị thay bằng U+FFFD). Mục như vậy có trên ổ dùng
+/// chung với WSL, Git, NAS, máy Mac. App xem được nhưng không xoá, vì sẽ xoá nhầm mục nằm cạnh.
+pub fn odd_name(path: &str) -> bool {
+    let p = path.strip_prefix(r"\\?\").or_else(|| path.strip_prefix(r"\\.\")).unwrap_or(path);
+    p.split(['\\', '/']).filter(|c| !c.is_empty()).any(|c| {
+        let stem = c.split('.').next().unwrap_or(c).trim_end();
+        let dev = |n: &str| stem.eq_ignore_ascii_case(n);
+        let port = |n: &str| stem.len() == 4 && stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(n)) && stem.as_bytes()[3].is_ascii_digit();
+        c.ends_with(['.', ' ']) || c.contains('\u{FFFD}') || dev("con") || dev("prn") || dev("aux") || dev("nul") || port("com") || port("lpt")
+    })
+}
+
+/// Đường dẫn dạng \\?\: hỏi đúng tên đã cho, kể cả tên dài hoặc kết thúc bằng dấu chấm / khoảng trắng.
+pub(crate) fn verbatim(path: &str) -> std::path::PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    std::ffi::OsString::from_wide(&long_path(path)).into()
+}
+
+/// Thư mục gốc mà OneDrive, Dropbox, iCloud… đang đồng bộ trên máy này (chữ thường, không \ cuối). Đọc lại mỗi lần: có thể vừa đăng nhập.
+pub fn cloud_roots() -> Vec<String> {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    let mut v: Vec<String> = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    let all = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager", KEY_READ);
+    if let Ok(all) = all {
+        for name in all.enum_keys().filter_map(Result::ok) {
+            // mỗi giá trị: SID của tài khoản -> thư mục
+            let Ok(k) = all.open_subkey_with_flags(format!(r"{name}\UserSyncRoots"), KEY_READ) else { continue };
+            v.extend(super::util::reg_values(&k).iter().filter_map(|(_, x)| winreg::types::FromRegValue::from_reg_value(x).ok()));
+        }
+    }
+    let mut v: Vec<String> = v.iter().filter_map(|p| normalize_abs(p)).map(|p| p.to_lowercase()).filter(|p| p.len() > 3).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Nằm trong một thư mục đám mây (hoặc chính là nó).
+pub fn in_cloud(path: &str, roots: &[String]) -> bool {
+    let l = path.to_lowercase();
+    roots.iter().any(|r| l.strip_prefix(r.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\')))
 }
 
 /// Kích thước của một mục lấy TRƯỚC khi xoá, để trừ đúng khỏi cây quét.
@@ -1298,6 +1585,8 @@ pub struct EntryInfo {
     pub size: u64,
     /// AllocationSize (cùng nghĩa với "Dung lượng trên đĩa"; làm tròn theo cụm, tệp nén / thưa thì khác `size`)
     pub alloc: u64,
+    /// số tên của tệp (hard link)
+    pub links: u32,
 }
 
 /// Thông tin mục `path` (không đi theo liên kết). None nếu không có.
@@ -1313,12 +1602,12 @@ pub fn entry_info(path: &str) -> Option<EntryInfo> {
             CloseHandle(h);
             if ok {
                 let is_dir = (buf[2] >> 40) & 0xff != 0;
-                return Some(EntryInfo { is_dir, size: (buf[1] as i64).max(0) as u64, alloc: (buf[0] as i64).max(0) as u64 });
+                return Some(EntryInfo { is_dir, size: (buf[1] as i64).max(0) as u64, alloc: (buf[0] as i64).max(0) as u64, links: buf[2] as u32 });
             }
         }
     }
-    let m = std::fs::symlink_metadata(path).ok()?;
-    Some(EntryInfo { is_dir: m.is_dir(), size: m.len(), alloc: m.len() })
+    let m = std::fs::symlink_metadata(verbatim(path)).ok()?;
+    Some(EntryInfo { is_dir: m.is_dir(), size: m.len(), alloc: m.len(), links: 1 })
 }
 
 /// Thư mục chứa `p` ("C:\a.txt" -> "C:\", "C:\a\b" -> "C:\a").
@@ -1336,6 +1625,10 @@ impl Scan {
     /// None = đường dẫn nằm ngoài lần quét này, hoặc không có gì để cập nhật (tệp còn nguyên, gốc lần quét).
     /// `Stale` / `Busy` = số liệu có thể chưa chính xác (xem `SyncResult`).
     pub fn after_delete(&self, path: &str, before: &EntryInfo) -> Option<SyncResult> {
+        // tệp còn tên khác: xoá một tên không giải phóng gì, và cây đọc từ MFT chỉ tính tệp đó một lần
+        if !before.is_dir && before.links > 1 && lock(&self.tree).mft {
+            return None;
+        }
         self.sync_path_as(path, before.is_dir, SYNC_BUDGET)
     }
 
@@ -1352,7 +1645,7 @@ impl Scan {
     }
 
     fn sync_path_as(&self, path: &str, is_dir: bool, budget: Duration) -> Option<SyncResult> {
-        let exists = || std::fs::symlink_metadata(path).is_ok();
+        let exists = || std::fs::symlink_metadata(verbatim(path)).is_ok();
         if is_dir {
             let id = self.find(path)?;
             if id == 0 {
@@ -1374,11 +1667,13 @@ impl Scan {
 pub fn list_files(dir: &str, limit: usize) -> Result<FilesOut, String> {
     let mut p = long_path(dir);
     p.push(0);
+    let _cloud = Placeholders::show();
     let mut buf = vec![0u64; BUF_U64];
     let mut items = Vec::new();
     list_dir(&p, &mut buf, |e| {
         if e.attrs & ATTR_DIRECTORY == 0 {
-            items.push(FileOut { name: String::from_utf16_lossy(e.name), size: e.size, alloc: e.alloc, mtime: e.mtime });
+            let online = online_only(e.size, e.alloc, e.attrs, e.tag).then_some(e.size);
+            items.push(FileOut { name: String::from_utf16_lossy(e.name), size: e.counted(), alloc: e.alloc, mtime: e.mtime, online });
         }
     })
     .map_err(err_text)?;
@@ -1407,6 +1702,9 @@ pub struct Drive {
     pub free: u64,
     /// ổ có sẵn (có đĩa trong ổ, đọc được)
     pub ready: bool,
+    /// ổ mạng đã gắn: \\máy\thư mục
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
 }
 
 /// Danh sách ổ. Mỗi ổ được hỏi trên một luồng riêng với hạn 1,5 s: ổ mạng mất kết nối / ổ quang
@@ -1416,18 +1714,22 @@ pub fn drives() -> Vec<Drive> {
     use std::time::Duration;
     let mask = unsafe { GetLogicalDrives() };
     let (tx, rx) = mpsc::channel();
+    let saved = super::util::saved_network_drives();
+    let remote_of = |c: char| saved.iter().find(|x| x.0 == c).map(|x| x.1.clone());
     let mut pending: Vec<Drive> = Vec::new();
     let mut got_network = Vec::new();
     for i in 0..26u32 {
-        if mask & (1 << i) == 0 {
+        let letter = char::from(b'A' + i as u8);
+        // ổ mạng của người dùng mà phiên này không thấy (cửa sổ quyền Admin): vẫn liệt kê, quét qua \\máy\thư mục
+        let hidden = mask & (1 << i) == 0;
+        if hidden && remote_of(letter).is_none() {
             continue;
         }
-        let letter = char::from(b'A' + i as u8);
         let root = format!("{letter}:\\");
-        pending.push(Drive { root: root.clone(), letter: format!("{letter}:"), label: String::new(), fs: String::new(), kind: "fixed", total: 0, free: 0, ready: false });
+        pending.push(Drive { root: root.clone(), letter: format!("{letter}:"), label: String::new(), fs: String::new(), kind: "fixed", total: 0, free: 0, ready: false, remote: remote_of(letter) });
         // ổ mạng: nhận ra qua bảng tên thiết bị cục bộ (không chạm mạng) rồi bỏ qua, vì chỉ cần
         // hỏi loại ổ của một ổ mạng mất kết nối cũng có thể treo hàng chục giây.
-        if super::util::drive_is_network(letter) == Some(true) {
+        if hidden || super::util::drive_is_network(letter) == Some(true) {
             pending.last_mut().unwrap().kind = "network";
             got_network.push(i);
             continue;
@@ -1474,7 +1776,7 @@ fn query_drive(root: &str) -> Option<Drive> {
             _ => return None,
         };
         let letter = root.trim_end_matches('\\').to_owned();
-        let mut d = Drive { root: root.to_owned(), letter, label: String::new(), fs: String::new(), kind, total: 0, free: 0, ready: false };
+        let mut d = Drive { root: root.to_owned(), letter, label: String::new(), fs: String::new(), kind, total: 0, free: 0, ready: false, remote: None };
         let mut name = [0u16; 261];
         let mut fs = [0u16; 32];
         if GetVolumeInformationW(w.as_ptr(), name.as_mut_ptr(), name.len() as u32, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), fs.as_mut_ptr(), fs.len() as u32) != 0 {
@@ -1494,7 +1796,8 @@ fn query_drive(root: &str) -> Option<Drive> {
 /// Gốc ổ, thư mục hệ thống, hồ sơ người dùng… – chỉ so chuỗi, dùng cho nơi chứa log, thư mục cài và Dọn dẹp.
 /// Lệnh xoá dùng `delete_blocked` (rộng hơn, xét cả tên thật trên đĩa).
 pub fn protected(path: &str) -> bool {
-    let p = path.trim_end_matches('\\').to_lowercase();
+    // Windows bỏ dấu chấm và khoảng trắng ở cuối mỗi phần: "C:\Windows " là C:\Windows
+    let p = path.split('\\').map(|c| c.trim_end_matches(['.', ' '])).collect::<Vec<_>>().join("\\").trim_end_matches('\\').to_lowercase();
     if p.len() <= 2 {
         return true; // "c:" = gốc ổ
     }
@@ -1516,6 +1819,7 @@ pub fn protected(path: &str) -> bool {
         format!("{drive}\\recovery"),
         format!("{drive}\\boot"),
     ];
+    list.extend(["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].map(env));
     list.retain(|s| !s.is_empty());
     list.contains(&p) || (!sys.is_empty() && p.starts_with(&(sys + "\\system32")))
 }
@@ -1548,7 +1852,10 @@ const DRIVE_FILES: &[&str] = &["pagefile.sys", "hiberfil.sys", "swapfile.sys", "
 /// (/, ., .., dấu chấm cuối, \\?\) lẫn tên thật trên đĩa (tên 8.3, liên kết ở thư mục cha). Không xét được thì chặn.
 /// Có hỏi ổ đĩa: gọi trên luồng nền.
 pub fn delete_blocked(path: &str) -> bool {
-    let Some(n) = normalize_abs(path) else { return true };
+    let Some(n) = exact_abs(path) else { return true };
+    if odd_name(&n) {
+        return true; // lệnh xoá của Windows sẽ hiểu thành mục khác
+    }
     let p = n.strip_prefix(r"\\?\").or_else(|| n.strip_prefix(r"\\.\")).unwrap_or(&n);
     if p.contains(['*', '?']) {
         return true; // SHFileOperation hiểu là mẫu tên: xoá nhiều hơn một mục
@@ -1576,8 +1883,12 @@ pub fn delete_blocked(path: &str) -> bool {
 }
 
 /// Xoá được nhưng nên xem kỹ: khoá yml của lời nhắc (popup đề xuất của AI không tích sẵn các mục này). Chỉ so chuỗi.
-pub fn delete_warning(path: &str) -> Option<&'static str> {
+/// `cloud` = `cloud_roots()`.
+pub fn delete_warning(path: &str, cloud: &[String]) -> Option<&'static str> {
     let l = normalize_abs(path)?.to_lowercase();
+    if in_cloud(&l, cloud) {
+        return Some("du.warn.cloud");
+    }
     let parts: Vec<&str> = l.get(3..)?.split('\\').collect();
     match parts.as_slice() {
         ["program files" | "program files (x86)" | "programdata", _] | ["users", _, "appdata", "local", "programs", _] => Some("du.warn.program"),
@@ -1611,6 +1922,9 @@ fn blocked_spelling(p: &str) -> bool {
     let l = p.trim_end_matches('\\').to_lowercase();
     if l.len() <= 2 {
         return true; // gốc ổ
+    }
+    if cloud_roots().contains(&l) {
+        return true;
     }
     let env = |k: &str| std::env::var(k).unwrap_or_default().trim_end_matches('\\').to_lowercase();
     let within = |dir: &str| l == dir || l.strip_prefix(dir).is_some_and(|r| r.starts_with('\\'));
@@ -1675,11 +1989,14 @@ mod tests {
 
     #[test]
     fn delete_warnings() {
-        assert_eq!(delete_warning(r"C:\Program Files\7-Zip"), Some("du.warn.program"));
-        assert_eq!(delete_warning(r"C:\Users\A\AppData\Local\Programs\Code"), Some("du.warn.program"));
-        assert_eq!(delete_warning(r"C:\Users\A\Documents\cũ\x"), Some("du.warn.personal"));
+        let cloud = [r"c:\users\a\dropbox".to_string()];
+        assert_eq!(delete_warning(r"C:\Program Files\7-Zip", &cloud), Some("du.warn.program"));
+        assert_eq!(delete_warning(r"C:\Users\A\AppData\Local\Programs\Code", &cloud), Some("du.warn.program"));
+        assert_eq!(delete_warning(r"C:\Users\A\Documents\cũ\x", &cloud), Some("du.warn.personal"));
+        assert_eq!(delete_warning(r"C:\Users\A\Dropbox\ảnh", &cloud), Some("du.warn.cloud"));
+        assert_eq!(delete_warning(r"C:\Users\A\Dropbox2\ảnh", &cloud), None);
         for p in [r"C:\Program Files\7-Zip\Lang", r"C:\Users\A\AppData\Local\Temp", r"D:\Games\cũ", r"C:\Users\A\.cache"] {
-            assert_eq!(delete_warning(p), None, "{p}");
+            assert_eq!(delete_warning(p, &cloud), None, "{p}");
         }
     }
 
@@ -1839,28 +2156,7 @@ mod tests {
         assert_eq!(s.sync_path(&n, SYNC_BUDGET), Some(SyncResult::Gone));
         assert_eq!(snapshot(&s), snapshot(&fresh(&root)));
         // thư mục cha chưa được lần quét liệt kê tệp: xoá tệp không đụng gì vào cây (lần quét sẽ đếm đúng)
-        let idle = {
-            let mut t = Tree::default();
-            t.add(NONE, &rp, 0, false);
-            Scan {
-                id: 3,
-                root: rp.clone(),
-                tree: Mutex::new(t),
-                queue: Mutex::new(Queue { jobs: Vec::new(), busy: 0 }),
-                wake: Condvar::new(),
-                cancel: AtomicBool::new(false),
-                done: AtomicBool::new(false),
-                started: Instant::now(),
-                elapsed_ms: AtomicU64::new(0),
-                files: AtomicU64::new(0),
-                dirs: AtomicU64::new(0),
-                bytes: AtomicU64::new(0),
-                errors: AtomicU64::new(0),
-                mft: false,
-                mft_total: AtomicU64::new(0),
-                mft_done: AtomicU64::new(0),
-            }
-        };
+        let idle = Scan::idle(3, rp.clone(), false, Vec::new());
         assert_eq!(idle.resync_files(0), SyncResult::Busy);
         let top = format!(r"{rp}\top.bin");
         let top_info = entry_info(&top).unwrap();
@@ -1870,10 +2166,265 @@ mod tests {
         // đường dẫn ngoài lần quét: không làm gì
         let outside = format!(r"{}\khong-co\x", std::env::temp_dir().display());
         for is_dir in [true, false] {
-            assert_eq!(s.after_delete(&outside, &EntryInfo { is_dir, size: 0, alloc: 0 }), None);
+            assert_eq!(s.after_delete(&outside, &EntryInfo { is_dir, size: 0, alloc: 0, links: 1 }), None);
         }
         assert_eq!(s.sync_path(&outside, SYNC_BUDGET), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Dừng giữa chừng: thư mục chưa đo vẫn đo lại được, và khi đo xong thì cha của nó cũng xong.
+    #[test]
+    fn a_stopped_scan_can_measure_the_folders_it_missed() {
+        let root = tmp("stopped");
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("top.bin"), vec![0u8; 100]).unwrap();
+        std::fs::write(root.join("a/x.bin"), vec![0u8; 3000]).unwrap();
+        std::fs::write(root.join("a/b/y.bin"), vec![0u8; 500]).unwrap();
+        // gốc đã liệt kê, "a" còn nằm trong hàng đợi lúc bấm Dừng
+        let s = Scan::idle(1, root.to_str().unwrap().to_owned(), false, Vec::new());
+        let alloc = entry_info(root.join("top.bin").to_str().unwrap()).unwrap().alloc;
+        let a = {
+            let mut t = lock(&s.tree);
+            t.bubble(0, 100, alloc, 1, 1, false);
+            t.get_mut(0).flags |= F_LISTED;
+            let a = t.add(0, "a", 0, 0);
+            t.get_mut(0).left += 1;
+            t.finish(0);
+            a
+        };
+        assert_eq!(s.sync_dir(a, SYNC_BUDGET), SyncResult::Busy, "còn đang quét");
+        s.stop();
+        s.done.store(true, Ordering::Release);
+        assert!(!s.children(0, "size", true, 10).unwrap().node.done);
+        assert_eq!(s.sync_dir(a, SYNC_BUDGET), SyncResult::Updated);
+        assert_eq!(snapshot(&s), snapshot(&fresh(&root)));
+        assert!(s.children(0, "size", true, 10).unwrap().node.done);
+        s.close();
+        assert_eq!(s.sync_dir(a, SYNC_BUDGET), SyncResult::Stale, "đã đóng thì thôi đo");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Cây đọc từ MFT tính tệp có nhiều tên (hard link) một lần. Đo lại một nhánh bằng cách liệt kê không được cộng nó lần nữa.
+    #[test]
+    fn measuring_again_does_not_count_hard_links_twice() {
+        let root = tmp("hard-links");
+        for d in ["A", "B/sub"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("A/x.bin"), vec![0u8; 50_000]).unwrap();
+        std::fs::hard_link(root.join("A/x.bin"), root.join("B/x.bin")).unwrap();
+        std::fs::write(root.join("B/own.bin"), vec![0u8; 9000]).unwrap();
+        std::fs::write(root.join("B/sub/k.bin"), vec![0u8; 7000]).unwrap();
+        let s = fresh(&root);
+        let path = |p: &str| root.join(p).to_string_lossy().replace('/', "\\");
+        let info = |p: &str| entry_info(&path(p)).unwrap();
+        let (b, link) = (s.find(&path("B")).unwrap(), info("B/x.bin"));
+        assert_eq!((link.links, info("B/own.bin").links), (2, 1));
+        // số liệu như khi đọc từ MFT: x.bin tính ở A
+        {
+            let mut t = lock(&s.tree);
+            t.mft = true;
+            t.shared.insert(b, Shared { files: 1, size: link.size, alloc: link.alloc });
+            t.bubble_delta(b, -(link.size as i64), -(link.alloc as i64), -1, 0);
+        }
+        let sizes = || {
+            let r = s.children(0, "name", false, 10).unwrap();
+            (r.node.size, r.node.files, r.children[1].size, r.children[1].own_files, r.children[1].shared_files)
+        };
+        assert_eq!(sizes(), (66_000, 3, 16_000, 1, 1));
+        assert_eq!(s.sync_dir(b, SYNC_BUDGET), SyncResult::Updated);
+        assert_eq!(sizes(), (66_000, 3, 16_000, 1, 1), "đo lại không làm số liệu nhảy");
+        let own = info("B/own.bin");
+        std::fs::remove_file(root.join("B/own.bin")).unwrap();
+        assert_eq!(s.after_delete(&path("B/own.bin"), &own), Some(SyncResult::Updated));
+        assert_eq!(sizes(), (57_000, 2, 7000, 0, 1));
+        // xoá một trong hai tên: không giải phóng gì
+        std::fs::remove_file(root.join("B/x.bin")).unwrap();
+        assert_eq!(s.after_delete(&path("B/x.bin"), &link), None);
+        assert_eq!(sizes().0, 57_000);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Bản đọc MFT có thể còn thư mục vừa bị xoá: cây mới phải bỏ nó trước khi báo xong.
+    #[test]
+    fn a_tree_from_the_mft_drops_what_was_just_deleted() {
+        let root = tmp("settle");
+        std::fs::create_dir_all(root.join("gone")).unwrap();
+        std::fs::create_dir_all(root.join("kept")).unwrap();
+        std::fs::write(root.join("gone/x.bin"), vec![0u8; 3000]).unwrap();
+        let s = fresh(&root);
+        std::fs::remove_dir_all(root.join("gone")).unwrap();
+        note_deleted(&[root.join("gone").to_string_lossy().into_owned(), r"C:\noi-khac".to_owned()]);
+        assert_eq!(s.children(0, "name", false, 10).unwrap().children.len(), 2);
+        s.settle();
+        assert_eq!(snapshot(&s), snapshot(&fresh(&root)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// `a ` và `a` là hai thư mục khác nhau; các hàm tệp thông thường của Windows coi là một.
+    #[test]
+    fn names_ending_in_a_space_are_not_taken_for_their_neighbour() {
+        let root = tmp("odd");
+        let path = |n: &str| format!(r"{}\{n}", root.display());
+        for (name, size) in [("a", 10), ("a ", 2000), ("b.", 300)] {
+            std::fs::create_dir(verbatim(&path(name))).unwrap();
+            std::fs::write(verbatim(&format!(r"{}\x.bin", path(name))), vec![0u8; size]).unwrap();
+        }
+        let s = fresh(&root);
+        let got: Vec<(String, u64)> = s.children(0, "size", true, 10).unwrap().children.into_iter().map(|c| (c.name, c.size)).collect();
+        assert_eq!(got, [("a ".into(), 2000), ("b.".into(), 300), ("a".into(), 10)]);
+        assert_ne!(s.find(&path("a")), s.find(&path("a ")));
+        assert_eq!(fresh(std::path::Path::new(&path("a "))).progress().bytes, 2000, "quét đúng thư mục có khoảng trắng");
+        assert!(delete_blocked(&path("a ")) && delete_blocked(&path("b.")) && !delete_blocked(&path("a")));
+        let gone = super::super::shell::gone;
+        assert!(!gone(&path("b.")) && gone(&path("b")), "không trả lời thay cho mục khác");
+        std::fs::remove_dir_all(verbatim(&path("a "))).unwrap();
+        assert!(gone(&path("a ")) && !gone(&path("a")));
+        assert_eq!(s.sync_path(&path("a "), SYNC_BUDGET), Some(SyncResult::Gone));
+        assert_eq!(snapshot(&s), snapshot(&fresh(&root)));
+        for p in [r"C:\x\con", r"C:\x\NUL.txt", r"C:\com3", r"C:\x.\y", r"C:\x\..\y", "C:\\a\u{FFFD}b", r"\\?\C:\Windows "] {
+            assert!(odd_name(p), "{p}");
+        }
+        for p in [r"C:\", r"C:\console", r"C:\x\comic", r"C:\.git\a b", r"\\?\C:\a", r"\\may\chung", r"C:\compile\lpt10"] {
+            assert!(!odd_name(p), "{p}");
+        }
+        assert!(protected(&format!("{} ", std::env::var("SystemRoot").unwrap())));
+        std::fs::remove_dir_all(verbatim(root.to_str().unwrap())).unwrap();
+    }
+
+    #[test]
+    fn mapped_drives_hidden_from_an_admin_window_open_by_their_share() {
+        let saved = [('Z', r"\\nas\chung\".to_string())];
+        let c_only = 1 << 2;
+        assert_eq!(saved_drive_path(r"Z:\", c_only, &saved).as_deref(), Some(r"\\nas\chung"));
+        assert_eq!(saved_drive_path(r"z:\phim\cũ", c_only, &saved).as_deref(), Some(r"\\nas\chung\phim\cũ"));
+        assert_eq!(saved_drive_path(r"Z:\", c_only | 1 << 25, &saved), None, "phiên này thấy ổ đó");
+        assert_eq!(saved_drive_path(r"Y:\", c_only, &saved), None);
+        assert_eq!(saved_drive_path(r"\\nas\x", c_only, &saved), None);
+    }
+
+    /// Thư mục đám mây thật: đăng ký một thư mục tạm với Cloud Files API (cùng cách OneDrive làm), tạo tệp chỉ có trên mạng, rồi gỡ.
+    /// Có quyền Admin (máy CI) thì đọc cả ổ bằng MFT nữa.
+    #[test]
+    fn machine_cloud_folder_is_measured() {
+        #[repr(C)]
+        struct Registration {
+            size: u32,
+            name: *const u16,
+            version: *const u16,
+            identity: *const c_void,
+            identity_len: u32,
+            file_identity: *const c_void,
+            file_identity_len: u32,
+            provider: [u32; 4],
+        }
+        #[repr(C)]
+        struct Policies {
+            size: u32,
+            hydration: [u16; 2],
+            population: [u16; 2],
+            in_sync: u32,
+            hard_link: u32,
+            placeholder: u32,
+        }
+        #[repr(C)]
+        struct Placeholder {
+            name: *const u16,
+            times: [i64; 4],
+            attrs: u32,
+            _pad: u32,
+            size: i64,
+            identity: *const c_void,
+            identity_len: u32,
+            flags: u32,
+            result: i32,
+            usn: i64,
+        }
+        #[link(name = "cldapi")]
+        unsafe extern "system" {
+            fn CfRegisterSyncRoot(path: *const u16, reg: *const Registration, policies: *const Policies, flags: u32) -> i32;
+            fn CfUnregisterSyncRoot(path: *const u16) -> i32;
+            fn CfCreatePlaceholders(dir: *const u16, list: *mut Placeholder, n: u32, flags: u32, done: *mut u32) -> i32;
+        }
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let base = tmp("cloud");
+        let root = base.join("Đám mây");
+        std::fs::create_dir_all(root.join("Ảnh")).unwrap();
+        std::fs::write(root.join("Ảnh/có sẵn.bin"), vec![1u8; 20_000]).unwrap();
+        std::fs::create_dir_all(base.join("thường")).unwrap();
+        std::fs::write(base.join("thường/x.bin"), vec![1u8; 30_000]).unwrap();
+        std::fs::hard_link(base.join("thường/x.bin"), base.join("tên khác.bin")).unwrap();
+        let (wroot, name, id) = (wide(root.to_str().unwrap()), wide("fomeg-test"), *b"fomeg");
+        let reg = Registration {
+            size: std::mem::size_of::<Registration>() as u32,
+            name: name.as_ptr(),
+            version: name.as_ptr(),
+            identity: std::ptr::null(),
+            identity_len: 0,
+            file_identity: std::ptr::null(),
+            file_identity_len: 0,
+            provider: [0x666f_6d65, 1, 2, 3],
+        };
+        // hydrate đủ khi mở; thư mục luôn có đủ mục con (như OneDrive)
+        let policies = Policies { size: std::mem::size_of::<Policies>() as u32, hydration: [2, 0], population: [3, 0], in_sync: 0, hard_link: 0, placeholder: 0 };
+        let r = unsafe { CfRegisterSyncRoot(wroot.as_ptr(), &reg, &policies, 0) };
+        if r < 0 {
+            eprintln!("bỏ qua: máy này không tạo được thư mục đám mây ({r:#x})");
+            std::fs::remove_dir_all(&base).unwrap();
+            return;
+        }
+        let file = wide("chỉ trên mạng.bin");
+        let mut ph = Placeholder {
+            name: file.as_ptr(),
+            times: [133_500_000_000_000_000; 4],
+            attrs: 0x80,
+            _pad: 0,
+            size: 5 << 20,
+            identity: id.as_ptr().cast(),
+            identity_len: id.len() as u32,
+            flags: 2,
+            result: 0,
+            usn: 0,
+        };
+        let mut done = 0;
+        let made = unsafe { CfCreatePlaceholders(wroot.as_ptr(), &mut ph, 1, 0, &mut done) };
+        let run = || {
+            let s = fresh(&base);
+            let node = |p: &str| {
+                let id = s.find(&base.join(p).to_string_lossy()).unwrap();
+                s.children(id, "name", false, 10).unwrap().node
+            };
+            let (cloud, pics) = (node("Đám mây"), node("Đám mây/Ảnh"));
+            eprintln!("liệt kê: {} B trong {} tệp, đám mây: {}, liên kết: {}", cloud.size, cloud.files, cloud.cloud, cloud.link);
+            assert!(!cloud.link && cloud.cloud && !cloud.online && !pics.cloud);
+            assert_eq!((cloud.files, pics.size), (2, 20_000));
+            assert!(cloud.size < 1 << 20, "tệp chỉ có trên mạng không chiếm 5 MB: {}", cloud.size);
+            let files = list_files(root.to_str().unwrap(), 10).unwrap();
+            assert_eq!((files.total, files.items[0].online), (1, Some(5 << 20)));
+            // đo lại nhánh: thư mục vẫn là thư mục đám mây, số liệu giữ nguyên
+            let id = s.find(root.to_str().unwrap()).unwrap();
+            assert_eq!(s.sync_dir(id, SYNC_BUDGET), SyncResult::Updated);
+            assert_eq!((node("Đám mây").size, node("Đám mây").cloud), (cloud.size, true));
+            if crate::is_elevated() {
+                let drive = &base.to_str().unwrap()[..3];
+                let vol = std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\{}", &drive[..2])).and_then(|v| v.sync_all());
+                let s = Scan::start(4, drive).unwrap();
+                wait(&s);
+                assert!(lock(&s.tree).mft, "phải đọc được MFT khi có quyền Admin (ghi đệm: {vol:?})");
+                let node = |p: &std::path::Path| s.find(p.to_str().unwrap()).map(|id| s.children(id, "name", false, 10).unwrap().node);
+                let mft = node(&root).expect("thư mục đám mây có trong cây của cả ổ");
+                eprintln!("cả ổ: {} B trong {} tệp, đám mây: {}, {} ms", mft.size, mft.files, mft.cloud, s.progress().elapsed_ms);
+                assert!(!mft.link && mft.cloud && mft.files == 2 && mft.size < 1 << 20);
+                // hai tên ở hai thư mục: tính một lần, thư mục kia ghi là dùng chung
+                let (a, b) = (node(&base).unwrap(), node(&base.join("thường")).unwrap());
+                assert_eq!((a.own_files + b.own_files, a.shared_files + b.shared_files, a.shared_size + b.shared_size), (1, 1, 30_000));
+            }
+        };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+        unsafe { CfUnregisterSyncRoot(wroot.as_ptr()) };
+        std::fs::remove_dir_all(&base).unwrap();
+        assert!(made >= 0 && ph.result >= 0, "tạo tệp đám mây: {made:#x} {:#x}", ph.result);
+        r.unwrap();
     }
 
     #[test]
@@ -1908,21 +2459,21 @@ mod tests {
         assert!(normalize_abs("Temp").is_none() && normalize_abs("..\\x").is_none() && normalize_abs("C:x").is_none());
         // quy tắc rác khớp từ cuối đường dẫn lên
         let mut t = Tree::default();
-        t.add(NONE, "C:\\", 0, false);
-        let u = t.add(0, "Users", 0, false);
-        let a = t.add(u, "A", 0, false);
-        let ad = t.add(a, "AppData", 0, false);
-        let l = t.add(ad, "Local", 0, false);
-        let tp = t.add(l, "Temp", 0, false);
+        t.add(NONE, "C:\\", 0, 0);
+        let u = t.add(0, "Users", 0, 0);
+        let a = t.add(u, "A", 0, 0);
+        let ad = t.add(a, "AppData", 0, 0);
+        let l = t.add(ad, "Local", 0, 0);
+        let tp = t.add(l, "Temp", 0, 0);
         assert!(t.ends_with(tp, &["temp", "local", "appdata"]));
         assert!(!t.ends_with(l, &["temp", "local", "appdata"]));
         assert_eq!(t.find("C:\\", r"c:\users\a\appdata\local\temp"), Some(tp));
         // gói npm toàn cục không phải rác (xoá là mất các CLI đã cài)
-        let ro = t.add(ad, "Roaming", 0, false);
-        let npm = t.add(ro, "npm", 0, false);
-        let nm = t.add(npm, "node_modules", 0, false);
-        let proj = t.add(a, "proj", 0, false);
-        let pnm = t.add(proj, "node_modules", 0, false);
+        let ro = t.add(ad, "Roaming", 0, 0);
+        let npm = t.add(ro, "npm", 0, 0);
+        let nm = t.add(npm, "node_modules", 0, 0);
+        let proj = t.add(a, "proj", 0, 0);
+        let pnm = t.add(proj, "node_modules", 0, 0);
         let label = |id: u32| JUNK.iter().find(|(c, _)| t.ends_with(id, c)).map(|x| x.1);
         assert_eq!(label(tp), Some("tệp tạm người dùng"));
         assert_eq!(label(nm), Some(""));
