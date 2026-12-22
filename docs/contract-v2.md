@@ -211,14 +211,21 @@ Files are NOT kept in the tree: `du_files` lists one folder's files on demand (t
 | `du_children` | `scan, ids[], sort: size\|alloc\|files\|dirs\|name\|mtime, desc, limit` | `[{ node: Node, path, children: Node[] (top-k by sort), more }]` |
 | `du_files` | `path, limit` | `{ total, items: [{ name, size, alloc, mtime }] }` largest first |
 | `du_cancel` / `du_close` | – | stop / stop and free the tree |
-| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`: `done` = nothing was aborted; `error` = Windows' message (the deletion may be partial); `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses drive roots / Windows / Program Files / ProgramData / Users / the profile root |
+| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`: `done` = nothing was aborted; `error` = Windows' message (the deletion may be partial); `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses every path `delete_blocked` blocks |
 | `du_exists` | `path` | bool (after a native-menu command) |
 | `du_open` | `path, is_dir` | folder → opens it in Explorer; file → Explorer with the file selected |
-| `du_menu` | `path, is_dir, shift` | the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
-| `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked? }]`; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, protected) |
-| `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item on failure; refuses relative and protected paths; the current scan tree is synced (see "Tree sync") |
+| `du_menu` | `path, is_dir, shift` | error while the app is elevated (menu commands run with the app's rights and any program can add one), and the page opens its own menu. Otherwise the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed, also "Delete" / "Cut" on paths `delete_blocked` blocks). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
+| `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn? }]`; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder): the review popup shows it and does not pre-tick the row |
+| `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item on failure; refuses relative paths and those `delete_blocked` blocks; the current scan tree is synced (see "Tree sync") |
 | `du_sync_paths` | `paths[]` (first 20 used) | `{ inexact: string[] }`. Called after an operation outside the app that changed the disk (Windows context menu delete / cut / paste). Applies the same tree-sync rules as `du_delete` (no sizes taken beforehand, so the item kind is read from the disk, or from the tree if it is gone). Does not rescan the drive |
 | `du_pick_folder` | – | folder path from the Windows folder picker, or `null` |
+
+**Delete guard (`du::delete_blocked`).** One check for every delete command and for the native menu. It judges the normalized spelling (`/`, `.`, `..`,
+trailing dots, `\\?\`) and the real name on disk (8.3 names, links in a parent folder); a link itself may be deleted. Blocked: drive roots and boot
+files, share roots and admin shares (`X$`), names with `*` / `?`, everything inside Windows except `Temp`, `SoftwareDistribution\Download`, the Delivery
+Optimization cache, `Minidump`, `LiveKernelReports`, `Logs` and `MEMORY.DMP`; the containers Program Files, Common Files, ProgramData,
+ProgramData\Microsoft, Users, every profile and its AppData / Documents / Desktop… folders themselves (their contents stay deletable); WindowsApps
+and Package Cache with their contents. A path on the system drive whose real name can't be read is blocked.
 
 **Tree sync after delete (`du_delete`, `du_delete_paths`, `du_sync_paths`).** The backend updates the current scan tree itself, right after
 Windows finishes, so the UI only refreshes its view and never rescans. `du_delete` and `du_delete_paths` take each item's size
