@@ -45,7 +45,7 @@ fn webview_env() -> Vec<(&'static str, std::ffi::OsString)> {
     ];
     // cùng thư mục Tauri dùng (chủ đề, tuỳ chọn giao diện nằm trong đó); không đọc được thì bỏ qua, KHÔNG để rỗng (= cạnh exe)
     if let Some(dir) = folders::known_folder(&FOLDERID_LocalAppData).filter(|d| !d.is_empty()) {
-        v.push(("WEBVIEW2_USER_DATA_FOLDER", Path::new(&dir).join(migrate::NEW_WEBVIEW).into_os_string()));
+        v.push(("WEBVIEW2_USER_DATA_FOLDER", Path::new(&dir).join(migrate::webview_id()).into_os_string()));
     }
     v
 }
@@ -94,6 +94,6 @@ mod tests {
         let env = webview_env();
         assert!(env.iter().all(|(n, _)| scrub_env_name(n)));
         let data = &env.iter().find(|(n, _)| *n == "WEBVIEW2_USER_DATA_FOLDER").unwrap().1;
-        assert!(Path::new(data).is_absolute() && Path::new(data).ends_with(migrate::NEW_WEBVIEW));
+        assert!(Path::new(data).is_absolute() && Path::new(data).ends_with(migrate::webview_id()));
     }
 }

@@ -42,7 +42,7 @@
     prefs.set('perfSel', sel);
     store.page = 'performance';
   }
-  const coreColor = (v) => (v >= 85 ? '232,83,74' : v >= 60 ? '227,163,59' : C.cpu);
+  const coreColor = (v) => (v >= 85 ? C.hot : v >= 60 ? C.warm : C.cpu);
   // Bộ đếm hiệu năng của Windows hỏng / bị tắt: hiện '–' + lý do, không phải 0
   const noGpu = $derived(!sys.gpuOn);
   const noDisk = $derived(!!m && !m.disks?.length);

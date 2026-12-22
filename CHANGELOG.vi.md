@@ -22,6 +22,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Chỉnh cỡ chữ.** Cài đặt → Giao diện → **Cỡ chữ và giao diện** phóng to hoặc thu nhỏ mọi thứ trong app, từ 90 % đến 150 %. App nhớ lựa chọn này cho lần mở sau.
 - **Hỗ trợ chủ đề tương phản của Windows.** Hàng đang chọn, công tắc, thẻ đang mở, các thanh dung lượng và vị trí bàn phím giờ hiện rõ khi bật chủ đề tương phản. Trước đây chúng biến mất.
 - **Bảng đọc được bằng trình đọc màn hình.** Bấm phím mũi tên thì hàng đang trỏ được báo cho trình đọc màn hình, và app cũng báo khi trợ lý trả lời xong. Shift+F10 mở menu chuột phải của hàng, ở các bảng có menu này.
+- **Xem giấy phép của phần mềm nguồn mở có trong app.** Cài đặt → Thông tin → Phần mềm nguồn mở liệt kê mọi thư viện app dùng, kèm phiên bản, địa chỉ mã nguồn và nguyên văn giấy phép.
 
 ### Thay đổi
 
@@ -158,6 +159,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Icon Bộ nhớ hiện đúng trên Windows 10.** Trước đây là một ô vuông rỗng.
 - **RAM khả dụng không còn ghi là "còn trống"** ở Hiệu năng và Tiến trình, vì đó là hai con số khác nhau.
 - **Danh sách bị thiếu mà không nói.** Khi một phần dịch vụ, tác vụ theo lịch hay ứng dụng Microsoft Store không đọc được, trang Khởi động, Dịch vụ và Ứng dụng giờ báo là danh sách đang thiếu.
+- **Nhật ký ghi đủ hơn.** Mỗi mục dọn dẹp có một dòng riêng (xoá được bao nhiêu, mục nào lỗi), và các thao tác thất bại với mục khởi động, dịch vụ, tiến trình, ứng dụng, phần còn sót và biến môi trường cũng được ghi kèm lý do. Trước đây nhiều lỗi chỉ hiện trên màn hình rồi mất.
 
 ### Bảo mật
 

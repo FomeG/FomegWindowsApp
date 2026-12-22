@@ -78,6 +78,7 @@ pub fn run(mcp_exe: &'static [u8]) {
     // cửa sổ có quyền Admin không dùng hồ sơ trình duyệt lưu trên đĩa của tài khoản; tuỳ chọn giao diện đi qua core/ui_prefs.rs
     let private = crate::core::elevate::is_session();
     let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    context.config_mut().identifier = crate::core::migrate::webview_id().to_string();
     if private {
         for w in &mut context.config_mut().app.windows {
             w.incognito = true;

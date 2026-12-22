@@ -26,7 +26,7 @@
   --row-odd: #1d1d21;
   --row-sel: rgba(76, 158, 255, 0.13);
   --switch-off: #70707b;
-  --chart-grid: rgba(255, 255, 255, 0.07);
+
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
   --sk: #2a2a30;
@@ -59,7 +59,7 @@
   --row-odd: #fafafc;
   --row-sel: rgba(10, 100, 214, 0.1);
   --switch-off: #868692;
-  --chart-grid: rgba(0, 0, 0, 0.07);
+
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
   --sk: #e7e7ec;
   --sk-hi: #f2f2f5;
@@ -257,8 +257,7 @@ button.th-btn:hover { color: var(--text); background: var(--panel-3); }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 8px); } }
 
 /* ===== Thuộc tính / lệnh (ngăn chi tiết) ===== */
-.kind-tag, .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.tag { background: var(--panel-3); color: var(--muted); }
+.tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--panel-3); color: var(--muted); font-weight: 600; }
 .lbl { color: var(--muted); font-size: 12px; }
 .props { display: grid; grid-template-columns: 130px 1fr; gap: 8px 12px; margin: 0; }
 .props dt { color: var(--muted); font-size: 12px; }
@@ -316,7 +315,7 @@ button.th-btn:hover { color: var(--text); background: var(--panel-3); }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; min-height: 26px; }
 .chart { position: relative; height: 220px; }
 .chart canvas { display: block; cursor: crosshair; }
-.chart-tip { position: absolute; pointer-events: none; padding: 5px 9px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border-strong); box-shadow: var(--shadow); white-space: nowrap; width: 120px; }
+
 .bars, .heavy { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .bars li { display: grid; grid-template-columns: 150px 1fr 70px; align-items: center; gap: 10px; }
 .bar-track { height: 8px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }

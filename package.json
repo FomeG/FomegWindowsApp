@@ -14,7 +14,8 @@
     "test:js": "node --import ./tests/js/hook.mjs --test --test-force-exit \"tests/js/*.test.mjs\"",
     "check:i18n": "node scripts/i18n-check.mjs",
     "bump": "node scripts/bump.mjs",
-    "notes": "node scripts/release-notes.mjs"
+    "notes": "node scripts/release-notes.mjs",
+    "licenses": "node scripts/licenses.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5"

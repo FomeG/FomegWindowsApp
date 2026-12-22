@@ -72,6 +72,11 @@
   let client = $state(MCP_CLIENTS.some((c) => c.id === loadPref('ui:mcpClient', '')) ? loadPref('ui:mcpClient', '') : MCP_CLIENTS[0].id);
   let askKill = $state(!loadPref('proc:noAskKill', false));
   const cl = $derived(MCP_CLIENTS.find((c) => c.id === client));
+  /** Danh sách thư viện + giấy phép (THIRD-PARTY-NOTICES.txt, tạo bằng `npm run licenses`): chỉ nạp khi bấm Xem. */
+  let notices = $state('');
+  async function toggleNotices() {
+    notices = notices ? '' : (await import('../../THIRD-PARTY-NOTICES.txt?raw')).default;
+  }
   const info = $derived(sys.info);
   const dataDir = $derived(store.settings.data_dir || '');
   const LOCAL_DIR = '%LOCALAPPDATA%\\fomeg-windows-app';
@@ -509,6 +514,13 @@
           {#snippet below()}<span class="faint small">{t('settings.about.data_desc')}</span>{/snippet}
           <button type="button" class="btn sm" disabled={!dataDir} onclick={() => api.duOpen(dataDir, true).catch((e) => toasts.error(t('settings.about.open_failed'), [errText(e)]))}><Glyph name="folder" size={12} /> {t('settings.open')}</button>
         </OptionRow>
+        <OptionRow glyph="document" title={t('settings.about.oss')} desc={t('settings.about.oss_desc')}>
+          <button type="button" class="btn sm" aria-expanded={!!notices} onclick={toggleNotices}>{notices ? t('settings.about.oss_hide') : t('settings.about.oss_show')}</button>
+        </OptionRow>
+        {#if notices}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <pre class="mono oss-text" tabindex="0" role="region" aria-label={t('settings.about.oss')}>{notices}</pre>
+        {/if}
 
         <h2 class="opt-group machine-head">
           {t('settings.m.this')}

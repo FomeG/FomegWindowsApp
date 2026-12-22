@@ -40,15 +40,58 @@ pub async fn cleanup_apply(app: AppHandle, state: St<'_>, id: u64, items: Vec<St
         let _job = jobs::start(jobs::Kind::Cleanup);
         let st = state.clone();
         let win = app.clone();
-        let out = state.cleanup.apply(id, &items, &parts.unwrap_or_default(), keep_recent, move |p| {
+        let parts = parts.unwrap_or_default();
+        // dọn là xoá hẳn: ghi trước khi xoá (máy tắt giữa chừng vẫn biết đang dọn gì), rồi ghi kết quả từng mục
+        util::log_line(&format!("[Dọn dẹp] Bắt đầu dọn {} mục: {}", items.len(), first_few(&items, 10)));
+        let out = state.cleanup.apply(id, &items, &parts, keep_recent, move |p| {
             if p.stage != "delete" || st.shown() {
                 let _ = app.emit("cleanup_progress", p);
             }
-        })?;
+        });
+        match &out {
+            Ok(out) => cleanup_log(out, &parts).iter().for_each(|l| util::log_line(l)),
+            Err(e) => util::log_line(&format!("[Dọn dẹp] Không dọn được: {e}")),
+        }
+        let out = out?;
         du_sync_cleaned(&win, &state, &out);
         Ok(out)
     })
     .await?
+}
+
+/// Vài phần tử đầu, và còn bao nhiêu nữa.
+fn first_few(v: &[String], n: usize) -> String {
+    let more = if v.len() > n { format!("; và {} mục nữa", v.len() - n) } else { String::new() };
+    format!("{}{more}", v[..v.len().min(n)].join("; "))
+}
+
+/// Mỗi mục đã dọn một dòng log. `parts` = chỉ số thư mục của các mục chỉ dọn một phần.
+fn cleanup_log(out: &cleanup::ApplyOut, parts: &HashMap<String, Vec<usize>>) -> Vec<String> {
+    out.results
+        .iter()
+        .map(|r| {
+            let it = out.items.iter().find(|i| i.id == r.id);
+            let mut s = format!("[Dọn dẹp] {}: xoá {} tệp, {}B", it.map_or(r.id.as_str(), |i| i.name.as_str()), r.removed, du::sz(r.bytes));
+            if r.skipped > 0 {
+                s.push_str(&format!("; bỏ qua {}", r.skipped));
+            }
+            if r.kept_recent > 0 {
+                s.push_str(&format!("; giữ {} tệp mới", r.kept_recent));
+            }
+            if let Some(e) = &r.error {
+                s.push_str(&format!("; lỗi: {e}"));
+            }
+            let paths: Vec<String> = match (it, parts.get(&r.id)) {
+                (Some(i), Some(sel)) => i.paths.iter().enumerate().filter(|(k, _)| sel.contains(k)).map(|(_, p)| p.clone()).collect(),
+                (Some(i), None) => i.paths.clone(),
+                _ => Vec::new(),
+            };
+            if !paths.is_empty() {
+                s.push_str(&format!(" – {}", first_few(&paths, 3)));
+            }
+            s
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +173,12 @@ pub async fn leftovers_remove_packages(names: Vec<String>) -> Result<Vec<serde_j
 /// Không nhắc phần còn sót của app đã gỡ này nữa.
 #[tauri::command]
 pub async fn leftovers_forget(name: String) -> Result<(), String> {
-    blocking(move || crate::core::leftovers::forget(&name)).await?
+    blocking(move || {
+        crate::core::leftovers::forget(&name)?;
+        util::log_line(&format!("[Còn sót] Không nhắc phần còn sót của {name} nữa"));
+        Ok(())
+    })
+    .await?
 }
 
 /// Lần đo dung lượng đang chạy (gọi đo mới / rời trang = dừng lần cũ).
@@ -190,7 +238,21 @@ pub fn apps_uninstall_stop() {
 
 #[tauri::command]
 pub async fn apps_modify(id: String) -> Result<(), String> {
-    blocking(move || apps::modify(&id)).await?
+    blocking(move || {
+        let r = apps::modify(&id);
+        let name = apps::cached(&id).map_or(id, |a| a.name);
+        util::log_line(&match &r {
+            Ok(()) => format!("[Ứng dụng] Mở trình sửa / đổi của {name}"),
+            Err(e) => format!("[Ứng dụng] Không mở được trình sửa / đổi của {name}: {}", plain(e)),
+        });
+        r
+    })
+    .await?
+}
+
+/// Câu lỗi để ghi log: bỏ ký tự ẩn đánh dấu "cần quyền Admin" (errors.need_admin).
+fn plain(e: &str) -> &str {
+    e.trim_start_matches('\u{2063}')
 }
 
 /// Mở thư mục cài đặt (`folder`) hoặc khoá registry (`registry`) của app. Đọc lại theo id, không nhận đường dẫn từ UI.
@@ -244,13 +306,17 @@ pub async fn toggle_items(state: St<'_>, items: Vec<Item>, on: bool) -> Result<V
             .into_iter()
             .map(|it| {
                 let id = it.id.clone();
+                let what = format!("[{}] {} ({})", it.kind, it.name, it.source);
                 // mục này sập thì kết quả của các mục đã xong vẫn về tới giao diện
                 match caught(|| actions::toggle(it, on)).unwrap_or_else(|| Err(tr!("errors.internal"))) {
                     Ok(it) => {
                         st.note_item(&it);
                         ToggleRes { id, ok: true, item: Some(it), error: None }
                     }
-                    Err(e) => ToggleRes { id, ok: false, item: None, error: Some(e) },
+                    Err(e) => {
+                        util::log_line(&format!("{what}: không {} được: {}", if on { "bật" } else { "tắt" }, plain(&e)));
+                        ToggleRes { id, ok: false, item: None, error: Some(e) }
+                    }
                 }
             })
             .collect()
@@ -286,7 +352,8 @@ fn svc_rounds<T: Send>(names: &[String], f: impl Fn(&str) -> Result<T, SvcErr> +
     out.into_iter().flatten().collect()
 }
 
-fn svc_batch(st: &AppState, names: Vec<String>, f: impl Fn(&str) -> Result<Option<Item>, SvcErr> + Sync) -> Vec<SvcRes> {
+/// `what`: việc đang làm, để ghi log khi không làm được.
+fn svc_batch(st: &AppState, names: Vec<String>, what: &str, f: impl Fn(&str) -> Result<Option<Item>, SvcErr> + Sync) -> Vec<SvcRes> {
     let _job = jobs::start(jobs::Kind::Services);
     let done = svc_rounds(&names, f);
     names
@@ -295,7 +362,10 @@ fn svc_batch(st: &AppState, names: Vec<String>, f: impl Fn(&str) -> Result<Optio
         .map(|(name, r)| {
             let (service, error) = match r {
                 Ok(it) => (it, None),
-                Err(e) => (scan::refresh_service(&name).ok(), Some(e.text)),
+                Err(e) => {
+                    util::log_line(&format!("[Dịch vụ] {name}: không {what} được: {}", plain(&e.text)));
+                    (scan::refresh_service(&name).ok(), Some(e.text))
+                }
             };
             if let Some(s) = &service {
                 st.note_item(s);
@@ -329,7 +399,7 @@ pub async fn service_states(state: St<'_>, names: Vec<String>) -> Result<Vec<Svc
 #[tauri::command]
 pub async fn service_set_mode(state: St<'_>, names: Vec<String>, mode: String) -> Result<Vec<SvcRes>, String> {
     let st = state.inner().clone();
-    blocking(move || svc_batch(&st, names, |n| actions::service_mode(n, &mode))).await
+    blocking(move || svc_batch(&st, names, &format!("đặt kiểu khởi động {mode}"), |n| actions::service_mode(n, &mode))).await
 }
 
 #[tauri::command]
@@ -340,7 +410,7 @@ pub async fn service_control(state: St<'_>, names: Vec<String>, action: String) 
         "stop" => false,
         _ => return Err(tr!("app.err.bad_action", action = action)),
     };
-    blocking(move || svc_batch(&st, names, |n| actions::service_control(n, start))).await
+    blocking(move || svc_batch(&st, names, if start { "chạy" } else { "dừng" }, |n| actions::service_control(n, start))).await
 }
 
 #[tauri::command]
@@ -746,20 +816,35 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
     .await
 }
 
+/// "tên.exe (PID n)" của các tiến trình sắp bị thao tác, để ghi log. Phải gọi TRƯỚC khi làm: kết thúc rồi thì chỉ còn số PID.
+fn proc_labels(targets: &[ProcRef]) -> impl Fn(u32) -> String {
+    use crate::core::procs::{lookup, Lookup};
+    let found = lookup(&targets.iter().map(|t| t.pid).collect::<Vec<_>>()).unwrap_or_default();
+    move |pid| match found.get(&pid) {
+        Some(Lookup::Alive { data, .. }) => format!("{} (PID {pid})", data.name),
+        _ => format!("PID {pid}"),
+    }
+}
+
 /// Kết thúc các tiến trình được chọn; `start_ms` của từng cái lấy từ chính hàng người dùng nhìn thấy. `ask` = yêu cầu
 /// cửa sổ của chúng đóng trước (chờ tới 5 giây).
 #[tauri::command]
 pub async fn proc_kill(state: St<'_>, targets: Vec<ProcRef>, tree: bool, ask: bool) -> Result<Vec<KillRes>, String> {
     let st = state.inner().clone();
     blocking(move || {
+        let label = proc_labels(&targets);
+        let tree_note = if tree { ", cả cây" } else { "" };
         let r: Vec<KillRes> = proc_actions::kill_all(&targets, tree, ask)
             .into_iter()
             .map(|proc_actions::Ended { pid, result, left }| match result {
                 Ok(()) => {
-                    util::log_line(&format!("[Tiến trình] Kết thúc PID {pid}{}", if tree { " (cả cây)" } else { "" }));
+                    util::log_line(&format!("[Tiến trình] Kết thúc {}{tree_note}", label(pid)));
                     KillRes { pid, ok: true, code: None, error: None, left }
                 }
-                Err(e) => KillRes { pid, ok: false, code: Some(e.code), error: Some(e.text), left },
+                Err(e) => {
+                    util::log_line(&format!("[Tiến trình] Không kết thúc được {}{tree_note}: {}", label(pid), plain(&e.text)));
+                    KillRes { pid, ok: false, code: Some(e.code), error: Some(e.text), left }
+                }
             })
             .collect();
         st.wake();
@@ -789,13 +874,14 @@ pub async fn proc_restart(state: St<'_>, target: ProcRef, ask: bool) -> Result<R
     blocking(move || {
         // thoát app lúc này thì chương trình đã đóng mà không được mở lại
         let _job = jobs::start(jobs::Kind::Restart);
+        let who = proc_labels(&[target])(target.pid);
         let r = match proc_actions::restart(target, ask) {
             Ok(proc_actions::Restarted { pid, exited }) => {
-                util::log_line(&format!("[Tiến trình] Khởi động lại PID {} -> {pid}{}", target.pid, if exited { " (đã tự đóng)" } else { "" }));
+                util::log_line(&format!("[Tiến trình] Khởi động lại {who} -> PID {pid}{}", if exited { " (đã tự đóng)" } else { "" }));
                 RestartRes { ok: true, pid: Some(pid), exited, code: None, error: None }
             }
             Err(e) => {
-                util::log_line(&format!("[Tiến trình] Không khởi động lại được PID {}: {}", target.pid, e.text));
+                util::log_line(&format!("[Tiến trình] Không khởi động lại được {who}: {}", plain(&e.text)));
                 RestartRes { ok: false, pid: None, exited: false, code: Some(e.code), error: Some(e.text) }
             }
         };
@@ -824,9 +910,18 @@ pub struct OkRes {
 
 #[tauri::command]
 pub async fn proc_set_priority(target: ProcRef, level: String) -> Result<OkRes, String> {
-    blocking(move || match proc_actions::set_priority(target, &level) {
-        Ok(()) => OkRes { ok: true, error: None },
-        Err(e) => OkRes { ok: false, error: Some(e.text) },
+    blocking(move || {
+        let who = proc_labels(&[target])(target.pid);
+        match proc_actions::set_priority(target, &level) {
+            Ok(()) => {
+                util::log_line(&format!("[Tiến trình] Mức ưu tiên của {who} -> {level}"));
+                OkRes { ok: true, error: None }
+            }
+            Err(e) => {
+                util::log_line(&format!("[Tiến trình] Không đổi được mức ưu tiên của {who}: {}", plain(&e.text)));
+                OkRes { ok: false, error: Some(e.text) }
+            }
+        }
     })
     .await
 }
@@ -1247,8 +1342,7 @@ fn du_sync_deleted(scan: Option<&du::Scan>, items: &[(String, Option<du::EntryIn
 /// Ghi TRƯỚC khi xoá: máy tắt giữa chừng thì log vẫn cho biết đang xoá gì.
 fn log_delete_start(permanent: bool, paths: &[String]) {
     if !paths.is_empty() {
-        let more = if paths.len() > 5 { format!("; và {} mục nữa", paths.len() - 5) } else { String::new() };
-        util::log_line(&format!("[Xoá] Bắt đầu {} {} mục: {}{more}", if permanent { "vĩnh viễn" } else { "vào Thùng rác" }, paths.len(), paths[..paths.len().min(5)].join("; ")));
+        util::log_line(&format!("[Xoá] Bắt đầu {} {} mục: {}", if permanent { "vĩnh viễn" } else { "vào Thùng rác" }, paths.len(), first_few(paths, 5)));
     }
 }
 
@@ -1580,7 +1674,14 @@ pub async fn env_check(entries: Vec<String>) -> Result<Vec<crate::core::env_vars
 /// chưa có biến); trong Windows đã khác -> không ghi, trả `conflict`.
 #[tauri::command]
 pub async fn env_set(scope: String, name: String, value: Option<String>, base: Option<String>) -> Result<crate::core::env_vars::Outcome, String> {
-    blocking(move || crate::core::env_vars::set(&scope, &name, value, base.as_deref())).await?
+    blocking(move || {
+        let r = crate::core::env_vars::set(&scope, &name, value, base.as_deref());
+        if let Err(e) = &r {
+            util::log_line(&format!("[Biến môi trường] Không đổi được {name} ({scope}): {}", plain(e)));
+        }
+        r
+    })
+    .await?
 }
 
 /// Xoá lịch sử hoàn tác (giữ giá trị cũ của các biến đã sửa).
@@ -1592,7 +1693,14 @@ pub async fn env_history_clear() -> Result<(), String> {
 /// Hoàn tác thay đổi `id` của lịch sử. `old` = giá trị sẽ được đặt lại mà trang đang hiện (null = xoá biến).
 #[tauri::command]
 pub async fn env_restore(id: u64, old: Option<String>) -> Result<crate::core::env_vars::Outcome, String> {
-    blocking(move || crate::core::env_vars::restore(id, old.as_deref())).await?
+    blocking(move || {
+        let r = crate::core::env_vars::restore(id, old.as_deref());
+        if let Err(e) = &r {
+            util::log_line(&format!("[Biến môi trường] Không hoàn tác được: {}", plain(e)));
+        }
+        r
+    })
+    .await?
 }
 
 // ---------------- Cổng (ports) ----------------
@@ -1730,6 +1838,25 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
     use std::sync::Mutex;
+
+    /// Dọn là xoá hẳn, nên log nói rõ đã dọn thư mục nào; nhóm có hàng chục thư mục cũng chỉ một dòng.
+    #[test]
+    fn a_cleanup_leaves_one_short_line_per_item() {
+        let item = |id: &str, name: &str, paths: &[&str]| cleanup::ItemOut { id: id.into(), name: name.into(), paths: paths.iter().map(|p| p.to_string()).collect(), ..Default::default() };
+        let out = cleanup::ApplyOut {
+            results: vec![
+                cleanup::ItemResult { id: "a".into(), removed: 12, bytes: 3 << 20, skipped: 2, kept_recent: 1, error: Some("một phần".into()), ..Default::default() },
+                cleanup::ItemResult { id: "recycle".into(), removed: 4, ..Default::default() },
+            ],
+            items: vec![item("a", "Trình duyệt", &[r"C:\1", r"C:\2", r"C:\3", r"C:\4", r"C:\5"]), item("recycle", "Thùng rác", &[])],
+            took_ms: 0.0,
+        };
+        let all = cleanup_log(&out, &HashMap::new());
+        assert!(all[0].contains("Trình duyệt: xoá 12 tệp") && all[0].contains("bỏ qua 2; giữ 1 tệp mới; lỗi: một phần – C:\\1; C:\\2; C:\\3; và 2 mục nữa"), "{}", all[0]);
+        assert!(all[1].starts_with("[Dọn dẹp] Thùng rác: xoá 4 tệp") && !all[1].contains('–'), "{}", all[1]);
+        let part = cleanup_log(&out, &HashMap::from([("a".to_string(), vec![1])]));
+        assert!(part[0].ends_with(r"– C:\2"), "{}", part[0]);
+    }
 
     fn du_wait(s: &du::Scan) {
         while !s.is_done() {

@@ -20,7 +20,6 @@ import EnvPath from './widgets/EnvPath.svelte';
 import Ports from './widgets/Ports.svelte';
 import Shortcuts from './widgets/Shortcuts.svelte';
 
-export const SIZES = ['s', 'm', 'l'];
 
 export const WIDGETS = {
   resources: { comp: Resources, nav: 'performance', sizes: ['l'], size: 'l' },

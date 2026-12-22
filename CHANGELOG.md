@@ -22,6 +22,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Text size.** Settings → Appearance → **Text and interface size** makes everything in the app larger or smaller, from 90 % to 150 %. The app remembers it for the next start.
 - **Support for Windows contrast themes.** The selected row, switches, the open tab, size bars and the keyboard position now stay visible when a contrast theme is on. They used to disappear.
 - **Tables work with screen readers.** The current row is reported to the screen reader as you press the arrow keys, and the app also says when the assistant has answered. Shift+F10 opens the row’s right-click menu, in tables that have one.
+- **See the licences of the open-source software inside the app.** Settings → About → Open-source software lists every library the app uses, with its version, source address and full licence text.
 
 ### Changed
 
@@ -158,6 +159,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The Memory icon shows on Windows 10.** It used to be an empty box.
 - **English page names match the sidebar.** Startup, Disk and Cleanup had different titles on their pages. Available memory is no longer called "free", and an app without usage records says "No recent use seen" instead of "Not used recently".
 - **Lists that were incomplete without saying so.** When some services, scheduled tasks or Microsoft Store apps cannot be read, the Startup, Services and Apps pages now say that the list is incomplete.
+- **The log is more complete.** Every cleanup item gets its own line (how much was removed, which item failed), and failed actions on startup entries, services, processes, apps, leftovers and environment variables are logged with the reason. Many errors used to appear on screen and then vanish.
 
 ### Security
 

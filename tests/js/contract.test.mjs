@@ -21,3 +21,16 @@ test('lệnh của backend, api.js và mock khớp nhau', () => {
 test('mọi lệnh có trong docs/contract-v2.md', () => {
   assert.deepEqual([...rust].filter((c) => !new RegExp(`\\b${c}\\b`).test(doc)), []);
 });
+
+test('mọi sự kiện, công cụ của trợ lý và loại đề xuất có trong docs/contract-v2.md', async () => {
+  const src = ['commands', 'monitor', 'tray', 'update'].map((f) => read(`src-tauri/src/${f}.rs`)).join('\n');
+  const { ACTION_KINDS } = await import('../../src/lib/aiActions.js');
+  const names = [...all(src, /emit\("(\w+)"/g), ...all(read('src-tauri/src/core/agent_tools.rs'), /tool\("(\w+)"/g), ...Object.keys(ACTION_KINDS)];
+  assert.ok(names.length > 35, `chỉ thấy ${names.length} tên`);
+  assert.deepEqual(names.filter((n) => !new RegExp(`\`${n}\\b`).test(doc)), []);
+});
+
+test('mock coi đúng những dịch vụ backend coi là quan trọng', () => {
+  const list = (text, re) => (text.match(re)[1].match(/["'](\w+)["']/g) || []).map((x) => x.slice(1, -1)).sort();
+  assert.deepEqual(list(read('src/lib/mock.js'), /const CRITICAL = new Set\(\[([\s\S]*?)\]\)/), list(read('src-tauri/src/core/mod.rs'), /pub const CRITICAL: &\[&str\] = &\[([\s\S]*?)\];/));
+});

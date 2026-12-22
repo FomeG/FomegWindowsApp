@@ -3,6 +3,7 @@
   import { sys } from './sys.svelte.js';
   import { prefs } from './prefs.svelte.js';
   import { fmtPct, fmtGB, fmtInt } from './format.js';
+  import { C, rgb } from './colors.js';
   import { APP_VERSION } from './version.js';
   import IntervalSelect from './IntervalSelect.svelte';
   import Glyph from './Glyph.svelte';
@@ -22,8 +23,8 @@
     <span class="sb-admin on" title={store.settings.admin_session ? t('shell.admin.on_tip') : t('shell.admin.always_tip')}><Glyph name="admin" size={11} /> {t('shell.admin.on')}</span>
   {/if}
   {#if m}
-    <span><span class="sb-dot" style="background:rgb(56,139,230)"></span>CPU <b>{fmtPct(m.cpu.total)}</b></span>
-    <span><span class="sb-dot" style="background:rgb(160,108,213)"></span>{t('shell.status.mem')} <b>{fmtGB(m.mem.used)}</b> / {fmtGB(m.mem.total)}</span>
+    <span><span class="sb-dot" style="background:{rgb(C.cpu)}"></span>CPU <b>{fmtPct(m.cpu.total)}</b></span>
+    <span><span class="sb-dot" style="background:{rgb(C.mem)}"></span>{t('shell.status.mem')} <b>{fmtGB(m.mem.used)}</b> / {fmtGB(m.mem.total)}</span>
     <span>{t('shell.status.procs', { n: fmtInt(m.counts?.processes), count: m.counts?.processes ?? 0 })}</span>
   {/if}
   <span class="grow"></span>

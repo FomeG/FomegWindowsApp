@@ -399,6 +399,7 @@ npm run build:mcp      # riêng máy chủ MCP: target\release\fomeg-windows-app
 npm test               # kiểm tra nhanh: test Rust + test JS + đa ngôn ngữ, phần nào không đổi thì bỏ qua
 npm run test:full      # chạy hết, kể cả các test chạm vào máy thật (machine_*)
 npm run check:i18n     # thiếu khoá dịch / chữ tiếng Việt viết cứng
+npm run licenses       # ghi lại THIRD-PARTY-NOTICES.txt (giấy phép của các thư viện) sau khi đổi thư viện
 ```
 
 Riêng backend (trong `src-tauri`):

@@ -297,7 +297,7 @@ fn is_log_file(name: &str) -> bool {
 /// Không đi vào: thư viện dự án, kho git, dữ liệu ứng dụng Store (LocalCache có thể chứa dữ liệu thật, vd. Python Store).
 /// Extension / môi trường Python: thư mục tên "cache" trong đó có thể là một phần của extension / thư viện.
 /// Thư mục của chính app này: WebView đang dùng.
-const SKIP_NAMES: &[&str] = &["node_modules", ".git", "localcache", "windowsapps", "extensions", "site-packages", ".venv", "venv", "envs", "filestore", "com.fomeg.windows-app", "com.quanlykhoidong.app"];
+const SKIP_NAMES: &[&str] = &["node_modules", ".git", "localcache", "windowsapps", "extensions", "site-packages", ".venv", "venv", "envs", "filestore", "com.fomeg.windows-app", "com.fomeg.windows-app.dev", "com.quanlykhoidong.app"];
 
 /// Plugin của Claude Code / Codex: `plugins\cache` chính là nơi plugin ĐÃ CÀI nằm, không phải bản tải tạm.
 const PLUGIN_HOMES: &[&str] = &[".claude", ".codex"];
@@ -363,7 +363,7 @@ const KNOWN: &[(&[&str], &str, &str)] = &[
 /// Đoạn đường dẫn không mang tên ứng dụng (bỏ qua khi đặt tên nhóm).
 const GENERIC: &[&str] = &["user data", "default", "profiles", "local", "roaming", "app", "data"];
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct ItemOut {
     pub id: String,
     /// temp | system | cache | dev | other

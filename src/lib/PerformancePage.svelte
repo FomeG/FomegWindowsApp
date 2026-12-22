@@ -123,7 +123,7 @@
       <div class="placeholder">{#each Array(5) as _, i (i)}<span class="sk" style="width:{90 - i * 12}%"></span>{/each}</div>
     {:else}
       <header class="perf-head">
-        <h1>{sel.kind === 'gpu' ? sel.name : sel.name}</h1>
+        <h1>{sel.name}</h1>
         <span class="perf-model ellipsis">
           {#if sel.kind === 'cpu'}{info?.cpu_name || ''}
           {:else if sel.kind === 'mem'}{fmtGB(m.mem.total)}

@@ -58,7 +58,7 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
   |---|---|
   | `update_info()` | `{ enabled, version, repo }` |
   | `update_check()` | `null` (đã mới nhất) hoặc `{ version, current, notes, date_ms }`. Endpoint `https://github.com/{repo}/releases/latest/download/latest.json`, timeout 30 s. Bản tìm được giữ trong `State<Pending>` để cài đúng bản người dùng đã thấy. |
-  | `update_install()` | `download_and_install`; sự kiện `update_progress { stage: download\|install, got, total }` tối đa ~7 lần/giây. Thành công: plugin chạy bộ cài rồi `exit(0)` (không trả về). Lỗi: `Err` (đã dịch, `locales/update.yml`), bản đã báo vẫn giữ để thử lại, ghi `util::log_line`. |
+  | `update_install()` | tải và kiểm chữ ký bằng plugin, rồi `core/installer.rs` chạy bộ cài; sự kiện `update_progress { stage: download\|install, got, total }` tối đa ~7 lần/giây. Thành công: bộ cài đã chạy thì app thoát (không trả về). `update_cancel()` huỷ lúc đang tải. Lỗi: `Err` (đã dịch, `locales/update.yml`), bản đã báo vẫn giữ để thử lại, ghi `util::log_line`. |
 - Plugin tự kiểm chữ ký trước khi chạy bộ cài; bộ cài bị tráo / hỏng bị từ chối.
 
 ### Frontend

@@ -15,6 +15,16 @@ use super::util;
 const OLD_DIR: &str = "QuanLyKhoiDong";
 const OLD_WEBVIEW: &str = "com.quanlykhoidong.app";
 pub(crate) const NEW_WEBVIEW: &str = "com.fomeg.windows-app";
+
+/// Identifier lúc chạy = tên thư mục dữ liệu WebView2. Bản debug (`tauri dev`) có hồ sơ trình duyệt riêng: trang dev phục vụ
+/// qua http://localhost, không dùng chung localStorage và bộ nhớ đệm với bản đã cài.
+pub(crate) fn webview_id() -> &'static str {
+    if cfg!(debug_assertions) {
+        "com.fomeg.windows-app.dev"
+    } else {
+        NEW_WEBVIEW
+    }
+}
 const OLD_REG: &str = r"Software\QuanLyKhoiDong";
 const OLD_MCP: [&str; 2] = ["qlkd-mcp.exe", "qlkd-mcp.exe.old"];
 

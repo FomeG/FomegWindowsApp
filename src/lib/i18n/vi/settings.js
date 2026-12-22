@@ -265,6 +265,10 @@ export default {
   'settings.about.data': 'Thư mục dữ liệu',
   'settings.about.data_desc': 'Cấu hình AI (khoá đã mã hoá), cuộc trò chuyện AI đã lưu (mã hoá), bộ nhớ đệm, lịch sử ứng dụng, MCP.',
   'settings.about.open_failed': 'Không mở được thư mục',
+  'settings.about.oss': 'Phần mềm nguồn mở',
+  'settings.about.oss_desc': 'Các thư viện có trong app và nguyên văn giấy phép của chúng.',
+  'settings.about.oss_show': 'Xem',
+  'settings.about.oss_hide': 'Ẩn',
 
   // Máy này
   'settings.m.this': 'Máy này',

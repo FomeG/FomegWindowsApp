@@ -19,7 +19,7 @@ Windows-only desktop app "Vietnamese's Ultimate W App" (Tauri 2 + Svelte 5 + Vit
 
 ```powershell
 npm install
-npm run tauri dev       # Vite :1420 + debug exe, NOT elevated (writes fail with "Không đủ quyền")
+npm run tauri dev       # Vite :1420 + debug exe, NOT elevated (writes fail with "Không đủ quyền"); debug builds use their own browser profile (`…windows-app.dev`)
 npm run dev             # UI only in a browser, mock backend (src/lib/mock.js + mock-v2.js)
 npm run tauri build     # target\release\fomeg-windows-app.exe (builds and embeds the MCP exe first)
 npm run build:mcp       # target\release\fomeg-windows-app-mcp.exe
@@ -30,6 +30,7 @@ npm run test:js         # only tests/js (frontend logic + commands vs mocks vs c
 npm run check:i18n      # missing i18n keys (frontend + tr!) / hard-coded Vietnamese (CI runs it)
 npm run bump 0.3.1      # or patch|minor|major; package.json is the only version source
 npm run notes           # preview the GitHub Release body
+npm run licenses        # rewrite THIRD-PARTY-NOTICES.txt after adding or updating a dependency (a JS test checks it)
 
 # backend: inside src-tauri/, or at the root with -p fomeg-windows-app
 cargo check

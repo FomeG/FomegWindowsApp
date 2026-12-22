@@ -259,6 +259,10 @@ export default {
   'settings.about.data': 'Data folder',
   'settings.about.data_desc': 'AI configuration (encrypted keys), saved AI conversations (encrypted), caches, app history, MCP.',
   'settings.about.open_failed': 'Could not open the folder',
+  'settings.about.oss': 'Open-source software',
+  'settings.about.oss_desc': 'The libraries inside the app and the full text of their licences.',
+  'settings.about.oss_show': 'View',
+  'settings.about.oss_hide': 'Hide',
 
   'settings.m.this': 'This PC',
   'settings.m.machine': 'Machine',

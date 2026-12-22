@@ -25,11 +25,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const jitter = (base) => base * (0.7 + rand() * 0.6);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
+// như CRITICAL của core/mod.rs (tests/js/contract.test.mjs so hai danh sách)
 const CRITICAL = new Set([
-  'RpcSs', 'RpcEptMapper', 'DcomLaunch', 'LSM', 'SamSs', 'EventLog', 'Winmgmt', 'BFE', 'mpssvc', 'WinDefend',
-  'Power', 'PlugPlay', 'CryptSvc', 'Dhcp', 'Dnscache', 'ProfSvc', 'Schedule', 'gpsvc', 'BrokerInfrastructure',
-  'CoreMessagingRegistrar', 'SystemEventsBroker', 'StateRepository', 'UserManager', 'AudioSrv', 'AudioEndpointBuilder',
-  'nsi', 'Wcmsvc', 'TimeBrokerSvc', 'wscsvc', 'SecurityHealthService',
+  'wuauserv', 'UsoSvc', 'BITS', 'WinDefend', 'WdNisSvc', 'SecurityHealthService', 'mpssvc', 'BFE', 'RpcSs',
+  'RpcEptMapper', 'DcomLaunch', 'LSM', 'EventLog', 'EventSystem', 'Dhcp', 'Dnscache', 'nsi', 'NlaSvc', 'netprofm',
+  'Wcmsvc', 'WlanSvc', 'LanmanWorkstation', 'AudioSrv', 'AudioEndpointBuilder', 'Schedule', 'ProfSvc', 'Winmgmt',
+  'CryptSvc', 'SamSs', 'TextInputManagementService', 'Power', 'PlugPlay', 'SystemEventsBroker', 'TimeBrokerSvc',
+  'TokenBroker', 'AppXSvc', 'StateRepository', 'CoreMessagingRegistrar', 'gpsvc', 'UserManager', 'Themes', 'SENS',
+  'sppsvc', 'TrustedInstaller', 'msiserver', 'DeviceInstall', 'DispBrokerDesktopSvc', 'BrokerInfrastructure',
+  'ShellHWDetection', 'KeyIso', 'VaultSvc', 'Appinfo', 'camsvc', 'WpnService', 'FontCache', 'DPS', 'DusmSvc',
+  'CDPSvc', 'InstallService', 'ClipSVC', 'LicenseManager',
 ]);
 
 // [tên dịch vụ, tên hiển thị, nhóm svchost (hoặc '' nếu exe riêng), start_type, chạy?]

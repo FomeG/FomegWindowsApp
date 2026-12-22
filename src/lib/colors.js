@@ -12,5 +12,7 @@ export const C = {
   bat: '214,170,40',
   ded: '63,185,80',
   shared: '120,170,90',
+  hot: '232,83,74',
+  warm: '227,163,59',
 };
 export const rgb = (c) => `rgb(${c})`;

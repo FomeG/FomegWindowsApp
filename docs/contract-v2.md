@@ -1,6 +1,7 @@
-# Backend contract v2 (performance, processes, AI)
+# Backend contract
 
-Additions to the existing contract (see `src/lib/api.js`). All sizes are bytes, rates are bytes/second,
+Every command and event between the UI (`src/lib/api.js`) and the Rust backend. `tests/js/contract.test.mjs` checks that no command, event,
+AI tool or action kind is missing here. All sizes are bytes, rates are bytes/second,
 percentages are 0..100 floats, times are Unix milliseconds unless stated.
 
 ## System metrics
@@ -33,6 +34,11 @@ shown), `name` the connection name, `desc` the adapter model.
 `gpus[].id` belongs to the card: it stays the same when the card's driver restarts or the card comes back later in the same run.
 When Windows' performance counters are damaged or turned off, `disks` is empty and `gpu_counters` is `false` (the GPU numbers are then
 meaningless zeros): show "–", not 0. The backend tries again every minute.
+
+### Event `ram` (every tick)
+`{ t, used, total, items: [[item id, MB]], top: [{ name, mb, count }], reset }`: memory of the startup entries and services
+(`core/track.rs`), only the values that changed since the last tick; `reset: true` = the full list, forget the old one. `top` = the ten
+program names using the most memory, `count` = how many processes have that name.
 
 ### Command `system_info({ refresh? })` → static facts + the disks and GPUs present
 The answer is kept for the session. Ask again with `refresh: true` when the disks or GPUs (`id` + `name`) in `metrics` are no longer the
@@ -363,7 +369,8 @@ All args are snake_case. Every command reads or writes the disk and runs on a ba
 ## Agent tools (read-only) — `core/agent_tools.rs`, `core/mcp.rs`
 Shared by the in-app assistant (tool-use loop in `ai_send`) and `fomeg-windows-app-mcp.exe` (MCP over stdio). Names: `system_overview`,
 `hardware`, `metrics_history` (app only, `minutes` 1–360, limited to what the app keeps), `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`,
-`service_details`, `ports`, `drives`, `disk_usage` (current Disk scan, app only), `scan_folder` (measures one folder now, ≤ 12 s, tree `depth` 1–3), `folder_files`, `cleanup_report`, `app_info`.
+`service_details`, `ports`, `drives`, `disk_usage` (current Disk scan, app only), `scan_folder` (measures one folder now, ≤ 12 s, tree `depth` 1–3), `folder_files`,
+`cleanup_report`, `installed_apps`, `app_folders` (folders of one app, measured, shared ones marked), `leftovers`, `environment_variables`, `app_info`.
 Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or starts anything.
 `app_info` also reports the performance history length and whether the app starts with Windows (its entry in the Run key); `startup_items` marks that entry (`autostart::is_own`).
 - `mcp_info()` → `{ path, exists, embedded }`. Release builds embed `fomeg-windows-app-mcp.exe` and extract it to
@@ -504,8 +511,19 @@ blocks Windows-owned / free ports, and frees the chosen ports with `freePorts`.
 
 ## AI action proposals (shared)
 
-Model replies may contain fenced blocks whose language is a registered action (`src/lib/aiActions.js`): `xoa` (delete
-paths) and `dong_cong` (end the programs holding ports). Each line is `target | short reason`. `markdown.js` renders a card
+Model replies may contain fenced blocks whose language is a registered action (`src/lib/aiActions.js`). Each line is `target | short reason`:
+
+| Kind | Does | Target |
+| --- | --- | --- |
+| `xoa` | delete a file or folder | full path |
+| `dong_cong` | end the programs holding a port | port number |
+| `don_dep` | clean items of the Cleanup page | item id from `<cleanup>` (`user_temp`, `cache:discord`) |
+| `tat_khoi_dong` | switch a startup entry off | its name or id |
+| `dich_vu` | change a service | `name: thu_cong / tat_han / tu_dong / tu_dong_tre / dung / chay` |
+| `ket_thuc` | end processes | `name.exe` (all of that name) or `PID name.exe` |
+| `bien_moi_truong` | edit an environment variable | `user / system NAME += entry`, `-= entry`, `= value`, `xoa` |
+
+ `markdown.js` renders a card
 (max 4 lines + "Xem lại…" button with `data-act` = kind, `data-idx` = action-block index in the message); `parseActionBlocks`
 reads the raw text. Clicking sets `ai.review = { kind, items }` and `ActionReview.svelte` opens: it loads/validates the items
 with that kind's handler in `src/lib/reviewKinds.js` (`load`, `options`, `confirmLabel`, `summary`, `run`, `after`).
@@ -555,7 +573,7 @@ App = { id, kind: 'win32'|'store', name, publisher, version, installed /* ms, 0 
 id = 'w|m64|<key>' | 'w|m32|<key>' | 'w|u|<key>' | 's|<PackageFullName>'
 
 apps_measure({ gen, paths }) -> ()        // biggest first, ≤ 6 threads; calling again or apps_measure_stop() cancels
-event app_size { gen, path, bytes, files, done /* false = budget hit, bytes is a minimum */ }   // none for a folder that can't be listed
+event `app_size` { gen, path, bytes, files, done /* false = budget hit, bytes is a minimum */ }   // none for a folder that can't be listed
 apps_measure_stop() -> ()
 
 apps_uninstall({ id }) -> name            // starts the app's own uninstaller (or RemovePackageAsync); one at a time
