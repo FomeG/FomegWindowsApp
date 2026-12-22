@@ -1356,17 +1356,22 @@ fn system_text(Frame { tools, en }: Frame) -> String {
     s
 }
 
+/// `cache`: nhớ đệm cả cuộc trò chuyện, không chỉ lời dặn và danh sách tool. Claude tự đặt mốc ở khối cuối của mỗi yêu cầu, nên
+/// các vòng tra cứu và câu hỏi sau đọc lại phần đã gửi với giá rẻ hơn nhiều.
 fn anthropic_body(
     config: &ProviderSettings,
     system: &str,
     messages: &[Value],
     tools: Option<ToolsOnWire<'_>>,
+    cache: bool,
 ) -> Result<Vec<u8>, serde_json::Error> {
     #[derive(Serialize)]
     struct RequestBody<'a> {
         model: &'a str,
         max_tokens: u32,
         stream: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<Value>,
         #[serde(skip_serializing_if = "Option::is_none")]
         tools: Option<Vec<Value>>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1384,6 +1389,7 @@ fn anthropic_body(
         // gồm cả phần suy nghĩ, nên mức cao cần nhiều hơn (các model cũ chỉ cho tới 32.000)
         max_tokens: if supports_effort(&config.model, &config.effort) && matches!(config.effort.as_str(), "xhigh" | "max") { 64_000 } else { 32_000 },
         stream: true,
+        cache_control: cache.then(|| json!({"type": "ephemeral"})),
         tools: tools.map(|t| {
             t.defs
                 .iter()
@@ -1535,8 +1541,9 @@ struct Client<'a> {
     agent: ureq::Agent,
 }
 
-/// Máy chủ tuỳ chỉnh đã từ chối `stream_options` trong lần chạy này: các câu sau không gửi nữa.
-static NO_STREAM_OPTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Máy chủ đã từ chối trường không bắt buộc trong lần chạy này: các câu sau không gửi nữa. Trường đó là `stream_options` với máy
+/// chủ OpenAI-compatible, `cache_control` ở cấp ngoài cùng với máy chủ trung gian của Claude.
+static NO_EXTRAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Máy chủ báo số token ít hơn hẳn những gì đã gửi: nó đã cắt bớt cho vừa giới hạn ngữ cảnh (Ollama mặc định 4096, và không
 /// báo gì). Hoặc đúng bằng một cỡ ngữ cảnh thường gặp, hoặc dưới một token cho mỗi 6 ký tự.
@@ -1652,7 +1659,7 @@ impl<'a> Client<'a> {
     /// gọi tool nữa (tối đa TOOL_ROUNDS vòng / TOOL_DEADLINE / TOOL_TRANSCRIPT ký tự kết quả; vòng cuối cấm gọi tool).
     ///
     /// Máy chủ từ chối yêu cầu (400…) thì gửi lại vòng đó theo cách khác, mỗi cách nhiều nhất một lần:
-    /// - Claude từ chối khối thinking cũ: bỏ hết các khối đó;
+    /// - Claude từ chối khối thinking cũ: bỏ hết các khối đó; máy chủ trung gian không biết `cache_control`: bỏ nó;
     /// - máy chủ OpenAI-compatible: thêm / bỏ phần suy luận theo lời báo lỗi, rồi gộp các lượt cũ thành chữ, bỏ
     ///   `stream_options` (vòng đầu), cuối cùng là không có tool, kết quả đã tra cứu thành chữ (`Notes::NO_LOOKUPS`).
     fn stream_response(
@@ -1671,8 +1678,8 @@ impl<'a> Client<'a> {
         let mut system = system_text(Frame { tools: tools.is_some(), en });
         let (mut thinking, mut echo, mut folded) = (true, Echo::Own, false);
         let server = &self.base.url;
-        let refused_options = || NO_STREAM_OPTIONS.lock().unwrap_or_else(|e| e.into_inner());
-        let mut ask_usage = !claude && !refused_options().contains(server);
+        let no_extras = || NO_EXTRAS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut extras = !no_extras().contains(server);
         let mut notes = Notes::default();
         let mut lookups = String::new();
         let mut exchange: Vec<Value> = Vec::new();
@@ -1690,10 +1697,10 @@ impl<'a> Client<'a> {
             } else {
                 wire.messages(history, &user.clone().with_block("tool_results", &lookups), &[])
             };
-            let reply = match self.request_round(settings, &system, &messages, on_wire, ask_usage, round == 0, cancelled, emit) {
+            let reply = match self.request_round(settings, &system, &messages, on_wire, extras, round == 0, cancelled, emit) {
                 Ok(Some(reply)) => {
-                    if !claude && !ask_usage && !refused_options().contains(server) {
-                        refused_options().push(server.clone());
+                    if !extras && !no_extras().contains(server) {
+                        no_extras().push(server.clone());
                     }
                     reply
                 }
@@ -1701,8 +1708,11 @@ impl<'a> Client<'a> {
                 Err(failure) => {
                     let bad_request = matches!(failure.status, Some(400 | 422));
                     // chỉ vòng đầu mới có thể hỏng vì `stream_options`; OpenAI thì chắc chắn nhận nó
-                    let options = round == 0 && ask_usage && self.provider == Provider::Custom && bad_request;
-                    if claude {
+                    let options = round == 0 && extras && self.provider == Provider::Custom && bad_request;
+                    if claude && extras && bad_request && failure.says("cache_control") {
+                        extras = false;
+                        continue;
+                    } else if claude {
                         let old_thinking = failure.says("thinking") || failure.says("signature");
                         if bad_request && old_thinking && thinking && wire::carries_thinking(&messages) {
                             thinking = false;
@@ -1710,7 +1720,7 @@ impl<'a> Client<'a> {
                             continue;
                         }
                     } else if options && (on_wire.is_none() || failure.says("stream_options")) {
-                        ask_usage = false;
+                        extras = false;
                         continue;
                     } else if on_wire.is_some() && (bad_request || (failure.status == Some(404) && failure.says("tool"))) {
                         let reasoning = failure.says("reasoning");
@@ -1721,7 +1731,7 @@ impl<'a> Client<'a> {
                         } else if round == 0 && !folded && !history.is_empty() && (reasoning || wire.has_old_lookups(history)) {
                             folded = true;
                         } else if options && !failure.says("tool") {
-                            ask_usage = false;
+                            extras = false;
                         } else {
                             tools = None;
                             notes.add(Notes::NO_LOOKUPS);
@@ -1818,15 +1828,15 @@ impl<'a> Client<'a> {
         system: &str,
         messages: &[Value],
         tools: Option<ToolsOnWire<'_>>,
-        ask_usage: bool,
+        extras: bool,
         first: bool,
         cancelled: &dyn Fn() -> bool,
         emit: &dyn Fn(StreamEvent<'_>),
     ) -> Result<Option<Reply>, Failure> {
         let body = if self.provider == Provider::Anthropic {
-            anthropic_body(settings, system, messages, tools).map_err(|_| tr!("ai.err.make_request_claude"))?
+            anthropic_body(settings, system, messages, tools, extras).map_err(|_| tr!("ai.err.make_request_claude"))?
         } else {
-            serde_json::to_vec(&openai_body(&settings.model, messages, tools, ask_usage)).map_err(|_| tr!("ai.err.make_request"))?
+            serde_json::to_vec(&openai_body(&settings.model, messages, tools, extras)).map_err(|_| tr!("ai.err.make_request"))?
         };
         let body = Arc::new(body);
         let silence = if self.provider == Provider::Anthropic { SILENCE_CLAUDE } else { SILENCE_OTHERS };
@@ -3160,7 +3170,7 @@ mod tests {
             json!({"role": "assistant"}),
         ];
         let stored = messages.clone();
-        let body = anthropic_body(&ProviderSettings::anthropic(), SYSTEM, &messages, None).unwrap();
+        let body = anthropic_body(&ProviderSettings::anthropic(), SYSTEM, &messages, None, true).unwrap();
         let outgoing: Value = serde_json::from_slice(&body).unwrap();
         // chỉ lời gọi sau khối `fallback` cuối cùng mới được chạy
         let reply = Reply { anthropic_raw: messages[2]["content"].as_array().cloned(), ..Reply::default() };
@@ -3256,7 +3266,7 @@ mod tests {
                 effort: "max".into(),
                 ..ProviderSettings::default()
             };
-            let body = anthropic_body(&config, SYSTEM, &[], None).unwrap();
+            let body = anthropic_body(&config, SYSTEM, &[], None, true).unwrap();
             let body: Value = serde_json::from_slice(&body).unwrap();
             // trong lịch sử có khối `fallback` thì model nào cũng phải kèm header beta
             assert!(needs_fallback_beta(model, &[json!({"role": "assistant", "content": [{"type": "fallback"}]})]));
@@ -3267,6 +3277,7 @@ mod tests {
             assert_eq!(headers["x-api-key"], "test-key");
             assert_eq!(headers["anthropic-version"], "2026-10-21");
             assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+            assert_eq!(body["cache_control"], json!({"type": "ephemeral"}));
             assert_eq!(body["max_tokens"], if effort.is_some() { 64_000 } else { 32_000 });
             assert_eq!(
                 body.get("fallbacks").and_then(Value::as_str),
@@ -3287,8 +3298,8 @@ mod tests {
             effort: "không-hợp-lệ".into(),
             ..ProviderSettings::default()
         };
-        let body: Value = serde_json::from_slice(&anthropic_body(&invalid, SYSTEM, &[], None).unwrap()).unwrap();
-        assert!(body.get("output_config").is_none());
+        let body: Value = serde_json::from_slice(&anthropic_body(&invalid, SYSTEM, &[], None, false).unwrap()).unwrap();
+        assert!(body.get("output_config").is_none() && body.get("cache_control").is_none());
     }
 
     #[test]

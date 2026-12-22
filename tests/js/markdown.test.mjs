@@ -86,6 +86,15 @@ test('kết thúc tiến trình: PID, tên exe và cả hai', () => {
   assert.equal(read('12 tiến trình Chrome'), undefined);
 });
 
+test('model bị lặp viết danh sách / trích dẫn lồng hàng nghìn tầng: vẫn hiện được, không văng lỗi', () => {
+  for (const mark of ['>', '- ', '1. ']) {
+    const html = renderMarkdown('đầu\n\n' + mark.repeat(8000) + 'cuối');
+    assert.ok(html.startsWith('<p>đầu</p>') && html.includes('cuối'), mark);
+  }
+  // các tầng bình thường không đổi
+  assert.equal(renderMarkdown('> a\n>> b').match(/<blockquote>/g).length, 2);
+});
+
 test('đường dẫn Windows trong câu chữ giữ nguyên dấu \\', () => {
   const text = (s) => renderMarkdown(s).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
   for (const p of ['C:\\Users\\ADMIN\\.gradle', 'D:\\Game\\_CommonRedist\\_x', 'HKLM\\SOFTWARE\\_x', 'HKCU\\_x', '\\\\server\\share\\.cache', '%TEMP%\\.x', 'C:\\Program Files\\.foo', 'C:\\Temp\\*.log', 'D:\\.nuget', 'AppData\\Local\\.cache']) {

@@ -197,8 +197,20 @@ function renderList(lines, i, out) {
   return i;
 }
 
+/** Danh sách và trích dẫn lồng nhau tối đa bấy nhiêu tầng, sâu hơn thì hiện nguyên văn (model bị lặp có thể viết hàng nghìn dấu >). */
+const MAX_DEPTH = 40;
+let depth = 0;
+
 /** Danh sách dòng (đã escape) -> HTML. tight = trong mục danh sách sát nhau, đoạn văn không bọc <p>. */
 function blocks(lines, tight = false) {
+  if (depth >= MAX_DEPTH) return lines.join('<br>');
+  depth++;
+  const html = blocksIn(lines, tight);
+  depth--;
+  return html;
+}
+
+function blocksIn(lines, tight) {
   const out = [];
   let i = 0;
   while (i < lines.length) {
@@ -287,8 +299,16 @@ function actionCard(kind, buf, closed) {
 function render(src, finished) {
   acts = [];
   done = finished;
+  depth = 0;
   const lines = escapeHtml(src || '').replaceAll(PH, '').replace(/\r\n?/g, '\n').split('\n');
-  return blocks(lines);
+  try {
+    return blocks(lines);
+  } catch (e) {
+    // không để một câu trả lời lạ làm hỏng cả khung chat (câu đã lưu thì lần mở nào cũng hỏng)
+    console.error('markdown', e);
+    acts = [];
+    return `<p>${lines.join('<br>')}</p>`;
+  }
 }
 
 /** Các khối hành động trong câu trả lời (chuỗi thô) -> [{ kind, items }], đúng thứ tự data-idx của renderMarkdown. */

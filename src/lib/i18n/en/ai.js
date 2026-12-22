@@ -116,6 +116,7 @@ export default {
   'ai.toast.copied': 'Reply copied',
   'ai.toast.copy_failed': 'Could not copy',
   'ai.usage': '{input} → {output} tokens',
+  'ai.usage_cached': '{input} ({cached} cached) → {output} tokens',
   'ai.setup.title': 'Set up {provider}',
   'ai.setup.missing': 'Add {list} to start chatting.',
   'ai.setup.open': 'Open settings',

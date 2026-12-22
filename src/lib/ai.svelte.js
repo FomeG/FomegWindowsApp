@@ -406,7 +406,7 @@ class Ai {
     }
     const m = this.#cur;
     // mọi sự kiện khác chữ: đưa chữ đang chờ vào tin nhắn trước, để thứ tự hiển thị đúng
-    if (e.kind !== 'delta') this.#flush();
+    if (e.kind !== 'delta') this.#flush(e.kind === 'done' || e.kind === 'error');
     if (m && !!m.retrying !== (e.kind === 'retry')) m.retrying = e.kind === 'retry';
     switch (e.kind) {
       case 'thinking':
@@ -465,9 +465,18 @@ class Ai {
   // chữ đã nhận nhưng chưa đưa vào tin nhắn đang chạy (xem case 'delta')
   #buf = '';
   #flushTimer = 0;
-  #flush() {
+  #held = false;
+  /** Đang bấm chuột hoặc bôi đen chữ trong câu trả lời đang chạy: chưa thêm chữ, vì mỗi lần thêm là dựng lại cả câu trả lời
+   *  (mất vùng đang chọn, nút vừa bấm biến mất). Xong lượt thì luôn hiện đủ. */
+  hold(on) {
+    if (on === this.#held) return;
+    this.#held = on;
+    if (!on) this.#flush();
+  }
+  #flush(all = false) {
     clearTimeout(this.#flushTimer);
     this.#flushTimer = 0;
+    if (this.#held && !all) return;
     const text = this.#buf;
     this.#buf = '';
     if (text && this.#cur) this.#cur.text += text;
@@ -483,7 +492,7 @@ class Ai {
   }
 
   #fail(msg) {
-    this.#flush();
+    this.#flush(true);
     this.#dropPending();
     const m = this.#cur;
     if (m) {
@@ -526,7 +535,7 @@ class Ai {
   /** Dừng câu trả lời. `leaving` = để sang cuộc khác: câu hỏi không quay lại ô nhập. */
   async cancel(leaving = false) {
     const id = this.chatId;
-    this.#flush(); // giữ phần chữ đã nhận tới lúc bấm Dừng
+    this.#flush(true); // giữ phần chữ đã nhận tới lúc bấm Dừng
     this.#dropPending();
     // kết thúc phía giao diện ngay, không phụ thuộc backend có gửi `done` hay không
     const m = this.#cur;

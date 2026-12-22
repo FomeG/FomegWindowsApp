@@ -38,6 +38,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The AI assistant and MCP answer faster and say how fresh the numbers are.** While the app is measuring, the tools for processes, CPU, RAM and GPU use the numbers it has just taken instead of measuring on their own and waiting another half second. Old numbers (the app hidden or paused) say how long ago they were taken.
 - **The Overview and Processes pages use less CPU while open.** Usage bars jump straight to the new value instead of sliding: drawing work drops from about 72 to 5 ms per second on the Overview and from 121 to 7 ms on Processes (measured on the test build in a browser). When you leave the Disk page during a scan, the app only follows the progress.
 - **The Users folder is scanned through the file table with administrator rights.** Scanning `C:\Users`, your own profile or a folder with very many files on the Disk page now also reads the file table directly, as for a whole drive, with a progress bar.
+- **Questions to Claude cost less.** The assistant turns on caching for the whole conversation: what was already sent in earlier questions and look-up steps is billed at the cache price, much lower than sending it again. The token count below an answer shows the total and how much came from the cache.
 
 ### Fixed
 
@@ -131,6 +132,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The assistant remembers a question that was stopped or lost its connection, with a "Try again" button.** After Stop or a network error it used to forget the question although it was still on screen. Now you can go on from the part already written, a question without any answer text returns to the box, and "Try again" sends it again with the same page data.
 - **An answer that was cut off has a note and a "Continue" button.** An answer that reached the maximum length used to look finished. A look-up step that was stopped no longer spins forever.
 - **Leaving a conversation while the assistant is answering asks first.** Starting a new conversation or opening a saved one no longer silently drops the unfinished answer.
+- **You can select and click inside an answer while it is being written.** Selected text used to be lost at once, because the answer was redrawn all the time. An answer that repeats itself endlessly no longer breaks the chat either.
 
 ### Security
 

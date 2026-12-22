@@ -38,6 +38,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trợ lý AI và MCP trả lời nhanh và đúng lúc hơn.** Khi app đang đo, các công cụ xem tiến trình, CPU, RAM, GPU dùng luôn số vừa đo thay vì đo riêng và chờ thêm nửa giây. Số liệu cũ (app đang ẩn hoặc tạm dừng) được ghi rõ là từ bao lâu trước.
 - **Trang Tổng quan và Tiến trình nhẹ máy hơn khi để mở.** Các thanh tỉ lệ nhảy thẳng tới số mới thay vì chạy từ từ: phần vẽ giảm từ khoảng 72 xuống 5 ms mỗi giây ở Tổng quan và từ 121 xuống 7 ms ở Tiến trình (đo trên bản thử trong trình duyệt). Rời trang Ổ cứng lúc đang quét thì app chỉ theo dõi tiến độ.
 - **Quét thư mục Users bằng bảng tệp khi có quyền quản trị.** Quét `C:\Users`, hồ sơ của bạn hoặc một thư mục rất nhiều tệp ở trang Ổ cứng cũng đọc thẳng bảng tệp như khi quét cả ổ, có thanh tiến độ.
+- **Hỏi Claude tốn ít tiền hơn.** Trợ lý bật bộ đệm cho cả cuộc trò chuyện: phần đã gửi ở câu trước và ở các bước tra cứu được tính theo giá bộ đệm, rẻ hơn nhiều so với gửi lại từ đầu. Số token dưới câu trả lời ghi tổng và phần đọc từ bộ đệm.
 
 ### Sửa lỗi
 
@@ -131,6 +132,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trợ lý nhớ câu hỏi bị dừng hoặc mất kết nối, và có nút "Thử lại".** Trước đây bấm Dừng hoặc gặp lỗi mạng là trợ lý quên câu đó dù nó vẫn trên màn hình. Giờ hỏi tiếp được từ phần đã trả lời, câu hỏi chưa có chữ trả lời nào thì quay lại ô nhập, và "Thử lại" gửi lại kèm đúng dữ liệu của trang.
 - **Câu trả lời bị cắt có ghi chú và nút "Viết tiếp".** Trước đây câu trả lời hết độ dài tối đa trông như đã xong. Bước tra cứu bị dừng cũng không còn quay mãi.
 - **Rời cuộc trò chuyện lúc trợ lý đang trả lời thì hỏi trước.** Mở cuộc mới hoặc cuộc đã lưu không còn âm thầm bỏ câu trả lời dở.
+- **Bôi đen và bấm được trong câu trả lời đang viết.** Trước đây chữ vừa bôi đen bị mất ngay vì câu trả lời được vẽ lại liên tục. Một câu trả lời bị lặp dài bất thường cũng không còn làm hỏng khung trò chuyện.
 
 ### Bảo mật
 

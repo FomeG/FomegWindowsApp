@@ -465,6 +465,51 @@ fn a_custom_server_may_refuse_the_token_count_or_cut_the_question() {
     assert_eq!([0, 1, 2].map(|i| requests[i].body.get("stream_options").is_some()), [true, false, false]);
 }
 
+/// Nhớ đệm cuộc trò chuyện của Claude: có ở mọi yêu cầu; máy chủ trung gian không biết trường đó thì gửi lại không kèm nó.
+#[test]
+fn claude_requests_are_cached_unless_the_server_refuses() {
+    let (base, server) = mock_server(&[
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+        ("400 Bad Request", "application/json", r#"{"error":{"type":"invalid_request_error","message":"cache_control: Extra inputs are not permitted"}}"#),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+        ("200 OK", "text/event-stream", ANTHROPIC_REPLY),
+    ]);
+    let config = config_for("anthropic", &base);
+    let chats = Chats::default();
+    for text in ["one", "two", "three"] {
+        assert_eq!(kinds(&send(&config.0, &chats, text, None)), ["thinking", "delta", "done"]);
+    }
+    let requests = server.join().unwrap();
+    let cached: Vec<bool> = requests.iter().map(|r| r.body["cache_control"] == json!({"type": "ephemeral"})).collect();
+    assert_eq!(cached, [true, true, false, false]);
+}
+
+/// Các vòng tra cứu của một câu hỏi dùng chung một kết nối (mở kết nối mới mỗi vòng tốn thêm bắt tay TCP + TLS).
+#[test]
+fn look_up_rounds_share_one_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = config_for("custom", &format!("http://{}/v1", listener.local_addr().unwrap()));
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        for body in [OPENAI_TOOL_CALL, OPENAI_REPLY] {
+            read_request(&mut stream);
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let prepared = AiConfig::load(&config.0).unwrap().prepare_send().unwrap();
+    let mut run = |_: &str, _: &Value| {
+        thread::sleep(Duration::from_millis(100));
+        Ok("RESULT".to_owned())
+    };
+    let defs = vec![json!({"name": "services", "description": "services", "inputSchema": {"type": "object", "properties": {}}})];
+    let kit = ai::ToolKit { defs, run: &mut run, label: |_| "dữ liệu" };
+    let last = RefCell::new(Value::Null);
+    Chats::default().send(prepared, "chat", "one", None, &[], Some(kit), &Stop::default(), &|e| *last.borrow_mut() = serde_json::to_value(e).unwrap());
+    assert_eq!(last.into_inner()["kind"], "done");
+    server.join().unwrap();
+}
+
 /// Mất kết nối giữa câu trả lời: báo lỗi, câu sau vẫn thấy phần đã trả lời; "Thử lại" thì hỏi như chưa có lượt đó.
 #[test]
 fn an_answer_cut_by_the_network_can_be_continued_or_retried() {

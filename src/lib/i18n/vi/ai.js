@@ -111,6 +111,7 @@ export default {
   'ai.toast.copied': 'Đã sao chép câu trả lời',
   'ai.toast.copy_failed': 'Không sao chép được',
   'ai.usage': '{input} → {output} token',
+  'ai.usage_cached': '{input} ({cached} từ bộ đệm) → {output} token',
   'ai.setup.title': 'Thiết lập {provider}',
   'ai.setup.missing': 'Cần bổ sung {list} để trò chuyện.',
   'ai.setup.open': 'Mở cài đặt',

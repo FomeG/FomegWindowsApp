@@ -91,6 +91,25 @@ test('dừng giữa lúc tra cứu rồi thử lại: gửi lại dữ liệu tr
   on('done', { stop_reason: 'stop', usage: null });
 });
 
+test('đang bôi đen chữ thì chưa dựng lại câu trả lời, xong lượt thì đủ chữ', async () => {
+  await ai.newChat();
+  await ai.send('câu 1');
+  const wait = () => new Promise((r) => setTimeout(r, 90));
+  on('delta', { text: 'một ' });
+  await wait();
+  ai.hold(true);
+  on('delta', { text: 'hai ' });
+  await wait();
+  assert.equal(last().text, 'một ');
+  ai.hold(false);
+  assert.equal(last().text, 'một hai ');
+  ai.hold(true);
+  on('delta', { text: 'ba' });
+  on('done', { stop_reason: 'stop', usage: null });
+  assert.equal(last().text, 'một hai ba');
+  ai.hold(false);
+});
+
 test('đang trả lời mà bấm Cuộc trò chuyện mới: hỏi trước, không đồng ý thì giữ nguyên', async () => {
   const confirm = store.confirm;
   let answer = false;

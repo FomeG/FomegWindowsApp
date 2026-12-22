@@ -295,13 +295,15 @@ All AI command args are snake_case exactly as written.
 { "chat_id": "c1", "kind": "delta", "text": "..." }
 { "chat_id": "c1", "kind": "thinking" }                 // Anthropic thinking block, or OpenAI-compatible reasoning_content
 { "chat_id": "c1", "kind": "retry" }                    // temporary server error before any text of this round: waiting, then sent again
-{ "chat_id": "c1", "kind": "done", "stop_reason": "end_turn", "usage": { "input_tokens": 1200, "output_tokens": 300 } }
+{ "chat_id": "c1", "kind": "done", "stop_reason": "end_turn",
+  "usage": { "input_tokens": 1200, "output_tokens": 300, "cache_read_input_tokens": 9400, "cache_creation_input_tokens": 2100 } }
 { "chat_id": "c1", "kind": "error", "message": "..." }
 { "chat_id": "c1", "kind": "tool", "id": "toolu_1", "name": "process_tree", "label": "cây tiến trình",
   "args": { "pid": 42 }, "phase": "start" | "done", "ok": true, "chars": 1830 }   // a read-only tool call of this turn
 ```
 A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"` delta separates rounds). `usage` sums all rounds;
-it is `null` when the server sent no token counts. `done` and `error` carry `save_error: "<reason>"` only when the finished turn could not be
+it is `null` when the server sent no token counts. The two `cache_*` counts come only from Claude, whose `input_tokens` leaves them out; the UI
+shows the sum and how much of it was read from the cache. `done` and `error` carry `save_error: "<reason>"` only when the finished turn could not be
 written to the saved conversation (full drive, blocked folder); the turn itself is fine. `done` carries `notes: [code]` only when there is
 something to say about the answer (an unknown code shows nothing): `no_lookups` = the server rejected requests with tools, so this answer was
 finished without (further) look-ups; `short_context` = the token count of a Custom server says that it read only part of what was sent (its

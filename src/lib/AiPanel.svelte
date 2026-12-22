@@ -4,7 +4,7 @@
   import { ai, PROVIDERS } from './ai.svelte.js';
   import { prefs } from './prefs.svelte.js';
   import { renderMarkdown, parseActionBlocks } from './markdown.js';
-  import { copyText } from './format.js';
+  import { copyText, fmtInt } from './format.js';
   import { toasts } from './toasts.svelte.js';
   import Glyph from './Glyph.svelte';
   import AiSettings from './AiSettings.svelte';
@@ -48,6 +48,21 @@
     ai.stick = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   }
 
+  // đang bấm hoặc bôi đen chữ trong câu trả lời đang chạy: tạm giữ chữ mới (xem ai.hold)
+  let pressed = false;
+  function checkHold() {
+    const sel = getSelection();
+    const live = list?.querySelector('.msg.bot.live');
+    ai.hold(!!live && (pressed || (!!sel && !sel.isCollapsed && live.contains(sel.anchorNode))));
+  }
+  function press(on) {
+    pressed = on;
+    checkHold();
+  }
+  $effect(() => {
+    if (list) return () => { pressed = false; ai.hold(false); };
+  });
+
   // nút "Xem lại…" trong thẻ đề xuất hành động (HTML do markdown.js tạo, nên bắt sự kiện ở danh sách) -> ActionReview
   function listClick(e) {
     const btn = e.target.closest?.('button[data-act]');
@@ -76,6 +91,14 @@
     else toasts.error(t('ai.toast.copy_failed'));
   }
 
+  /** "12.345 → 300 token". Claude báo riêng phần đọc lại từ bộ đệm (rẻ hơn nhiều): cộng vào tổng và ghi rõ. */
+  function usageText(u) {
+    if (u?.input_tokens == null || u.output_tokens == null) return '';
+    const cached = u.cache_read_input_tokens || 0;
+    const input = fmtInt(u.input_tokens + cached + (u.cache_creation_input_tokens || 0));
+    const output = fmtInt(u.output_tokens);
+    return cached ? t('ai.usage_cached', { input, output, cached: fmtInt(cached) }) : t('ai.usage', { input, output });
+  }
   /** Ghi chú dưới một câu trả lời; mã lạ -> không hiện gì. */
   function noteText(code) {
     if (code === 'no_lookups') return t('ai.no_lookups');
@@ -144,6 +167,9 @@
   {/if}
 {/snippet}
 
+<svelte:window onpointerup={() => press(false)} onpointercancel={() => press(false)} />
+<svelte:document onselectionchange={checkHold} />
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside class="ai" style="width:{prefs.aiWidth}px" aria-label={t('ai.title')} onkeydown={panelKey}>
   <button type="button" class="ai-resizer" aria-label={t('ai.panel.resize_aria')} title={t('ai.panel.resize_tip')} onpointerdown={startResize} onkeydown={resizeKey}></button>
@@ -177,7 +203,7 @@
     <AiChatList />
   {:else}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="ai-list" bind:this={list} onscroll={onScroll} onclick={listClick}>
+    <div class="ai-list" bind:this={list} onscroll={onScroll} onclick={listClick} onpointerdown={() => press(true)}>
       {#if !ai.msgs.length}
         {#if ai.restoring}
           <div class="ai-empty" role="status">
@@ -205,7 +231,7 @@
           <div class="msg err" role="alert"><Glyph name="warning" size={13} /> <span>{m.text}</span></div>
           {#if i === ai.msgs.length - 1}{@render again()}{/if}
         {:else}
-          <div class="msg bot" data-msg={m.id}>
+          <div class="msg bot" class:live={m.streaming} data-msg={m.id}>
             {#if m.tools?.length}
               <div class="ai-tools" aria-label={t('ai.tools.aria')}>
                 {#each m.tools as s (s.id)}
@@ -239,7 +265,7 @@
             {#if !m.streaming && m.text}
               <div class="msg-foot">
                 <button type="button" class="icon-btn xs" title={t('ai.copy')} aria-label={t('ai.copy_aria')} onclick={() => copy(m)}><Glyph name="copy" size={12} /></button>
-                {#if m.usage?.input_tokens != null && m.usage.output_tokens != null}<span class="faint small">{t('ai.usage', { input: m.usage.input_tokens, output: m.usage.output_tokens })}</span>{/if}
+                {#if usageText(m.usage)}<span class="faint small">{usageText(m.usage)}</span>{/if}
               </div>
             {/if}
             {#if i === ai.msgs.length - 1 && !ai.busy}

@@ -593,6 +593,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       if (i >= words.length) {
         streams.delete(chat_id);
         const usage = { input_tokens: 1180 + Math.floor(rand() * 400), output_tokens: Math.floor(words.length / 1.5) };
+        if (provider === 'anthropic') Object.assign(usage, { cache_read_input_tokens: 9400, cache_creation_input_tokens: 2100 });
         // như backend: lưu xong rồi mới báo kết thúc lượt
         saveTurn(
           chat_id,
