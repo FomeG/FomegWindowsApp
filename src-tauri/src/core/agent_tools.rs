@@ -552,6 +552,9 @@ impl<'a> Toolbox<'a> {
         let _ = writeln!(s, "Nhà phát hành: {}{}", or_dash(&x.publisher), if x.is_ms { " (Microsoft)" } else { "" });
         let _ = writeln!(s, "Chạy lần cuối: {}", last_run(&crate::core::usage::get(), &x.file_path));
         let _ = writeln!(s, "Lệnh: {}", if self.command_lines { secrets::redact(&x.command) } else { x.file_path.clone() });
+        if x.per_user {
+            s.push_str("Bản riêng của lần đăng nhập này (Windows tạo từ một dịch vụ gốc): đổi kiểu khởi động là đổi cho mọi tài khoản, có hiệu lực từ lần đăng nhập sau.\n");
+        }
         if x.critical {
             s.push_str("Ứng dụng coi đây là dịch vụ QUAN TRỌNG: không cho đặt Thủ công / Tắt / Dừng.\n");
         }

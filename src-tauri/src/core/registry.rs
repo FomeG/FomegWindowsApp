@@ -2,7 +2,7 @@ use winreg::enums::{RegType, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KE
 use winreg::types::FromRegValue;
 use winreg::{RegKey, RegValue};
 
-use super::util::exe_path;
+use super::util::{exe_path, reg_err};
 use crate::tr;
 use super::Item;
 
@@ -20,14 +20,15 @@ const RUN_DEFS: [(&str, &str, &str, &str); 3] = [
     ("HKLM", r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Run32", "startup.src.run_machine32"),
 ];
 
-const MOVE_DEFS: [(&str, &str, &str); 4] = [
+const MOVE_DEFS: [(&str, &str, &str); 5] = [
     ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\RunOnce", "startup.src.runonce_user"),
     ("HKLM", r"Software\Microsoft\Windows\CurrentVersion\RunOnce", "startup.src.runonce_machine"),
+    ("HKLM", r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce", "startup.src.runonce_machine32"),
     ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", "startup.src.policy_user"),
     ("HKLM", r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", "startup.src.policy_machine"),
 ];
 
-/// Khoá gốc của một mục RunOnce / Policy, chỉ nhận đúng 4 khoá trong MOVE_DEFS.
+/// Khoá gốc của một mục RunOnce / Policy, chỉ nhận đúng các khoá trong MOVE_DEFS.
 fn move_def(key: &str) -> Option<(&'static str, &'static str, &'static str)> {
     MOVE_DEFS.into_iter().find(|(h, sub, _)| key.eq_ignore_ascii_case(&format!(r"{h}\{sub}")))
 }
@@ -209,7 +210,7 @@ pub fn stash(it: &Item) -> Result<String, String> {
     Ok(name)
 }
 
-/// Bật lại mục RunOnce / Policy: đưa giá trị về khoá gốc. Khoá gốc lấy từ chính bản sao và phải là một trong 4 khoá đã biết.
+/// Bật lại mục RunOnce / Policy: đưa giá trị về khoá gốc. Khoá gốc lấy từ chính bản sao và phải là một trong các khoá đã biết.
 pub fn restore(it: &Item) -> Result<(), String> {
     let (orig, name) = split_backup(&it.key3).unwrap_or_else(|| (it.key1.clone(), it.key2.clone()));
     let def = move_def(&orig).filter(|_| orig.eq_ignore_ascii_case(&it.key1) && name == it.key2);
@@ -268,14 +269,6 @@ pub fn set_regedit_last_key(key: &str) {
         RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit")
     {
         let _ = k.set_value("LastKey", &format!(r"Computer\{full}"));
-    }
-}
-
-fn reg_err(e: std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::PermissionDenied {
-        tr!("errors.need_admin")
-    } else {
-        e.to_string()
     }
 }
 

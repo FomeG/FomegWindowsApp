@@ -10,6 +10,7 @@ export default {
   'cleanup.toast.cleaned_other': 'Đã dọn {bytes} · {n} tệp',
   'cleanup.toast.skipped_other': 'Bỏ qua {n} tệp đang được dùng, mới hoặc không có quyền.',
   'cleanup.toast.partial_other': '{n} mục dọn chưa hết',
+  'cleanup.toast.rescanned': 'Số liệu đã cũ nên app vừa quét lại, chưa xoá gì. Xem lại rồi bấm dọn lần nữa.',
   'cleanup.toast.failed': 'Không dọn được',
   'cleanup.toast.open_failed': 'Không mở được thư mục',
   'cleanup.prog.eta_s': 'còn ~{n} giây',

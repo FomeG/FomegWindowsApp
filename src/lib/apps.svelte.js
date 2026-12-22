@@ -186,6 +186,7 @@ class Apps {
       if (folders.length) this.#cleanAfter(r.name, folders, !!job.permanent);
       else toasts.success(t('apps.toast.uninstalled', { name: r.name }), [t('apps.toast.see_leftovers')]);
       this.left = null; // lần mở tab sau quét lại
+      if (store.loaded) store.rescan(); // mục khởi động / dịch vụ của app vừa gỡ
     } else if (r.error) {
       toasts.error(t('apps.toast.uninstall_failed', { name: r.name }), [r.error]);
     } else {

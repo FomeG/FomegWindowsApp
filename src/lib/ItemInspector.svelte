@@ -230,6 +230,7 @@
       </div>
     </section>
     {#if ownStart}<p class="small">{t('startup.insp.own_start')}</p>{/if}
+    {#if item.per_user}<p class="small">{t('startup.insp.per_user')}</p>{/if}
 
     <dl class="props insp-props">
       <dt>{t('startup.col.source')}</dt><dd>{item.source || KIND_LABELS[item.kind]}</dd>

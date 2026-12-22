@@ -31,6 +31,68 @@ fn coarse_cap(keep_ms: i64) -> usize {
     (((keep_ms - FINE_MS).max(0) / COARSE_MS) as usize + 2).min(COARSE_MAX)
 }
 
+/// Danh sách khởi động / dịch vụ rút gọn cho phần "tình trạng máy" gửi trợ lý: cập nhật cả sau khi bật / tắt, không đợi lần quét sau.
+#[derive(Default)]
+pub struct ScanSummary {
+    startup: Vec<SumItem>,
+    /// tên dịch vụ -> đang chạy
+    services: HashMap<String, bool>,
+}
+
+struct SumItem {
+    id: String,
+    /// tên dịch vụ (mục khác: rỗng)
+    svc: String,
+    name: String,
+    is_ms: bool,
+    on: bool,
+}
+
+impl ScanSummary {
+    pub fn new(startup: &[Item], services: &[Item]) -> Self {
+        ScanSummary {
+            startup: startup
+                .iter()
+                .map(|i| SumItem { id: i.id.clone(), svc: if i.kind == "Service" { i.key1.to_lowercase() } else { String::new() }, name: i.name.clone(), is_ms: i.is_ms, on: i.on })
+                .collect(),
+            services: services.iter().map(|s| (s.key1.to_lowercase(), s.state == "running")).collect(),
+        }
+    }
+
+    /// Một mục vừa được đọc lại sau thao tác.
+    fn note(&mut self, it: &Item) {
+        let svc = matches!(it.kind.as_str(), "Service" | "Svc").then(|| it.key1.to_lowercase());
+        for x in &mut self.startup {
+            if svc.as_ref().map_or(x.id == it.id, |s| *s == x.svc) {
+                x.on = it.on;
+            }
+        }
+        if let Some(run) = svc.and_then(|s| self.services.get_mut(&s)) {
+            *run = it.state == "running";
+        }
+    }
+
+    /// Câu cho trợ lý (không dịch); rỗng khi chưa quét lần nào.
+    pub fn text(&self) -> String {
+        if self.startup.is_empty() && self.services.is_empty() {
+            return String::new();
+        }
+        let on = self.startup.iter().filter(|i| i.on).count();
+        let third: Vec<&str> = self.startup.iter().filter(|i| i.on && !i.is_ms).map(|i| i.name.as_str()).collect();
+        let mut s = format!(
+            "Khởi động cùng Windows: {on} mục đang bật / {} (bên thứ ba đang bật: {}). Dịch vụ: {} ({} đang chạy).\n",
+            self.startup.len(),
+            third.len(),
+            self.services.len(),
+            self.services.values().filter(|r| **r).count()
+        );
+        if !third.is_empty() {
+            s.push_str(&format!("Mục khởi động bên thứ ba đang bật: {}.\n", third[..third.len().min(25)].join(", ")));
+        }
+        s
+    }
+}
+
 pub struct Tracked {
     pub id: String,
     pub m: Matcher,
@@ -326,7 +388,7 @@ pub struct AppState {
     pub total_mem: AtomicU64,
     /// Ảnh chụp ngắn tình trạng máy cho trợ lý AI.
     pub context: Mutex<String>,
-    pub scan_summary: Mutex<String>,
+    pub scan_summary: Mutex<ScanSummary>,
     pub wake: Mutex<Option<SyncSender<()>>>,
     pub chats: ai::Chats,
     pub ai_cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -369,7 +431,7 @@ impl AppState {
             history_ms: AtomicU64::new(HISTORY_DEFAULT_MS),
             total_mem: AtomicU64::new(0),
             context: Mutex::new(String::new()),
-            scan_summary: Mutex::new(String::new()),
+            scan_summary: Mutex::default(),
             wake: Mutex::new(None),
             // giữ cuộc trò chuyện khi đóng app (chỉ đọc biến môi trường ở đây, không I/O lúc mở app)
             chats: ai::Chats::with_store(ai::ChatStore::user()),
@@ -393,6 +455,16 @@ impl AppState {
         }
         self.reset_ram.store(true, Ordering::SeqCst);
         self.wake();
+    }
+
+    /// Một mục khởi động / dịch vụ vừa được đọc lại sau thao tác.
+    pub fn note_item(&self, it: &Item) {
+        if let Ok(mut s) = self.scan_summary.lock() {
+            s.note(it);
+        }
+        if it.kind == "Service" || it.kind == "Svc" {
+            self.update_service(&it.key1, it.pid);
+        }
     }
 
     /// Dịch vụ đổi PID sau khi chạy/dừng: cập nhật cả bản tab Khởi động lẫn tab Dịch vụ.
@@ -442,6 +514,17 @@ fn pad<T: Copy>(v: &mut Vec<T>, len: usize, val: T) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_summary_follows_later_changes() {
+        let item = |kind: &str, id: &str, key: &str, on: bool| Item { kind: kind.into(), id: id.into(), name: id.into(), key1: key.into(), on, state: if on { "running" } else { "stopped" }.into(), ..Default::default() };
+        let mut s = ScanSummary::new(&[item("Run", "Zalo", "", true), item("Service", "Service:adb|", "Adb", true)], &[item("Svc", "Svc:adb|", "Adb", true)]);
+        assert!(s.text().contains("2 mục đang bật / 2") && s.text().contains("1 đang chạy") && s.text().contains("Zalo"));
+        s.note(&item("Run", "Zalo", "", false));
+        s.note(&item("Svc", "Svc:adb|", "ADB", false)); // đổi ở trang Dịch vụ: bản trong danh sách khởi động cũng đổi
+        assert!(s.text().contains("0 mục đang bật / 2") && s.text().contains("(0 đang chạy)") && !s.text().contains("Zalo"));
+        assert_eq!(ScanSummary::default().text(), "");
+    }
 
     const H: i64 = 3_600_000;
 

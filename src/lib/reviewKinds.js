@@ -157,6 +157,8 @@ const ports = {
 // ---------------- don_dep: dọn mục của trang Dọn dẹp ----------------
 // Dung lượng dọn được theo ô "giữ tệp mới" của popup (không theo cài đặt chung), cùng công thức với trang Dọn dẹp.
 const freeableFor = (it, keep) => cleanup.freeable(it, keep);
+/** Lần quét dọn dẹp cũ hơn mức này thì quét lại trước khi hiện đề xuất. Không ngắn hơn: quét lại làm mất phần chọn dở ở trang Dọn dẹp. */
+const CLEAN_FRESH_MS = 5 * 60_000;
 const clean = {
   // `quick`: mở từ widget "Dọn nhanh" của trang Tổng quan (không phải đề xuất của trợ lý)
   title: (r) => t(r?.quick ? 'dash.clean.popup_title' : 'ai.review.clean.title'),
@@ -166,7 +168,7 @@ const clean = {
   get options() { return [{ id: 'keepRecent', label: t('ai.review.clean.opt_keep_recent'), init: () => cleanup.keepRecent }]; },
   async load(items) {
     // dọn nhanh (`preset`): luôn quét lại (~1 s) để số liệu và danh sách đúng lúc bấm
-    if (!cleanup.scanId || items.some((x) => x.preset)) await cleanup.scan();
+    if (cleanup.older(CLEAN_FRESH_MS) || items.some((x) => x.preset)) await cleanup.scan();
     const by = new Map(cleanup.items.map((it) => [it.id.toLowerCase(), it]));
     return items.map((x) => {
       const it = by.get(x.key);
@@ -226,9 +228,8 @@ function findStartup(x) {
   const part = list.filter((it) => it.name.toLowerCase().includes(x.key));
   return part.length === 1 ? part : [];
 }
-const ensureScan = async () => {
-  if (!store.loaded) await store.scan();
-};
+// Đối chiếu với Windows lúc này, không với danh sách đọc từ lúc mở app (~0,4 s, danh sách cũ vẫn hiện trong lúc chờ).
+const ensureScan = () => store.scan({ quiet: true });
 const startup = {
   get title() { return t('ai.review.startup.title'); },
   plainLabel: true,

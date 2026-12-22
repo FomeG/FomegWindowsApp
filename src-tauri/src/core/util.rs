@@ -664,13 +664,49 @@ pub fn sid_account(sid: &str) -> String {
     if name.is_empty() { sid.to_owned() } else { name }
 }
 
+/// Câu báo khi Windows từ chối truy cập: app chưa có quyền Admin thì mời mở lại, đã có rồi thì mục đó được bảo vệ.
+pub fn access_denied() -> String {
+    if crate::is_elevated() { tr!("errors.protected") } else { tr!("errors.need_admin") }
+}
+
+/// Lỗi ghi registry đổi ra chữ.
+pub fn reg_err(e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::PermissionDenied { access_denied() } else { e.to_string() }
+}
+
+/// Chạy `f` cho từng phần tử trên tối đa `max` luồng, trả kết quả theo đúng thứ tự. Luồng gọi cũng làm: Windows không cấp thêm được
+/// luồng thì việc vẫn xong, chỉ chậm hơn.
+pub fn parallel<T: Sync, R: Send>(items: &[T], max: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out = std::sync::Mutex::new(Vec::with_capacity(items.len()));
+    let work = || loop {
+        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(x) = items.get(i) else { break };
+        let r = f(x);
+        if let Ok(mut v) = out.lock() {
+            v.push((i, r));
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..max.min(items.len()) {
+            if std::thread::Builder::new().spawn_scoped(s, work).is_err() {
+                break;
+            }
+        }
+        work();
+    });
+    let mut v = out.into_inner().unwrap_or_default();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| x.1).collect()
+}
+
 /// Thông báo lỗi Windows dễ hiểu bằng tiếng Việt cho các mã hay gặp.
 pub fn win_err(e: &windows::core::Error) -> String {
     let code = (e.code().0 as u32) & 0xFFFF;
     let facility_win32 = (e.code().0 as u32) >> 16 == 0x8007;
     if facility_win32 {
         match code {
-            5 => return tr!("errors.need_admin"),
+            5 => return access_denied(),
             1223 => return tr!("errors.declined"),
             1051 => return tr!("services.err.has_dependents"),
             1052 => return tr!("services.err.not_accepted"),
@@ -694,6 +730,23 @@ pub fn win_err(e: &windows::core::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_keeps_the_order_and_the_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let items: Vec<usize> = (0..40).collect();
+        let out = parallel(&items, 4, |&i| {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            now.fetch_sub(1, Ordering::SeqCst);
+            i * 2
+        });
+        assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        assert!((1..=4).contains(&most.into_inner()));
+        assert!(parallel(&[] as &[u8], 4, |_| 0).is_empty());
+        assert_eq!(parallel(&[7], 0, |x| x + 1), [8]);
+    }
 
     #[test]
     fn log_dir_refuses_system_folders() {

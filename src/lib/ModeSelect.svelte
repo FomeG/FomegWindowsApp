@@ -39,7 +39,7 @@
     value={svc.start_type}
     disabled={pending || fixed}
     aria-label={t('startup.svc.mode.aria', { name: svc.name })}
-    title={fixed ? t('startup.svc.mode.fixed_tip') : svc.critical ? CRITICAL.tip : t('startup.svc.mode.change_tip')}
+    title={fixed ? t('startup.svc.mode.fixed_tip') : svc.critical ? CRITICAL.tip : t(svc.per_user ? 'startup.svc.mode.per_user_tip' : 'startup.svc.mode.change_tip')}
     onchange={change}
     onkeydown={key}
     onclick={(e) => e.stopPropagation()}

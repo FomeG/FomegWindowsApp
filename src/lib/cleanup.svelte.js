@@ -24,8 +24,12 @@ export const partsText = (it) => (it.kinds || []).map((k) => PART_LABELS[k] || k
 const safety = (key, cls) => ({ get 0() { return t(key); }, 1: cls });
 export const SAFETY = { safe: safety('cleanup.safety.safe', 'ok'), caution: safety('cleanup.safety.caution', 'warn') };
 
+/** Lần quét cũ hơn mức này thì quét lại thay vì dọn (backend từ chối từ 30 phút: cleanup.rs PLAN_LIFETIME). */
+const STALE_MS = 25 * 60_000;
+
 class Cleanup {
   scanId = $state(0);
+  scannedAt = 0;
   items = $state.raw([]);
   admin = $state(true);
   systemDrive = $state(null);
@@ -44,6 +48,7 @@ class Cleanup {
    *  lúc dọn), rồi { stage: 'done', … } vài giây. null = ẩn. Một object thay mới mỗi lần, không có mảng lớn. */
   progress = $state.raw(null);
   #hideTimer = 0;
+  #run = null; // lần quét đang chạy
   #touched = new Set();
   #unlisten = null;
 
@@ -152,13 +157,24 @@ class Cleanup {
     for (const id of ids) this.toggle(id, on);
   }
 
+  /** Lần quét gần nhất đã quá `ms` (chưa quét cũng tính là cũ). */
+  older(ms) {
+    return !this.scanId || Date.now() - this.scannedAt > ms;
+  }
+
   /** Lần đầu mở trang: quét. */
   ensure() {
     if (!this.scanId && !this.phase && !this.error) this.scan();
   }
 
-  async scan() {
-    if (this.phase) return;
+  /** Quét lại; đang quét thì chờ chung lần đó. Đang dọn thì không quét. */
+  scan() {
+    if (this.phase === 'scan') return this.#run;
+    if (this.phase) return Promise.resolve();
+    return (this.#run = this.#read());
+  }
+
+  async #read() {
     this.phase = 'scan';
     this.error = '';
     try {
@@ -168,6 +184,7 @@ class Cleanup {
       this.admin = r.admin;
       this.systemDrive = r.system_drive;
       this.tookMs = r.took_ms;
+      this.scannedAt = Date.now();
       this.#dropParts();
       this.items = r.items;
       // icon thật của ứng dụng (exe / logo Store), lấy một lần, backend giữ bản nhớ
@@ -204,6 +221,13 @@ class Cleanup {
   /** Dọn các mục `ids` của lần quét hiện tại (mục chọn một phần: chỉ phần đã chọn, xem `parts`). Trả Map id -> kết quả. */
   async clean(ids, keepRecent = this.keepRecent, parts = this.partsFor(ids)) {
     if (this.phase || !ids.length) return new Map();
+    if (this.older(STALE_MS)) {
+      // backend không nhận lần quét cũ quá 30 phút: quét lại và để người dùng xem số mới, không tự xoá theo số cũ
+      await this.scan();
+      const error = this.error || t('cleanup.toast.rescanned');
+      toasts.info(t('cleanup.toast.rescanned'), []);
+      return new Map(ids.map((id) => [id, { id, error }]));
+    }
     this.phase = 'clean';
     let out = new Map();
     clearTimeout(this.#hideTimer);

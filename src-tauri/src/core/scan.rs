@@ -140,10 +140,10 @@ pub fn run() -> ScanResult {
         s.shared = if s.pid > 0 { shared[&s.pid] } else { 0 };
     }
 
-    // Dịch vụ cho tab Khởi động: Tự động, hoặc Thủ công của bên thứ ba.
+    // Dịch vụ cho tab Khởi động: Tự động, Thủ công của bên thứ ba, hoặc do chính app này tắt.
+    let off = super::svc_off::names();
     for s in &services {
-        let auto = s.start_type == "auto" || s.start_type == "delayed";
-        if auto || (s.start_type == "demand" && !s.is_ms) {
+        if s.on || (s.start_type == "demand" && !s.is_ms) || off.contains(&svc_base(s).to_lowercase()) {
             let mut it = s.clone();
             it.kind = "Service".into();
             it.make_id();
@@ -190,13 +190,19 @@ fn dedupe_ids(items: &mut [Item]) {
     }
 }
 
+/// Tên dịch vụ dùng được qua nhiều lần đăng nhập (bản theo lần đăng nhập: tên bản gốc).
+pub fn svc_base(it: &Item) -> &str {
+    if it.per_user { services::template_name(&it.key1) } else { &it.key1 }
+}
+
 pub fn svc_item(s: SvcInfo) -> Item {
     let file_path = exe_path(&s.path);
     let mut it = Item {
         kind: "Svc".into(),
         on: s.start_type == "auto" || s.start_type == "delayed",
         source: tr!("startup.src.service"),
-        critical: is_critical(&s.name),
+        critical: is_critical(if s.per_user { services::template_name(&s.name) } else { &s.name }),
+        per_user: s.per_user,
         key1: s.name,
         name: s.display,
         command: s.path,

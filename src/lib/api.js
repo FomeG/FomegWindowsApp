@@ -41,6 +41,8 @@ export const scan = () => call('scan');
 export const toggleItems = (items, on) => call('toggle_items', { items, on });
 export const serviceSetMode = (names, mode) => call('service_set_mode', { names, mode });
 export const serviceControl = (names, action) => call('service_control', { names, action });
+/** trạng thái + PID lúc này của vài dịch vụ (không đọc cấu hình): [{ name, state, pid }] */
+export const serviceStates = (names) => call('service_states', { names });
 export const openLocation = (item) => call('open_location', { item });
 export const getSettings = () => call('get_settings');
 export const setRestartApps = (on) => call('set_restart_apps', { on });

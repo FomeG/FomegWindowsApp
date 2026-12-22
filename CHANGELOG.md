@@ -76,6 +76,12 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **A port of a program that has exited can be freed.** When a child process still holds the port, the Ports page names it and can end it after you confirm.
 - **The AI assistant's suggestions to close ports show program names the first time.** The first popup often said "?" and no port could be chosen.
 - **The table of ports is no longer squeezed out in a low window.** The "Developer tools & servers" card shrinks first.
+- **Switching a service back on keeps "Automatic (delayed)".** Turning a service off and on again on the Startup page no longer changes it to "Automatic". A Microsoft service you switch off stays in the list as off, so you can switch it back on there.
+- **The startup type of per-account services can be changed.** For services with names like `cbdhsvc_ed6e0`, Windows used to refuse the change or drop it at sign-out. The app now changes it for all accounts, from the next sign-in, and the list shows the real name of the service.
+- **Service messages say what really happened.** A service that stops slowly is reported as "still stopping" and its row updates by itself. A service for which Windows does not allow "Automatic (delayed)", such as Print Spooler, gets a clear message instead of silently becoming "Automatic". Stopping several services that depend on each other no longer reports false errors, and an app that already runs as administrator no longer suggests restarting as administrator.
+- **The startup and service lists no longer go stale.** The app reads them again when you open Overview, Startup or Services or bring the window back after more than 90 seconds, and after an app is uninstalled. AI assistant proposals are always checked against the current state; Cleanup sizes older than 25 minutes are scanned again so you can check them before anything is deleted.
+- **Overview cards open the right list.** "Running services", "Automatic third-party services" and "Third-party startup items using the most RAM" open the page already filtered, and an old search text no longer hides the item.
+- **The Startup page is more complete and accurate.** It now lists 32-bit RunOnce entries; tasks whose "at logon" trigger is switched off no longer count as starting at sign-in.
 
 ### Security
 

@@ -24,6 +24,9 @@ services.err.not_running:
 services.err.dependency_failed:
   vi: 'Dịch vụ phụ thuộc không khởi động được.'
   en: 'A dependency service failed to start.'
+services.err.load_group:
+  vi: 'Dịch vụ thuộc một nhóm khởi động cùng Windows nên Windows không cho đặt "Tự động (trễ)".'
+  en: 'This service belongs to a load order group, so Windows does not allow "Automatic (Delayed)".'
 services.err.critical_change:
   vi: 'Dịch vụ hệ thống quan trọng, app không cho đổi.'
   en: 'Critical system service; the app does not allow changing it.'

@@ -74,6 +74,7 @@ export default {
   'startup.svc.mode.aria': 'Kiểu khởi động của {name}',
   'startup.svc.mode.fixed_tip': 'Driver/dịch vụ hệ thống – không đổi được',
   'startup.svc.mode.change_tip': 'Đổi kiểu khởi động',
+  'startup.svc.mode.per_user_tip': 'Đổi cho mọi tài khoản, có hiệu lực từ lần đăng nhập sau',
   // thông báo dịch vụ
   'startup.svc.toast.change_to': 'Đổi sang "{mode}"',
   'startup.svc.toast.mode_failed': 'Không đổi được "{name}" sang "{mode}"',
@@ -81,6 +82,13 @@ export default {
   'startup.svc.toast.stop_failed': 'Không dừng được "{name}"',
   'startup.svc.toast.started': 'Đã chạy "{name}"',
   'startup.svc.toast.stopped': 'Đã dừng "{name}"',
+  'startup.svc.toast.still_starting': '"{name}" vẫn đang khởi động',
+  'startup.svc.toast.still_stopping': '"{name}" vẫn đang dừng',
+  'startup.svc.toast.follow': 'Trạng thái trong danh sách sẽ tự đổi khi xong.',
+  'startup.svc.toast.slow_other': '{n} dịch vụ vẫn đang chuyển trạng thái, danh sách sẽ tự đổi khi xong.',
+  'startup.svc.toast.still': 'Dịch vụ hiện vẫn: {state}.',
+  'startup.svc.toast.still_n_other': '{n} dịch vụ hiện chưa dừng.',
+  'startup.svc.toast.per_user': 'Dịch vụ riêng của từng tài khoản: kiểu khởi động mới áp dụng cho mọi tài khoản, từ lần đăng nhập sau.',
   'startup.svc.confirm.title': 'Xác nhận',
   'startup.svc.confirm.mode': 'Đổi {n} dịch vụ sang "{mode}"?',
   'startup.svc.confirm.start': 'Chạy {n} dịch vụ này?',
@@ -118,6 +126,7 @@ export default {
   'startup.insp.copied_command': 'Đã sao chép lệnh',
   'startup.insp.copied_path': 'Đã sao chép đường dẫn',
   'startup.insp.copy_failed': 'Không sao chép được',
+  'startup.insp.per_user': 'Windows tạo riêng dịch vụ này cho mỗi tài khoản lúc đăng nhập. Đổi kiểu khởi động ở đây là đổi cho mọi tài khoản và có hiệu lực từ lần đăng nhập sau; Chạy / Dừng thì chỉ với bản đang chạy.',
   'startup.insp.own_start': 'Đây là mục “Chạy app cùng Windows” của chính app này. Tắt ở đây thì app không tự mở khi đăng nhập nữa; bật lại hoặc xoá hẳn ở Cài đặt → Windows.',
   'startup.loc.run_key': 'Khoá Run',
   'startup.loc.value_name': 'Tên giá trị',
@@ -162,6 +171,7 @@ export default {
 
   // store: quét, bật/tắt, cài đặt
   'startup.refresh_tip': 'Làm mới (F5)',
+  'startup.read_at': 'Đọc lúc {time}',
   'startup.scanning': 'Đang quét…',
   'startup.scan_warn': 'Quét xong với {count} cảnh báo',
   'startup.err.scan': 'Quét thất bại',

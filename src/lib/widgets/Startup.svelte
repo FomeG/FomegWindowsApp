@@ -30,13 +30,8 @@
     list.sort((a, b) => b.mb - a.mb);
     return list.slice(0, size === 'l' ? 8 : 5);
   });
-  function open() {
-    // mục bên thứ ba đang bật, ở mọi nguồn (khớp con số trên thẻ)
-    store.startupUi.showMs = false;
-    store.startupUi.tab = 'on';
-    store.startupUi.kinds = [];
-    store.page = 'startup';
-  }
+  // mục bên thứ ba đang bật, ở mọi nguồn (khớp con số trên thẻ)
+  const open = () => store.openStartup({ tab: 'on' });
 </script>
 
 <Widget title={t('perf.dash.heavy')} nav="startup" onopen={open} openTip={t('perf.dash.see_all')}>

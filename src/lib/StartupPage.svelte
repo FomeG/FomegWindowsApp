@@ -118,6 +118,7 @@
     else ui.kinds = [...ui.kinds, k];
   }
 
+  $effect(() => store.followMoving());
   // Mở trang tới một mục (từ Tổng quan…): bỏ bộ lọc đang che nó, chọn và cuộn tới.
   $effect(() => {
     const f = store.focus;

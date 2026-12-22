@@ -739,7 +739,7 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
         set_name(Some(&name));
         let id = id.to_owned();
         let name2 = name.clone();
-        std::thread::spawn(move || {
+        let run = move || {
             let error = remove_package(&full).err();
             let removed = store_exists(&full).map_or(error.is_none(), |there| !there);
             if let Ok(mut m) = SIZES.lock() {
@@ -751,7 +751,12 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
             }
             util::log_line(&format!("[Ứng dụng] Gỡ gói {full}: {}", if removed { "xong".to_owned() } else { error.clone().unwrap_or_default() }));
             done(UninstallOut { id, name: name2, removed, error: if removed { None } else { error }, took_ms: t0.elapsed().as_millis() as u64 });
-        });
+        };
+        // Windows không cấp được luồng: báo lỗi, không để app thoát và không giữ mãi trạng thái "đang gỡ"
+        if let Err(e) = std::thread::Builder::new().spawn(run) {
+            release();
+            return Err(e.to_string());
+        }
         return Ok(name);
     }
     let Some(app) = find_win32(id) else {
@@ -772,7 +777,7 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
     };
     util::log_line(&format!("[Ứng dụng] Gỡ {}: {}", app.name, app.command));
     let (id, name) = (id.to_owned(), app.name.clone());
-    std::thread::spawn(move || {
+    let run = move || {
         tracked.wait(t0 + UNINSTALL_MAX, &app.location);
         // trình gỡ thường xoá khoá registry ở cuối; chờ thêm chút cho chắc
         let mut removed = !win32_exists(&id);
@@ -792,7 +797,11 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
         }
         util::log_line(&format!("[Ứng dụng] Gỡ {} {}", app.name, if removed { "xong" } else { "chưa xong (bị huỷ?)" }));
         done(UninstallOut { id, name: app.name, removed, error: None, took_ms: t0.elapsed().as_millis() as u64 });
-    });
+    };
+    if let Err(e) = std::thread::Builder::new().spawn(run) {
+        release();
+        return Err(e.to_string());
+    }
     Ok(name)
 }
 

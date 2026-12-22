@@ -7,9 +7,10 @@ use std::sync::{Arc, LazyLock};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, jobs, metrics, proc_actions, registry, scan, ui_prefs, util, Item, ScanResult};
+use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, jobs, metrics, proc_actions, registry, scan, services, ui_prefs, util, Item, ScanResult};
 use crate::core::proc_actions::ProcRef;
-use crate::state::{AppState, MetricsHistory};
+use crate::core::services::SvcErr;
+use crate::state::{AppState, MetricsHistory, ScanSummary};
 
 type St<'a> = State<'a, Arc<AppState>>;
 
@@ -213,22 +214,8 @@ pub async fn scan(state: St<'_>) -> Result<ScanResult, String> {
     blocking(move || {
         let r = scan::run();
         st.set_tracked(&r.startup, &r.services);
-        let on: Vec<&Item> = r.startup.iter().filter(|i| i.on).collect();
-        let third: Vec<&&Item> = on.iter().filter(|i| !i.is_ms).collect();
-        let mut sum = format!(
-            "Khởi động cùng Windows: {} mục đang bật / {} (bên thứ ba đang bật: {}). Dịch vụ: {} ({} đang chạy).\n",
-            on.len(),
-            r.startup.len(),
-            third.len(),
-            r.services.len(),
-            r.services.iter().filter(|s| s.state == "running").count()
-        );
-        let names: Vec<&str> = third.iter().take(25).map(|i| i.name.as_str()).collect();
-        if !names.is_empty() {
-            sum.push_str(&format!("Mục khởi động bên thứ ba đang bật: {}.\n", names.join(", ")));
-        }
         if let Ok(mut s) = st.scan_summary.lock() {
-            *s = sum;
+            *s = ScanSummary::new(&r.startup, &r.services);
         }
         r
     })
@@ -253,9 +240,7 @@ pub async fn toggle_items(state: St<'_>, items: Vec<Item>, on: bool) -> Result<V
                 let id = it.id.clone();
                 match actions::toggle(it, on) {
                     Ok(it) => {
-                        if it.kind == "Service" || it.kind == "Svc" {
-                            st.update_service(&it.key1, it.pid);
-                        }
+                        st.note_item(&it);
                         ToggleRes { id, ok: true, item: Some(it), error: None }
                     }
                     Err(e) => ToggleRes { id, ok: false, item: None, error: Some(e) },
@@ -274,31 +259,64 @@ pub struct SvcRes {
     service: Option<Item>,
 }
 
-/// Chạy thao tác dịch vụ song song (chạy/dừng phải chờ dịch vụ phản hồi).
-fn svc_batch(st: &AppState, names: Vec<String>, f: impl Fn(&str) -> Result<Item, String> + Sync) -> Vec<SvcRes> {
-    let _job = jobs::start(jobs::Kind::Services);
-    let res: Vec<SvcRes> = std::thread::scope(|s| {
-        let hs: Vec<_> = names
-            .iter()
-            .map(|n| {
-                let f = &f;
-                s.spawn(move || match f(n) {
-                    Ok(it) => SvcRes { name: n.clone(), ok: true, error: None, service: Some(it) },
-                    Err(e) => {
-                        let fresh = scan::refresh_service(n).ok();
-                        SvcRes { name: n.clone(), ok: false, error: Some(e), service: fresh }
-                    }
-                })
-            })
-            .collect();
-        hs.into_iter().filter_map(|h| h.join().ok()).collect()
-    });
-    for r in &res {
-        if let Some(s) = &r.service {
-            st.update_service(&s.key1, s.pid);
+/// Chạy `f` cho từng dịch vụ, tối đa 8 cái cùng lúc (chạy / dừng phải chờ dịch vụ phản hồi, có khi tới 8 giây). Dịch vụ chưa dừng
+/// được vì dịch vụ khác trong nhóm còn chạy nhờ nó thì thử lại sau khi các dịch vụ kia xong, chừng nào mỗi lượt còn dừng được thêm.
+fn svc_rounds<T: Send>(names: &[String], f: impl Fn(&str) -> Result<T, SvcErr> + Sync) -> Vec<Result<T, SvcErr>> {
+    let mut out: Vec<Option<Result<T, SvcErr>>> = names.iter().map(|_| None).collect();
+    let mut todo: Vec<usize> = (0..names.len()).collect();
+    while !todo.is_empty() {
+        let done = util::parallel(&todo, 8, |&i| f(&names[i]));
+        let progress = done.iter().any(Result::is_ok);
+        let mut again = Vec::new();
+        for (i, r) in todo.into_iter().zip(done) {
+            if progress && matches!(&r, Err(e) if e.dependents) {
+                again.push(i);
+            }
+            out[i] = Some(r);
         }
+        todo = again;
     }
-    res
+    out.into_iter().flatten().collect()
+}
+
+fn svc_batch(st: &AppState, names: Vec<String>, f: impl Fn(&str) -> Result<Option<Item>, SvcErr> + Sync) -> Vec<SvcRes> {
+    let _job = jobs::start(jobs::Kind::Services);
+    let done = svc_rounds(&names, f);
+    names
+        .into_iter()
+        .zip(done)
+        .map(|(name, r)| {
+            let (service, error) = match r {
+                Ok(it) => (it, None),
+                Err(e) => (scan::refresh_service(&name).ok(), Some(e.text)),
+            };
+            if let Some(s) = &service {
+                st.note_item(s);
+            }
+            SvcRes { name, ok: error.is_none(), error, service }
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+pub struct SvcState {
+    name: String,
+    state: &'static str,
+    pid: u32,
+}
+
+/// Trạng thái + PID lúc này của vài dịch vụ: trang hỏi lại những dịch vụ đang chuyển trạng thái.
+#[tauri::command]
+pub async fn service_states(state: St<'_>, names: Vec<String>) -> Result<Vec<SvcState>, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let rows = services::states(&names)?;
+        for (name, _, pid) in &rows {
+            st.update_service(name, *pid);
+        }
+        Ok(rows.into_iter().map(|(name, state, pid)| SvcState { name, state, pid }).collect())
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -1527,5 +1545,36 @@ impl crate::core::agent_tools::AppData for AppView {
             if ms == 0 { "tạm dừng".to_owned() } else { format!("mỗi {ms} ms") },
             self.0.history_ms.load(Ordering::Relaxed) / 60_000
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    /// Dừng cả nhóm: dịch vụ còn dịch vụ khác chạy nhờ nó được thử lại tới khi cả chuỗi dừng, không báo lỗi oan.
+    #[test]
+    fn a_chain_of_services_stops_in_the_right_order() {
+        let uses = [("mang", "vpn"), ("vpn", "giao-dien"), ("dia", "sao-luu-ngoai-nhom")];
+        let running = Mutex::new(HashSet::from(["mang", "vpn", "giao-dien", "dia", "sao-luu-ngoai-nhom"]));
+        let names: Vec<String> = ["mang", "vpn", "giao-dien", "dia", "khong-co"].map(String::from).to_vec();
+        let calls = Mutex::new(0);
+        let r = svc_rounds(&names, |n| {
+            *calls.lock().unwrap() += 1;
+            let mut on = running.lock().unwrap();
+            if n == "khong-co" {
+                return Err("không thấy".to_string().into());
+            }
+            if uses.iter().any(|(a, b)| *a == n && on.contains(b)) {
+                return Err(SvcErr { text: "còn dịch vụ phụ thuộc".into(), dependents: true });
+            }
+            on.remove(n);
+            Ok(n.to_string())
+        });
+        assert_eq!(r.iter().map(Result::is_ok).collect::<Vec<_>>(), [true, true, true, false, false]);
+        assert_eq!(*running.lock().unwrap(), HashSet::from(["dia", "sao-luu-ngoai-nhom"]));
+        assert!(*calls.lock().unwrap() <= 5 + 3 + 2 + 1, "không thử mãi");
     }
 }

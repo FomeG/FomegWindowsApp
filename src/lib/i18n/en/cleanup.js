@@ -13,6 +13,7 @@ export default {
   'cleanup.toast.skipped_other': 'Skipped {n} files that are in use, recent or not accessible.',
   'cleanup.toast.partial_one': "{n} item wasn't fully cleaned",
   'cleanup.toast.partial_other': "{n} items weren't fully cleaned",
+  'cleanup.toast.rescanned': 'The sizes were out of date, so the app scanned again and deleted nothing. Check them, then clean again.',
   'cleanup.toast.failed': "Couldn't clean",
   'cleanup.toast.open_failed': "Couldn't open the folder",
   'cleanup.prog.eta_s': '~{n} s left',

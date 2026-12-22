@@ -4,6 +4,10 @@ _version: 2
 errors.need_admin:
   vi: "\u2063Không đủ quyền (cần chạy app với quyền Admin)."
   en: "\u2063Access denied (run the app as administrator)."
+# app đã có quyền Admin mà vẫn bị từ chối: không mời mở lại bằng quyền Admin nữa (không có ký tự ẩn ở đầu)
+errors.protected:
+  vi: 'Windows hoặc phần mềm khác đang bảo vệ mục này: có quyền Admin cũng không đổi được từ đây.'
+  en: 'Windows or another program protects this item: even an administrator cannot change it from here.'
 errors.declined:
   vi: 'Bạn đã chọn Không (hoặc đóng câu hỏi) khi Windows hỏi quyền.'
   en: 'You chose No (or closed the prompt) when Windows asked for permission.'

@@ -127,7 +127,10 @@ unsafe fn task_item(t: &IRegisteredTask) -> Option<Item> {
         for j in 1..=n {
             if let Ok(tr) = trs.get_Item(j) {
                 let mut ty = TASK_TRIGGER_TYPE2(0);
-                if tr.Type(&mut ty).is_ok() && (ty == TASK_TRIGGER_LOGON || ty == TASK_TRIGGER_BOOT) {
+                let mut on = VARIANT_TRUE;
+                // cò đang tắt thì tác vụ không chạy lúc đăng nhập / bật máy
+                let _ = tr.Enabled(&mut on);
+                if on.as_bool() && tr.Type(&mut ty).is_ok() && (ty == TASK_TRIGGER_LOGON || ty == TASK_TRIGGER_BOOT) {
                     at_logon = true;
                     break;
                 }

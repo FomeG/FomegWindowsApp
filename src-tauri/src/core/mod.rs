@@ -30,6 +30,7 @@ pub mod du;
 pub mod env_vars;
 pub mod secrets;
 pub mod services;
+pub mod svc_off;
 pub mod shell;
 pub mod smbios;
 pub mod tasks;
@@ -76,6 +77,8 @@ pub struct Item {
     /// Dịch vụ: tài khoản chạy (lpServiceStartName), rỗng với mục khởi động
     pub account: String,
     pub critical: bool,
+    /// Dịch vụ: bản riêng của lần đăng nhập này (`key1` có đuôi `_xxxxx`); đổi kiểu khởi động là đổi cho mọi tài khoản, từ lần đăng nhập sau
+    pub per_user: bool,
     /// Số dịch vụ dùng chung tiến trình (svchost)
     pub shared: u32,
     /// Mục khởi động không gắn được với tiến trình nào (chạy qua cmd, rundll32… hoặc không có tệp): không biết nó có đang chạy không

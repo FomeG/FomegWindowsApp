@@ -24,7 +24,7 @@ use winreg::enums::{RegType, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KE
 use winreg::{RegKey, RegValue};
 
 use super::secrets;
-use super::util::{self, reg_absent};
+use super::util::{self, reg_absent, reg_err};
 use crate::tr;
 
 #[link(name = "kernel32")]
@@ -144,10 +144,6 @@ fn hive(scope: &str) -> Result<(RegKey, &'static str), String> {
         "system" => Ok((RegKey::predef(HKEY_LOCAL_MACHINE), SYSTEM_KEY)),
         _ => Err(tr!("env.err.scope")),
     }
-}
-
-fn reg_err(e: std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::PermissionDenied { tr!("errors.need_admin") } else { e.to_string() }
 }
 
 fn decode(v: &RegValue) -> Option<Val> {

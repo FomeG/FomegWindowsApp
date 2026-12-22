@@ -76,6 +76,12 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Giải phóng được cổng của chương trình đã thoát.** Cổng còn bận vì một tiến trình con giữ thì trang Cổng nêu tên tiến trình con và kết thúc được nó sau khi bạn xác nhận.
 - **Đề xuất đóng cổng của trợ lý AI có tên chương trình ngay lần đầu.** Trước đây lần mở đầu tiên thường ghi "?" và không chọn được cổng nào.
 - **Bảng cổng không còn bị ép mất khi cửa sổ thấp.** Thẻ "Công cụ lập trình & máy chủ" co lại trước.
+- **Bật lại dịch vụ giữ đúng kiểu "Tự động (trễ)".** Tắt rồi bật một dịch vụ ở trang Khởi động không còn đổi nó sang "Tự động". Dịch vụ của Microsoft bạn vừa tắt vẫn nằm trong danh sách ở dạng đã tắt, để bật lại ngay tại đó.
+- **Đổi được kiểu khởi động của dịch vụ riêng theo tài khoản.** Với dịch vụ có tên dạng `cbdhsvc_ed6e0`, thay đổi trước đây bị Windows từ chối hoặc mất khi đăng xuất. Giờ app đổi cho mọi tài khoản, có hiệu lực từ lần đăng nhập sau, và danh sách hiện đúng tên của dịch vụ.
+- **Thông báo về dịch vụ nói đúng điều đã xảy ra.** Dịch vụ dừng chậm được báo "vẫn đang dừng" và hàng tự cập nhật khi xong. Dịch vụ mà Windows không cho đặt "Tự động (trễ)", như Print Spooler, được báo rõ thay vì âm thầm thành "Tự động". Dừng cùng lúc nhiều dịch vụ phụ thuộc nhau không còn báo lỗi oan, và app đã có quyền Admin thì không còn khuyên mở lại bằng quyền Admin.
+- **Danh sách khởi động và dịch vụ không còn cũ.** App đọc lại khi bạn mở Tổng quan, Khởi động, Dịch vụ hoặc hiện lại cửa sổ sau hơn 90 giây, và sau khi gỡ ứng dụng. Popup đề xuất của trợ lý AI luôn đối chiếu với trạng thái lúc đó; số liệu Dọn dẹp quá 25 phút được quét lại để bạn xem trước khi xoá.
+- **Thẻ ở Tổng quan mở đúng danh sách.** "Dịch vụ đang chạy", "Dịch vụ tự động bên thứ ba" và "Mục khởi động bên thứ ba tốn RAM nhất" mở trang đã lọc sẵn, chữ tìm kiếm cũ không còn che mất mục.
+- **Trang Khởi động liệt kê đủ và đúng hơn.** Có thêm mục RunOnce 32-bit; tác vụ có lịch "khi đăng nhập" đang tắt không còn được tính là chạy lúc đăng nhập.
 
 ### Bảo mật
 

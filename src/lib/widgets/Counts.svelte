@@ -23,13 +23,8 @@
     }
     return { running, total: store.services.length, autoThird, autoThirdRunning };
   });
-  function goStartupThird() {
-    // mục bên thứ ba đang bật, ở mọi nguồn (khớp con số trên thẻ)
-    store.startupUi.showMs = false;
-    store.startupUi.tab = 'on';
-    store.startupUi.kinds = [];
-    store.page = 'startup';
-  }
+  // mục bên thứ ba đang bật, ở mọi nguồn (khớp con số trên thẻ)
+  const goStartupThird = () => store.openStartup({ tab: 'on' });
 </script>
 
 <div class="kpis wg-kpis">
@@ -38,12 +33,12 @@
     <div class="kpi-value">{#if store.loaded}{st.on} <span class="muted kpi-sub">/ {st.total}</span>{:else}<span class="sk" style="width:60px"></span>{/if}</div>
     <div class="muted small ellipsis">{t('perf.dash.third_pre')} <b class="fg">{st.thirdOn}</b> {t('perf.dash.third_post', { n: st.third })}</div>
   </button>
-  <button type="button" class="kpi kpi-link" onclick={() => { store.servicesUi.chip = 'running'; store.page = 'services'; }} title={t('perf.dash.svc_running_tip')}>
+  <button type="button" class="kpi kpi-link" onclick={() => store.openServices({ tab: 'running' })} title={t('perf.dash.svc_running_tip')}>
     <div class="kpi-label"><Icon name="gear" size={15} /> <span class="ellipsis">{t('perf.dash.svc_running')}</span></div>
     <div class="kpi-value">{#if store.loaded}{sv.running} <span class="muted kpi-sub">/ {sv.total}</span>{:else}<span class="sk" style="width:60px"></span>{/if}</div>
     <div class="muted small ellipsis">{t('perf.dash.svc_total')}</div>
   </button>
-  <button type="button" class="kpi kpi-link" onclick={() => { store.servicesUi.chip = 'third'; store.page = 'services'; }} title={t('perf.dash.svc_third_tip')}>
+  <button type="button" class="kpi kpi-link" onclick={() => store.openServices({ third: true, start: 'auto' })} title={t('perf.dash.svc_third_tip')}>
     <div class="kpi-label"><Icon name="power" size={15} /> <span class="ellipsis">{t('perf.dash.svc_auto_third')}</span></div>
     <div class="kpi-value">{#if store.loaded}{sv.autoThird}{:else}<span class="sk" style="width:40px"></span>{/if}</div>
     <div class="muted small ellipsis">{t('perf.dash.n_running', { n: sv.autoThirdRunning })}</div>

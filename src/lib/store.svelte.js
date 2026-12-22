@@ -10,12 +10,19 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import * as api from './api.js';
 import { prefs } from './prefs.svelte.js';
 import { toasts, summarize } from './toasts.svelte.js';
-import { START_LABELS, errText, CRITICAL } from './format.js';
+import { win } from './win.svelte.js';
+import { START_LABELS, STATE_LABELS, errText, fmtTime, CRITICAL } from './format.js';
 import { t } from './i18n.svelte.js';
 
 /** Bộ nguồn "như Task Manager" (mặc định của app). Mặc định của NGƯỜI DÙNG: `prefs.startupKinds` (Cài đặt → Các trang). */
 export const DEFAULT_KINDS = ['Run', 'Folder'];
 const isAutoMode = (m) => m === 'auto' || m === 'delayed';
+/** Dịch vụ đang giữa đường, chưa tới "đang chạy" / "đã dừng". */
+const isMoving = (s) => s.state === 'starting' || s.state === 'stopping' || s.state === 'pending';
+/** Danh sách cũ hơn mức này thì đọc lại khi mở trang / hiện cửa sổ (một lần quét ~0,4 s). */
+const FRESH_MS = 90_000;
+/** Hỏi lại dịch vụ đang chuyển trạng thái: mỗi giây một lần, tối đa chừng này. */
+const MOVING_MS = 60_000;
 
 class Store {
   // dữ liệu
@@ -31,6 +38,8 @@ class Store {
   // quét
   scanning = $state(false);
   loaded = $state(false);
+  /** lúc đọc xong danh sách gần nhất (0 = coi như đã cũ) */
+  scannedAt = $state(0);
   tookMs = $state(0);
   timings = $state.raw([]);
   warnings = $state.raw([]);
@@ -65,6 +74,12 @@ class Store {
   servicesUi = $state({ q: '', tab: 'all', start: '', third: false, sort: { key: 'name', desc: false } });
 
   #started = false;
+  #run = null; // lần quét đang chạy (nơi khác gọi scan() thì chờ chung)
+  #loud = false; // lần quét này do người dùng bấm / lúc mở app: báo cảnh báo và lỗi
+  #touched = new Set(); // id vừa bị thao tác của app đổi, từ lúc lần quét đang chạy bắt đầu
+  #ops = 0; // số thao tác đang chờ backend
+  #idle = [];
+  #moving = new Map(); // tên dịch vụ -> lúc bắt đầu thấy nó đang chuyển trạng thái
 
   init() {
     if (this.#started) return;
@@ -79,7 +94,11 @@ class Store {
   // ---------- quét ----------
   /** Props cho RefreshButton của các trang dùng danh sách khởi động / dịch vụ (F5 cũng gọi scan()). */
   get refreshProps() {
-    const tip = this.timings.length ? t('startup.refresh_tip') + '\n' + this.timings.map(([l, ms]) => `${l}: ${ms} ms`).join('\n') : t('startup.refresh_tip');
+    const tip = [
+      t('startup.refresh_tip'),
+      this.scannedAt ? t('startup.read_at', { time: fmtTime(this.scannedAt) }) : '',
+      ...this.timings.map(([l, ms]) => `${l}: ${ms} ms`),
+    ].filter(Boolean).join('\n');
     return {
       onclick: () => this.scan(),
       busy: this.scanning,
@@ -89,25 +108,80 @@ class Store {
     };
   }
 
-  async scan() {
-    if (this.scanning) return;
-    this.scanning = true;
+  /** Đọc lại danh sách; đang đọc dở thì chờ chung lần đó. quiet = app tự đọc (trang vừa mở, popup đề xuất…): không quay nút Làm mới,
+   *  không báo lại cảnh báo, không xếp lại theo RAM dưới tay người dùng. */
+  scan({ quiet = false } = {}) {
+    if (!quiet) this.#loud = this.scanning = true;
+    this.#run ??= this.#read().finally(() => {
+      this.#run = null;
+      this.#loud = this.scanning = false;
+    });
+    return this.#run;
+  }
+
+  /** Vừa có thứ thêm / mất ở ngoài danh sách (gỡ ứng dụng, "Chạy app cùng Windows"): lần đọc đang dở cũng phải đọc lại. */
+  rescan() {
+    this.#touched.add('');
+    return this.scan({ quiet: true });
+  }
+
+  /** Trang vừa mở hoặc cửa sổ vừa hiện lại: đọc lại nếu danh sách đã cũ (app có thể nằm ở khay nhiều ngày). */
+  freshen() {
+    if (this.loaded && !win.hidden && Date.now() - this.scannedAt > FRESH_MS) this.scan({ quiet: true });
+  }
+
+  async #read() {
     try {
-      const r = await api.scan();
-      this.startup = r.startup || [];
-      this.services = r.services || [];
+      let r;
+      // Bật / tắt trong lúc quét thì kết quả có thể là của trước lúc đó: đọc lại một lần (chỉ một, bấm liên tục cũng không quét mãi).
+      for (const last of [false, true]) {
+        if (this.#ops) await new Promise((ok) => this.#idle.push(ok));
+        this.#touched.clear();
+        r = await api.scan();
+        if (last || (!this.#touched.size && !this.#ops)) break;
+      }
+      // vẫn vừa đổi tiếp: mục đó giữ như đang hiện
+      const keep = (list, now) => (list || []).map((it) => (this.#touched.has(it.id) || this.pending.has(it.id) ? now.get(it.id) ?? it : it));
+      this.startup = keep(r.startup, this.startupById);
+      this.services = keep(r.services, this.servicesById);
       this.tookMs = r.took_ms || 0;
       this.timings = r.timings || [];
       this.warnings = r.warnings || [];
+      if (this.#loud || !this.loaded) this.snapshotRam();
       this.loaded = true;
+      this.scannedAt = this.#touched.size ? 0 : Date.now(); // còn thứ vừa đổi mà lần đọc này chưa chắc thấy: lần mở trang sau đọc lại
       this.#pruneSelection();
-      this.snapshotRam();
-      if (this.warnings.length) toasts.warn(t('startup.scan_warn', { count: this.warnings.length }), this.warnings);
+      if (this.#loud && this.warnings.length) toasts.warn(t('startup.scan_warn', { count: this.warnings.length }), this.warnings);
     } catch (e) {
-      toasts.error(t('startup.err.scan'), [errText(e)]);
-    } finally {
-      this.scanning = false;
+      if (this.#loud || !this.loaded) toasts.error(t('startup.err.scan'), [errText(e)]);
     }
+  }
+
+  /** Khoá các hàng trong lúc backend làm; lần quét chạy song song biết hàng nào không được ghi đè. */
+  #begin(ids) {
+    this.#ops++;
+    for (const id of ids) { this.pending.add(id); this.#touched.add(id); }
+  }
+  #end(ids) {
+    for (const id of ids) { this.pending.delete(id); this.#touched.add(id); }
+    if (!--this.#ops) for (const ok of this.#idle.splice(0)) ok();
+  }
+
+  /** Gọi trong $effect của trang đang hiện dịch vụ: dịch vụ đang chuyển trạng thái được hỏi lại mỗi giây cho tới khi xong (tối đa 60
+   *  giây), chỉ khi cửa sổ đang hiện. Trả hàm dọn cho $effect. */
+  followMoving() {
+    const names = this.services.filter((s) => isMoving(s) && !this.pending.has(s.id)).map((s) => s.key1);
+    for (const n of this.#moving.keys()) if (!names.includes(n)) this.#moving.delete(n);
+    for (const n of names) if (!this.#moving.has(n)) this.#moving.set(n, Date.now());
+    const ask = names.filter((n) => Date.now() - this.#moving.get(n) < MOVING_MS);
+    if (win.hidden || !ask.length) return;
+    const timer = setTimeout(async () => {
+      try {
+        const rows = (await api.serviceStates(ask)) || [];
+        this.#applyServices(new Map(rows.map((r) => [r.name, { state: r.state, pid: r.pid }])));
+      } catch {} // không đọc được: thôi hỏi, hàng vẫn ghi "đang dừng" tới lần làm mới
+    }, 1000);
+    return () => clearTimeout(timer);
   }
 
   #pruneSelection() {
@@ -194,8 +268,11 @@ class Store {
     const originals = new Map(todo.map((it) => [it.id, it]));
     // optimistic
     this.#replace('startup', new Map(todo.map((it) => [it.id, { ...it, on }])));
-    for (const it of todo) this.pending.add(it.id);
+    const svcIds = this.#svcPendingIds(todo.filter((it) => it.kind === 'Service').map((it) => it.key1));
+    const ids = [...new Set([...todo.map((it) => it.id), ...svcIds])];
+    this.#begin(ids);
     let ok = 0;
+    let perUser = false;
     const errors = [];
     try {
       const res = await api.toggleItems(todo, on);
@@ -211,6 +288,7 @@ class Store {
           upd.set(it.id, ni);
           if (ni.kind === 'Service' && ni.key1) {
             svcSync.set(ni.key1, { start_type: ni.start_type, state: ni.state, pid: ni.pid });
+            perUser ||= ni.per_user;
           }
         } else {
           upd.set(it.id, originals.get(it.id));
@@ -226,14 +304,14 @@ class Store {
       ok = 0;
       for (const it of todo) results.set(it.id, errText(e));
     } finally {
-      for (const it of todo) this.pending.delete(it.id);
+      this.#end(ids);
     }
     if (quiet) return results;
     if (todo.length === 1) {
       const name = todo[0].name;
       if (errors.length) toasts.error(t(on ? 'startup.toast.enable_failed' : 'startup.toast.disable_failed', { name }), errors);
-      else toasts.success(t(on ? 'startup.toast.enabled' : 'startup.toast.disabled', { name }));
-    } else summarize(t(on ? 'startup.enable' : 'startup.disable'), t('startup.unit.items'), ok, errors);
+      else toasts.success(t(on ? 'startup.toast.enabled' : 'startup.toast.disabled', { name }), perUser ? [t('startup.svc.toast.per_user')] : []);
+    } else summarize(t(on ? 'startup.enable' : 'startup.disable'), t('startup.unit.items'), ok, errors, perUser ? [t('startup.svc.toast.per_user')] : []);
     return results;
   }
 
@@ -287,8 +365,9 @@ class Store {
     const origByName = new Map(list.map((s) => [s.key1, { start_type: s.start_type, state: s.state, pid: s.pid }]));
     this.#applyServices(new Map(names.map((n) => [n, { start_type: mode }])));
     const ids = this.#svcPendingIds(names);
-    for (const id of ids) this.pending.add(id);
+    this.#begin(ids);
     let ok = 0;
+    const now = []; // dịch vụ đọc lại sau khi đổi: thông báo nói đúng điều Windows đang ghi, không nói điều đã yêu cầu
     try {
       const res = await api.serviceSetMode(names, mode);
       const byName = new Map((res || []).map((r) => [r.name, r]));
@@ -299,26 +378,36 @@ class Store {
         if (r && r.ok) {
           ok++;
           apply.set(n, r.service ? { ...r.service } : { start_type: mode });
+          now.push({ start_type: mode, ...r.service });
         } else {
-          apply.set(n, origByName.get(n));
+          apply.set(n, r?.service ? { ...r.service } : origByName.get(n));
           const s = list.find((x) => x.key1 === n);
           errors.push(`${s?.name || n}: ${r?.error || t('startup.err.no_response')}`);
         }
       }
       this.#applyServices(apply);
+      // vừa thành Tự động mà trang Khởi động chưa có dòng này: mở trang đó thì đọc lại
+      const listed = new Set(this.startup.filter((it) => it.kind === 'Service').map((it) => it.key1));
+      if (isAutoMode(mode) && names.some((n) => !listed.has(n))) this.scannedAt = 0;
     } catch (e) {
       this.#applyServices(origByName);
       errors.push(errText(e));
       for (const n of names) results.set(n, errText(e));
     } finally {
-      for (const id of ids) this.pending.delete(id);
+      this.#end(ids);
     }
     if (quiet) return results;
     const verb = t('startup.svc.toast.change_to', { mode: START_LABELS[mode] });
+    const notes = now.some((s) => s.per_user) ? [t('startup.svc.toast.per_user')] : [];
+    if (mode === 'disabled') {
+      const left = now.filter((s) => s.state && s.state !== 'stopped');
+      if (list.length === 1 && left.length) notes.push(t('startup.svc.toast.still', { state: STATE_LABELS[left[0].state] || left[0].state }));
+      else if (left.length) notes.push(t('startup.svc.toast.still_n', { count: left.length, n: left.length }));
+    }
     if (list.length === 1 && errors.length <= 1) {
       if (errors.length) toasts.error(t('startup.svc.toast.mode_failed', { name: list[0].name, mode: START_LABELS[mode] }), errors);
-      else toasts.success(`${list[0].name}: ${START_LABELS[mode]}`);
-    } else summarize(verb, t('startup.unit.services'), ok, errors);
+      else toasts.success(`${list[0].name}: ${START_LABELS[now[0].start_type] || START_LABELS[mode]}`, notes);
+    } else summarize(verb, t('startup.unit.services'), ok, errors, notes);
     return results;
   }
 
@@ -340,8 +429,9 @@ class Store {
     if (list.length > 1 && !confirmed && !(await this.#askServices(list, verb, action === 'start' ? 'startup.svc.confirm.start' : 'startup.svc.confirm.stop'))) return results;
     const names = list.map((s) => s.key1);
     const ids = this.#svcPendingIds(names);
-    for (const id of ids) this.pending.add(id);
+    this.#begin(ids);
     let ok = 0;
+    let slow = 0; // hết 8 giây chờ mà vẫn đang chạy lên / đang dừng
     try {
       const res = await api.serviceControl(names, action);
       const byName = new Map((res || []).map((r) => [r.name, r]));
@@ -350,8 +440,10 @@ class Store {
         const r = byName.get(n);
         if (r?.service) apply.set(n, { ...r.service });
         results.set(n, r && r.ok ? '' : r?.error || t('startup.err.no_response'));
-        if (r && r.ok) ok++;
-        else {
+        if (r && r.ok) {
+          ok++;
+          if (r.service && isMoving(r.service)) slow++;
+        } else {
           const s = list.find((x) => x.key1 === n);
           errors.push(`${s?.name || n}: ${r?.error || t('startup.err.no_response')}`);
         }
@@ -361,15 +453,16 @@ class Store {
       errors.push(errText(e));
       for (const n of names) results.set(n, errText(e));
     } finally {
-      for (const id of ids) this.pending.delete(id);
+      this.#end(ids);
     }
     if (quiet) return results;
     if (list.length === 1 && errors.length <= 1) {
       const name = list[0].name;
       const start = action === 'start';
       if (errors.length) toasts.error(t(start ? 'startup.svc.toast.start_failed' : 'startup.svc.toast.stop_failed', { name }), errors);
+      else if (slow) toasts.info(t(start ? 'startup.svc.toast.still_starting' : 'startup.svc.toast.still_stopping', { name }), [t('startup.svc.toast.follow')]);
       else toasts.success(t(start ? 'startup.svc.toast.started' : 'startup.svc.toast.stopped', { name }));
-    } else summarize(verb, t('startup.unit.services'), ok, errors);
+    } else summarize(verb, t('startup.unit.services'), ok, errors, slow ? [t('startup.svc.toast.slow', { count: slow, n: slow })] : []);
     return results;
   }
 
@@ -428,8 +521,20 @@ class Store {
 
   /** Mở trang Khởi động / Dịch vụ và chọn sẵn một mục (từ Tổng quan, ngăn chi tiết…). */
   reveal(list, id) {
+    // chữ tìm cũ có thể che mất mục; đặt trước khi đổi trang vì ô tìm chỉ đọc nó lúc hiện ra
+    (list === 'services' ? this.servicesUi : this.startupUi).q = '';
     this.focus = { list, id };
     this.page = list;
+  }
+
+  /** Mở trang Khởi động / Dịch vụ với đúng bộ lọc `f` (thẻ ở Tổng quan): ô lọc nào không nêu thì về rỗng, danh sách khớp con số trên thẻ. */
+  openStartup(f = {}) {
+    Object.assign(this.startupUi, { q: '', tab: 'all', kinds: [], showMs: false, onlyRunning: false, ...f });
+    this.page = 'startup';
+  }
+  openServices(f = {}) {
+    Object.assign(this.servicesUi, { q: '', tab: 'all', start: '', third: false, ...f });
+    this.page = 'services';
   }
 }
 

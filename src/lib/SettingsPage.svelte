@@ -147,7 +147,7 @@
       auto = await api.autostartSet(on);
       if (on) toasts.success(t('settings.win.autostart_on'), [t('settings.win.autostart_on_hint')]);
       else toasts.success(t('settings.win.autostart_off'));
-      if (store.loaded) store.scan(); // trang Khởi động thấy ngay mục mới / đã xoá
+      if (store.loaded) store.rescan(); // trang Khởi động thấy ngay mục mới / đã xoá
     } catch (e) {
       toasts.error(t('settings.win.autostart_err'), [errText(e)]);
       await loadAutostart(); // về đúng trạng thái thật

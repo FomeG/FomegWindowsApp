@@ -15,6 +15,9 @@ startup.src.runonce_user:
 startup.src.runonce_machine:
   vi: 'Registry RunOnce (máy)'
   en: 'Registry RunOnce (machine)'
+startup.src.runonce_machine32:
+  vi: 'Registry RunOnce (máy, 32-bit)'
+  en: 'Registry RunOnce (machine, 32-bit)'
 startup.src.policy_user:
   vi: 'Registry Policy Run (người dùng) - ẩn'
   en: 'Registry Policy Run (user) - hidden'

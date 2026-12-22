@@ -103,6 +103,7 @@
     try { await api.openTool('services'); } catch (e) { toasts.error(t('startup.svc.err.open_console'), [errText(e)]); }
   }
 
+  $effect(() => store.followMoving());
   $effect(() => {
     const f = store.focus;
     if (!f || f.list !== 'services' || !store.loaded) return;

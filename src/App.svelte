@@ -1,8 +1,9 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { store } from './lib/store.svelte.js';
   import Glyph from './lib/Glyph.svelte';
   import { sys } from './lib/sys.svelte.js';
+  import { win } from './lib/win.svelte.js';
   import { prefs } from './lib/prefs.svelte.js';
   import { ai } from './lib/ai.svelte.js';
   import Sidebar from './lib/Sidebar.svelte';
@@ -85,6 +86,11 @@
     store.confirmState?.resolve(false); // câu hỏi khác đang mở: coi như Huỷ
     if (await store.confirm({ title: t('shell.quit.title'), message: [t('shell.quit.msg', { jobs }), cut && t('shell.quit.cut'), uninstall && t('shell.quit.uninstall')].filter(Boolean).join('\n\n'), okLabel: t('shell.quit.ok'), danger: true })) api.quitApp();
   }
+
+  // Danh sách khởi động / dịch vụ: mở trang hoặc hiện lại cửa sổ thì đọc lại nếu đã cũ
+  $effect(() => {
+    if (!win.hidden && ['dashboard', 'startup', 'services'].includes(store.page)) untrack(() => store.freshen());
+  });
 
   function key(e) {
     const k = e.key.toLowerCase();

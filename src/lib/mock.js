@@ -207,6 +207,7 @@ function mk(o) {
     description: o.description ?? '',
     account: o.account ?? (o.kind === 'Svc' ? acctFor(o.name || '') : ''),
     critical: !!o.critical,
+    per_user: !!o.per_user,
     shared: o.shared ?? 0,
     untracked: o.kind !== 'Svc' && o.kind !== 'Service' && o.kind !== 'Packaged' && !/\\(?!(cmd|powershell|pwsh|rundll32|wscript|cscript|explorer|msiexec)\.exe$)[^\\]+$/i.test(o.file_path ?? ''),
     _mb: o._mb,
@@ -287,7 +288,7 @@ function buildServices() {
       command: `C:\\Windows\\system32\\svchost.exe -k ${group}`, file_path: 'C:\\Windows\\system32\\svchost.exe',
       source: 'Dịch vụ theo người dùng', publisher: 'Microsoft Corporation', is_ms: true,
       pid: run ? groups.get(group) : 0, start_type: rand() < 0.5 ? 'auto' : 'demand',
-      state: run ? 'running' : 'stopped', description: 'Dịch vụ theo phiên người dùng.', _group: group,
+      state: run ? 'running' : 'stopped', description: 'Dịch vụ theo phiên người dùng.', per_user: true, _group: group,
     }));
   }
   for (const [key, display, pub, exe, st, run, mb] of THIRD_SERVICES) {
@@ -564,7 +565,14 @@ export function createMockBackend() {
   };
   const failSometimes = () => rand() < 0.08;
 
+  // cờ "trễ" còn nguyên khi dịch vụ chuyển sang Thủ công / Tắt hẳn: bật lại ở trang Khởi động thì trở về đúng kiểu cũ
+  const late = new Set(services.filter((s) => s.start_type === 'delayed').map((s) => s.key1));
+  /** dịch vụ dừng chậm (> 8 giây): tên -> lúc dừng xong */
+  const stopping = new Map();
+  const LOAD_GROUP = new Set(['Spooler', 'SysMain']);
   function setSvcMode(s, mode) {
+    if (mode === 'delayed') late.add(s.key1);
+    else if (mode === 'auto') late.delete(s.key1);
     s.start_type = mode;
     const st = startup.find((x) => x.kind === 'Service' && x.key1 === s.key1);
     if (st) { st.start_type = mode; st.on = mode === 'auto' || mode === 'delayed'; }
@@ -598,7 +606,7 @@ export function createMockBackend() {
         if (it.kind === 'Service') {
           const s = svcByKey.get(it.key1);
           if (!on && s?.critical) return { id: x.id, ok: false, error: 'Dịch vụ hệ thống quan trọng, app không cho đổi.' };
-          if (s) setSvcMode(s, on ? 'auto' : 'demand');
+          if (s) setSvcMode(s, !on ? 'demand' : late.has(s.key1) ? 'delayed' : 'auto');
         } else {
           it.on = on;
           it.user_backup = false;
@@ -614,7 +622,8 @@ export function createMockBackend() {
         if (!s) return { name, ok: false, error: 'Không tìm thấy dịch vụ.' };
         if (!settings.is_admin) return { name, ok: false, error: needAdmin(), service: strip(s) };
         if (s.critical && (mode === 'demand' || mode === 'disabled')) return { name, ok: false, error: 'Dịch vụ hệ thống quan trọng, app không cho đổi.' };
-        if (failSometimes()) return { name, ok: false, error: 'OpenService thất bại: Truy cập bị từ chối (mã 5).' };
+        if (mode === 'delayed' && LOAD_GROUP.has(name)) return { name, ok: false, error: 'Dịch vụ thuộc một nhóm khởi động cùng Windows nên Windows không cho đặt "Tự động (trễ)".', service: strip(s) };
+        if (failSometimes()) return { name, ok: false, error: 'Windows hoặc phần mềm khác đang bảo vệ mục này: có quyền Admin cũng không đổi được từ đây.', service: strip(s) };
         setSvcMode(s, mode);
         return { name, ok: true, service: strip(s) };
       });
@@ -634,6 +643,9 @@ export function createMockBackend() {
             s.pid = s._group ? (services.find((o) => o._group === s._group && o.pid && o.state === 'running')?.pid ?? nextPid()) : nextPid();
             if (!procMb.has(s.pid)) procMb.set(s.pid, s._mb || 5 + rand() * 30);
           }
+        } else if (name === 'MySQL80') {
+          s.state = 'stopping';
+          stopping.set(name, Date.now() + 5000);
         } else {
           s.state = 'stopped';
           s.pid = 0;
@@ -646,6 +658,19 @@ export function createMockBackend() {
         if (s) { syncStartupFromSvc(s); if (r.ok) r.service = strip(s); }
       }
       return res;
+    },
+    async service_states({ names }) {
+      await sleep(20);
+      return names.flatMap((name) => {
+        const s = svcByKey.get(name);
+        if (!s) return [];
+        if (stopping.get(name) < Date.now()) {
+          stopping.delete(name);
+          Object.assign(s, { state: 'stopped', pid: 0 });
+          syncStartupFromSvc(s);
+        }
+        return [{ name, state: s.state, pid: s.pid }];
+      });
     },
     async open_location({ item }) { await sleep(120); console.info('[mock] open_location', item?.file_path || item?.key1); return null; },
     async get_settings() { await sleep(60); return { ...settings }; },

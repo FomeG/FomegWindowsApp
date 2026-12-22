@@ -26,15 +26,15 @@ class Toasts {
 
 export const toasts = new Toasts();
 
-/** Tóm tắt kết quả hàng loạt: "Tắt: 5 mục thành công, 1 lỗi" */
-export function summarize(verb, unit, ok, errors) {
+/** Tóm tắt kết quả hàng loạt: "Tắt: 5 mục thành công, 1 lỗi"; notes = điều cần nói thêm cho phần thành công. */
+export function summarize(verb, unit, ok, errors, notes = []) {
   const parts = [];
   if (ok) parts.push(t('shell.bulk.ok', { n: ok, unit }));
   if (errors.length) parts.push(t('shell.bulk.errors', { count: errors.length }));
   if (!parts.length) parts.push(t('shell.bulk.none'));
   const title = t('shell.bulk.title', { verb, parts: parts.join(', ') });
-  if (errors.length) toasts.push({ kind: ok ? 'warn' : 'error', title, details: errors, timeout: 15000 });
-  else toasts.success(title);
+  if (errors.length) toasts.push({ kind: ok ? 'warn' : 'error', title, details: [...errors, ...notes], timeout: 15000 });
+  else toasts.success(title, notes);
 }
 
 // Store dùng chung (một bản duy nhất): sửa file khi dev -> tải lại cả trang, tránh hai bản cũ / mới cùng chạy sau HMR.
