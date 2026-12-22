@@ -13,7 +13,7 @@
   import { win } from './win.svelte.js';
   import { ai } from './ai.svelte.js';
   import { C } from './colors.js';
-  import { KIND_LABELS, KIND_ORDER, START_LABELS, STATE_LABELS, SCOPE_LABELS, CRITICAL, scopeOf, isOwnStart, fmtMB, fmtBytes, fmtInt, copyText } from './format.js';
+  import { KIND_LABELS, KIND_ORDER, START_LABELS, STATE_LABELS, SCOPE_LABELS, CRITICAL, scopeOf, isOwnStart, fmtMB, fmtBytes, fmtInt, copyText, makerText, makerTip } from './format.js';
   import { toasts } from './toasts.svelte.js';
   import InspectorShell from './InspectorShell.svelte';
   import Glyph from './Glyph.svelte';
@@ -111,7 +111,7 @@
       // tên tác vụ của app chứa SID của người dùng: không gửi cho model
       isSvc ? t('startup.ai.svc_q', { name: it.name, key: it.key1 }) : t('startup.ai.item_q', { name: it.name }),
       t('startup.ai.source', { v: it.source || KIND_LABELS[it.kind] }),
-      t('startup.ai.publisher', { v: it.publisher || t(it.network ? 'startup.network' : 'startup.ai.unknown') }),
+      t('startup.ai.publisher', { v: makerText(it) || t('startup.ai.unknown') }),
       t('startup.ai.command', { v: command || t('startup.ai.unknown') }),
     ];
     if (it.description) lines.push(t('startup.ai.description', { v: it.description }));
@@ -195,7 +195,7 @@
     {/snippet}
     {#snippet sub()}
       <span>{isSvc ? item.key1 : KIND_LABELS[item.kind] || item.kind}</span>
-      {#if item.publisher}<span class="ellipsis">{item.publisher}</span>{/if}
+      {#if makerText(item)}<span class="ellipsis" title={makerTip(item)}>{makerText(item)}</span>{/if}
       {#if item.is_ms}<span>Microsoft</span>{/if}
     {/snippet}
     {#snippet actions()}
@@ -239,7 +239,7 @@
     <dl class="props insp-props">
       <dt>{t('startup.col.source')}</dt><dd>{item.source || KIND_LABELS[item.kind]}</dd>
       {#if SCOPE_LABELS[scopeOf(item)]}<dt>{t('startup.col.scope')}</dt><dd>{SCOPE_LABELS[scopeOf(item)]}</dd>{/if}
-      <dt>{t('startup.col.publisher')}</dt><dd title={item.network ? t('startup.network_tip') : undefined}>{item.publisher || (item.network ? t('startup.network') : '–')}</dd>
+      <dt>{t('startup.col.publisher')}</dt><dd title={makerTip(item)}>{makerText(item) || '–'}</dd>
       {#if isSvc}
         <dt>{t('startup.svc.col.name')}</dt><dd class="mono">{item.key1}</dd>
         {#if svc}<dt>{t('startup.insp.mode_state')}</dt><dd>{START_LABELS[svc.start_type] || svc.start_type || '–'} · {STATE_LABELS[svc.state] || svc.state || '–'}</dd>{/if}

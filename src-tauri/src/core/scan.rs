@@ -133,6 +133,7 @@ pub fn run() -> ScanResult {
             it.missing = file_gone(it);
             // Task trong \Microsoft\ đã được đánh dấu is_ms từ trước (chỉ Admin tạo được ở đó).
             it.is_ms = it.is_ms || trust::is_ms(it);
+            name_host(it);
         }
     }
     for it in &mut startup {
@@ -251,7 +252,18 @@ pub fn refresh_service(name: &str) -> Result<Item, String> {
     it.network = on_network(&it.file_path, &saved_network_drives());
     it.missing = file_gone(&it);
     it.is_ms = trust::is_ms(&it);
+    name_host(&mut it);
     Ok(it)
+}
+
+/// Mục chạy nhờ chương trình của Windows: nhà phát hành của chương trình đó không phải của mục.
+fn name_host(it: &mut Item) {
+    if !it.is_ms {
+        it.host = trust::host(it).to_owned();
+        if !it.host.is_empty() {
+            it.publisher.clear();
+        }
+    }
 }
 
 #[cfg(test)]

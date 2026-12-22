@@ -216,7 +216,7 @@
       case 'cpu': return fmtPct(r.cpu, r.cpu > 0 && r.cpu < 10 ? 1 : 0);
       case 'mem': return memMB(r.mem);
       case 'disk': return mbs(r.disk);
-      case 'gpu': return fmtPct(r.gpu, r.gpu > 0 && r.gpu < 10 ? 1 : 0);
+      case 'gpu': return sys.gpuOn ? fmtPct(r.gpu, r.gpu > 0 && r.gpu < 10 ? 1 : 0) : '–';
       case 'thr': return fmtInt(r.thr);
       case 'hnd': return fmtInt(r.hnd);
       case 'uptime': return r.start_ms ? fmtDuration((procs.t - r.start_ms) / 1000) : '';
@@ -401,12 +401,12 @@
     const tg = menu.targets;
     const one = tg.length === 1 ? tg[0] : null;
     const n = tg.reduce((a, r) => a + pidsOf(r).length, 0);
-    const own = tg.every((r) => r.p?.own);
+    const own = procsOf(tg).every((p) => p.own); // nhóm có cả tiến trình của app này lẫn của chương trình khác thì vẫn kết thúc được phần kia
     return [
       { id: 'kill', label: n > 1 ? t('procs.menu.kill_n', { n }) : t('procs.menu.kill'), glyph: 'close', hint: own ? t('procs.menu.own') : 'Delete', danger: true, disabled: own },
       ...(asksFirst(procsOf(tg)) ? [{ id: 'killnow', label: t('procs.menu.killnow'), glyph: 'close', hint: 'Shift+Delete', danger: true, disabled: own }] : []),
       { id: 'killtree', label: t('procs.menu.killtree'), glyph: 'tree', danger: true, disabled: own },
-      { id: 'restart', label: t('procs.menu.restart'), glyph: 'restart', danger: true, disabled: own || !one || one.roots > 1, hint: one?.roots > 1 ? t('procs.restart.many', { n: one.roots }) : undefined },
+      { id: 'restart', label: t('procs.menu.restart'), glyph: 'restart', danger: true, disabled: own || !one || one.roots > 1 || one.p?.own, hint: one?.roots > 1 ? t('procs.restart.many', { n: one.roots }) : undefined },
       { sep: true },
       { id: 'details', label: t('procs.menu.details'), glyph: 'info', hint: 'Enter', disabled: !one },
       { id: 'open', label: t('procs.menu.open'), glyph: 'folder', disabled: !one?.exe },

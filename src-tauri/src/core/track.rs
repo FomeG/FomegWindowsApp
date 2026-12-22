@@ -1,11 +1,25 @@
 //! Một mục khởi động / dịch vụ đang chạy ở (những) tiến trình nào: RAM của trang Khởi động, Dịch vụ, Tổng quan và công cụ của trợ lý.
-use super::Item;
+use super::{util, Item};
 
 /// Chương trình của Windows chạy hộ thứ khác: cùng một exe cho nhiều việc nên không nhận ra được tiến trình của riêng một mục.
 pub const GENERIC_HOSTS: &[&str] = &[
     "cmd.exe", "powershell.exe", "pwsh.exe", "rundll32.exe", "wscript.exe", "cscript.exe", "svchost.exe",
     "conhost.exe", "explorer.exe", "msiexec.exe", "mshta.exe", "dllhost.exe", "taskhostw.exe", "sc.exe",
+    "regsvr32.exe", "schtasks.exe", "forfiles.exe", "pcalua.exe", "msbuild.exe", "installutil.exe",
 ];
+
+/// Tệp chạy của một lệnh khởi động. `util::exe_path` cắt ở đuôi tệp đầu tiên nó thấy, nên chương trình chạy hộ viết thiếu ".exe"
+/// (`cmd /c x.bat`, `rundll32 a.dll,B`) bị nhận thành tệp kia.
+pub fn program(cmd: &str) -> String {
+    let c = cmd.trim();
+    let first = match c.strip_prefix('"') {
+        Some(r) => r.split('"').next(),
+        None => c.split_whitespace().next(),
+    };
+    let first = first.unwrap_or("");
+    let host = format!("{}.exe", first.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase());
+    if GENERIC_HOSTS.contains(&host.as_str()) { util::exe_path(&format!("{first}.exe")) } else { util::exe_path(cmd) }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Matcher {
@@ -114,6 +128,20 @@ mod tests {
         assert_eq!(path(&format!(r#""{dir}\Update.exe" --processStartAndWait Discord.exe"#)), want("update.exe"));
         assert_eq!(path(&format!(r#""{dir}\Update.exe" --processStart ..\x.exe"#)), want("update.exe"));
         assert_eq!(path(&format!(r#""{dir}\Update.exe" --processStart"#)), want("update.exe"));
+    }
+
+    /// Chương trình chạy hộ viết thiếu ".exe" vẫn nhận ra; lệnh khác giữ như `exe_path`.
+    #[test]
+    fn hosts_written_without_an_extension() {
+        let sys = |f: &str| format!(r"{}\System32\{f}", util::windir()).to_lowercase();
+        for (cmd, exe) in [(r"cmd /c D:\x\a.bat", "cmd.exe"), (r"rundll32 D:\x\a.dll,Run", "rundll32.exe"), (r#"WScript "D:\x\a.vbs""#, "wscript.exe"), ("cmd", "cmd.exe"), ("cmd.exe /c D:\\x\\a.bat", "cmd.exe")] {
+            assert_eq!(program(cmd).to_lowercase(), sys(exe), "{cmd}");
+        }
+        assert_eq!(program(r"%windir%\system32\rundll32 D:\x\a.dll,Run").to_lowercase(), sys("rundll32.exe"));
+        assert_eq!(program("powershell -File D:\\x\\a.ps1"), "powershell.exe");
+        for cmd in [r#""D:\Cmd\x.exe" cmd"#, r"D:\x\a.bat cmd", r"D:\Phần mềm\x.exe /q", ""] {
+            assert_eq!(program(cmd), util::exe_path(cmd));
+        }
     }
 
     #[test]

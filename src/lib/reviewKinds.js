@@ -25,7 +25,7 @@ import * as api from './api.js';
 import { du } from './du.svelte.js';
 import { ai } from './ai.svelte.js';
 import { toasts } from './toasts.svelte.js';
-import { fmtBytes, fmtInt, errText, KIND_LABELS, START_LABELS, STATE_LABELS, CRITICAL, ADMIN_MARK } from './format.js';
+import { fmtBytes, fmtInt, errText, makerText, KIND_LABELS, START_LABELS, STATE_LABELS, CRITICAL, ADMIN_MARK } from './format.js';
 import { endBlocked, procText, relayHint, REACH, PORTS_CHANGED } from './ports.js';
 import { freePorts, killOutcome, procRef, ownersOf } from './procEnd.js';
 import { cleanup } from './cleanup.svelte.js';
@@ -254,7 +254,7 @@ const startup = {
         rows.push({
           key: it.id,
           label: it.name,
-          reason: x.reason || it.publisher || '',
+          reason: x.reason || makerText(it),
           icon: 'startup',
           blocked,
           checked: !blocked,

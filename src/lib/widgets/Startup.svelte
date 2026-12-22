@@ -2,7 +2,7 @@
   // Mục khởi động bên thứ ba đang bật, tốn RAM nhất – tắt ngay bằng công tắc.
   import { untrack } from 'svelte';
   import { store } from '../store.svelte.js';
-  import { fmtMB, ramClass, KIND_LABELS } from '../format.js';
+  import { fmtMB, ramClass, KIND_LABELS, makerText } from '../format.js';
   import { t } from '../i18n.svelte.js';
   import Toggle from '../Toggle.svelte';
   import Widget from './Widget.svelte';
@@ -47,7 +47,7 @@
           <Toggle on={it.on} pending={store.pending.has(it.id)} label={t('perf.dash.toggle', { name: it.name })} onchange={(v) => toggle(it, v)} />
           <button type="button" class="heavy-name" onclick={() => store.reveal('startup', it.id)} title={t('perf.dash.details')}>
             <span class="ellipsis">{it.name}</span>
-            <span class="muted small ellipsis">{it.publisher || KIND_LABELS[it.kind]}</span>
+            <span class="muted small ellipsis">{makerText(it) || KIND_LABELS[it.kind]}</span>
           </button>
           <span class="bar-val {ramClass(now)}">{fmtMB(now)}</span>
         </li>

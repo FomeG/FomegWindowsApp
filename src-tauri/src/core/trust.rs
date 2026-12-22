@@ -98,6 +98,12 @@ fn runs_other(it: &Item) -> bool {
     host && !args_of(&it.command, &it.file_path).is_empty()
 }
 
+/// Chương trình của Windows đang chạy hộ mục này (tên tệp), rỗng khi mục có tệp riêng.
+pub fn host(it: &Item) -> &str {
+    let leaf = it.file_path.rsplit(['\\', '/']).next().unwrap_or("");
+    if GENERIC_HOSTS.iter().any(|h| h.eq_ignore_ascii_case(leaf)) && runs_other(it) { leaf } else { "" }
+}
+
 /// Mục khởi động / dịch vụ này là của Microsoft. Cần `publisher` đã đọc; có thể kiểm chữ ký tệp (nhớ kết quả).
 pub fn is_ms(it: &Item) -> bool {
     util::is_ms_publisher(&it.publisher) && !runs_other(it) && ms_file(&it.file_path)
@@ -254,6 +260,12 @@ mod tests {
         // dịch vụ của Windows chạy trong svchost
         assert!(is_ms(&item("Svc", &format!("{} -k netsvcs", sys("svchost.exe")), &sys("svchost.exe"))));
         assert!(!is_ms(&item("Svc", &format!("{} /c x.exe", sys("cmd.exe")), &sys("cmd.exe"))));
+        // chạy hộ: nói rõ chương trình nào; chính nó, hay dịch vụ trong svchost, thì không phải chạy hộ
+        assert_eq!(host(&item("Run", r"rundll32 C:\x\other.dll,Run", &sys("rundll32.exe"))), "rundll32.exe");
+        assert_eq!(host(&item("Run", "powershell -File a.ps1", "powershell.exe")), "powershell.exe");
+        for it in [item("Run", &sys("cmd.exe"), &sys("cmd.exe")), item("Run", &format!("{} /tray", sys("ctfmon.exe")), &sys("ctfmon.exe")), item("Svc", &format!("{} -k netsvcs", sys("svchost.exe")), &sys("svchost.exe"))] {
+            assert_eq!(host(&it), "", "{}", it.command);
+        }
         // tự khai Microsoft, không chữ ký, nằm ngoài thư mục Windows: exe của chính bản test này
         let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
         assert!(!is_ms(&item("Run", &me, &me)));

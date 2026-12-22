@@ -337,13 +337,13 @@ impl<'a> Toolbox<'a> {
         by_cpu.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
         s.push_str("Tốn CPU nhất (theo ứng dụng):\n");
         for g in by_cpu.iter().take(8).filter(|g| g.cpu >= 0.1) {
-            let _ = writeln!(s, "  {}", g.line());
+            let _ = writeln!(s, "  {}", g.line(&live));
         }
         let mut by_mem = by_cpu;
         by_mem.sort_by_key(|g| std::cmp::Reverse(g.mem));
         s.push_str("Tốn RAM nhất (theo ứng dụng):\n");
         for g in by_mem.iter().take(8) {
-            let _ = writeln!(s, "  {}", g.line());
+            let _ = writeln!(s, "  {}", g.line(&live));
         }
         Ok(s)
     }
@@ -364,7 +364,7 @@ impl<'a> Toolbox<'a> {
             }
             let _ = writeln!(s, "{} ứng dụng (gộp theo tên tệp), sắp theo {sort}:", gs.len());
             for g in gs.iter().take(limit) {
-                let _ = writeln!(s, "{}", g.line());
+                let _ = writeln!(s, "{}", g.line(&live));
             }
             return Ok(s);
         }
@@ -378,7 +378,7 @@ impl<'a> Toolbox<'a> {
         let _ = writeln!(s, "{} tiến trình{}, sắp theo {sort}. Cột: tên PID (cha) · CPU · RAM · đĩa/s · GPU · loại", ps.len(), if needle.is_some() { " khớp" } else { "" });
         for (p, r) in ps.iter().take(limit) {
             let gone = if p.ppid != 0 && live.parent_of(p.pid).is_none() { " đã thoát" } else { "" };
-            let _ = writeln!(s, "{} {} (cha {}{gone}) · {:.1}% · {} · {}/s · {:.0}% · {}{}", p.name, p.pid, p.ppid, r.cpu, sz(r.mem), sz(r.disk), live.gpu(p.pid), kind_vi(&p.kind), if p.elevated { " · Admin" } else { "" });
+            let _ = writeln!(s, "{} {} (cha {}{gone}) · {:.1}% · {} · {}/s · {} · {}{}", p.name, p.pid, p.ppid, r.cpu, sz(r.mem), sz(r.disk), gpu_text(&live, live.gpu(p.pid)), kind_vi(&p.kind), if p.elevated { " · Admin" } else { "" });
         }
         if ps.len() > limit {
             let _ = writeln!(s, "… và {} tiến trình nữa", ps.len() - limit);
@@ -403,7 +403,7 @@ impl<'a> Toolbox<'a> {
         if p.start_ms > 0 {
             let _ = writeln!(s, "Bắt đầu: {}", time_text(p.start_ms));
         }
-        let _ = writeln!(s, "Đang dùng: CPU {:.1}% · RAM {} · đĩa {}/s · GPU {:.0}% · {} luồng · {} handle", r.cpu, sz(r.mem), sz(r.disk), live.gpu(pid), r.threads, r.handles);
+        let _ = writeln!(s, "Đang dùng: CPU {:.1}% · RAM {} · đĩa {}/s · GPU {} · {} luồng · {} handle", r.cpu, sz(r.mem), sz(r.disk), gpu_text(&live, live.gpu(pid)), r.threads, r.handles);
         if let Some(t) = live.titles.get(&pid) {
             let _ = writeln!(s, "Cửa sổ: {t}");
         }
@@ -512,7 +512,7 @@ impl<'a> Toolbox<'a> {
         Ok(page(head, &list, offset, usize::MAX, |x| {
             let own = if crate::core::autostart::is_own(x) { " · mục chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
             let own = if x.missing { format!(" · KHÔNG CÒN TỆP CHẠY (chắc là phần sót của chương trình đã gỡ){own}") } else { own.to_owned() };
-            format!("{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, maker(x), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path))
+            format!("{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, maker(x), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), item_run(&u, x))
         }))
     }
 
@@ -553,7 +553,7 @@ impl<'a> Toolbox<'a> {
             if x.is_ms {
                 row.push_str(" · Microsoft");
             } else {
-                let _ = write!(row, " · {} · {} · {}", or_dash(&x.account), maker(x), last_run(&u, &x.file_path));
+                let _ = write!(row, " · {} · {} · {}", or_dash(&x.account), maker(x), item_run(&u, x));
             }
             row
         }))
@@ -579,7 +579,7 @@ impl<'a> Toolbox<'a> {
         }
         let _ = writeln!(s, "Trạng thái: {} · kiểu khởi động: {} · tài khoản: {}", x.state, x.start_type, or_dash(&x.account));
         let _ = writeln!(s, "Nhà phát hành: {}{}", maker(&x), if x.is_ms { " (Microsoft)" } else { "" });
-        let _ = writeln!(s, "Chạy lần cuối: {}", last_run(&crate::core::usage::get(), &x.file_path));
+        let _ = writeln!(s, "Chạy lần cuối: {}", item_run(&crate::core::usage::get(), &x));
         if self.command_lines {
             let _ = writeln!(s, "Lệnh: {}", secrets::redact(&x.command));
         } else {
@@ -709,18 +709,23 @@ fn ancestors(live: &Live, p: &ProcStatic) -> (Vec<String>, u32) {
     (chain, last.ppid)
 }
 
+/// Windows không cho số tải GPU (bộ đếm hỏng hoặc bị tắt) thì mọi số đều là 0: nói là không đo được.
+fn gpu_text(live: &Live, percent: f32) -> String {
+    if live.gpu_counters { format!("{percent:.0}%") } else { "không đo được".into() }
+}
+
 impl Group {
-    fn line(&self) -> String {
+    fn line(&self, live: &Live) -> String {
         let pids: Vec<String> = self.pids.iter().take(4).map(u32::to_string).collect();
         format!(
-            "{}{} ×{} · CPU {:.1}% · RAM {} · đĩa {}/s · GPU {:.0}% · PID {}{}",
+            "{}{} ×{} · CPU {:.1}% · RAM {} · đĩa {}/s · GPU {} · PID {}{}",
             self.name,
             if self.desc.is_empty() { String::new() } else { format!(" ({})", self.desc) },
             self.count,
             self.cpu,
             sz(self.mem),
             sz(self.disk),
-            self.gpu,
+            gpu_text(live, self.gpu),
             pids.join(","),
             if self.pids.len() > 4 { ",…" } else { "" }
         )
@@ -734,6 +739,11 @@ fn tool(name: &str, description: &str, schema: Value) -> Value {
 
 /// Thay cho dòng lệnh khi người dùng tắt "Gửi dòng lệnh".
 const NO_COMMAND_LINES: &str = "không gửi: người dùng đã tắt trong Cài đặt → Trợ lý AI";
+
+/// "chạy lần cuối …" của một mục khởi động / dịch vụ; chạy nhờ chương trình của Windows thì lần chạy của chương trình đó không nói được gì.
+fn item_run(u: &crate::core::usage::Usage, x: &Item) -> String {
+    if x.host.is_empty() { last_run(u, &x.file_path) } else { "–".into() }
+}
 
 /// "chạy lần cuối …" của một exe (svchost / exe chung thì không nói được gì).
 fn last_run(u: &crate::core::usage::Usage, exe: &str) -> String {
@@ -832,8 +842,12 @@ fn yes(b: bool) -> &'static str {
 }
 
 /// Nhà phát hành của mục khởi động / dịch vụ.
-fn maker(x: &Item) -> &str {
-    if x.network && x.publisher.is_empty() { "chưa đọc (tệp nằm trên mạng)" } else { or_dash(&x.publisher) }
+fn maker(x: &Item) -> String {
+    match () {
+        _ if !x.host.is_empty() => format!("không rõ (chạy qua {} của Windows)", x.host),
+        _ if x.network && x.publisher.is_empty() => "chưa đọc (tệp nằm trên mạng)".into(),
+        _ => or_dash(&x.publisher).into(),
+    }
 }
 
 fn or_dash(s: &str) -> &str {

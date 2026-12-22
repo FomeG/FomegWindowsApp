@@ -154,12 +154,17 @@ export async function copyText(text) {
   }
 }
 
+/** Nhà phát hành của mục khởi động / dịch vụ để hiện, '' = không biết. */
+export const makerText = (it) => it.publisher || (it.host ? t('startup.host', { exe: it.host }) : it.network ? t('startup.network') : '');
+/** Vì sao không có nhà phát hành (chú thích khi trỏ chuột). */
+export const makerTip = (it) => it.publisher || (it.host ? t('startup.host_tip', { exe: it.host }) : it.network ? t('startup.network_tip') : undefined);
+
 // Chuỗi tìm kiếm của mỗi mục, đã qua fold (cache theo đối tượng; mục mới -> chuỗi mới).
 const hayCache = new WeakMap();
 export function haystack(it) {
   let h = hayCache.get(it);
   if (h === undefined) {
-    h = fold([it.name, it.publisher, it.command, it.source, it.key1, it.key2, it.file_path, it.description].filter(Boolean).join('\n'));
+    h = fold([it.name, it.publisher, it.host, it.command, it.source, it.key1, it.key2, it.file_path, it.description].filter(Boolean).join('\n'));
     hayCache.set(it, h);
   }
   return h;

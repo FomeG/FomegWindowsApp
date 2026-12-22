@@ -41,6 +41,12 @@
     }
     return n ? { cpu, mem, disk, gpu: Math.min(100, gpu), thr, hnd, n } : null;
   });
+  // cả nhóm là của chính app này (nhóm WebView2 thường có cả tiến trình của chương trình khác)
+  const own = $derived.by(() => {
+    procs.version;
+    const all = pids.map((pid) => procs.map.get(pid)).filter(Boolean);
+    return all.length > 0 && all.every((o) => o.own);
+  });
   // lịch sử: dựng lại mỗi tick (≤ 240 điểm × số pid) – rẻ
   let seq = 0; // biến thường: tăng mỗi lần dựng lại để Chart biết cần vẽ lại
   const hist = $derived.by(() => {
@@ -127,7 +133,7 @@
     {/snippet}
     {#snippet actions()}
       {#if live}
-        <button type="button" class="btn sm danger" disabled={p?.own} onclick={() => onaction('kill')} title={p?.own ? t('procs.menu.own') : t('procs.kill.tip')}><Glyph name="close" size={10} /> {t('procs.kill.ok')}</button>
+        <button type="button" class="btn sm danger" disabled={own} onclick={() => onaction('kill')} title={own ? t('procs.menu.own') : t('procs.kill.tip')}><Glyph name="close" size={10} /> {t('procs.kill.ok')}</button>
         <button type="button" class="btn sm" onclick={() => onaction('open')} disabled={!p?.exe}><Glyph name="folder" size={12} /> {t('procs.menu.open')}</button>
         <button type="button" class="btn sm icon-only" disabled={target.roots > 1 || p?.own} onclick={() => onaction('restart')} title={target.roots > 1 ? t('procs.restart.many_tip', { n: target.roots }) : t('procs.restart.tip')} aria-label={t('procs.menu.restart')}><Glyph name="restart" size={12} /></button>
         <button type="button" class="btn sm icon-only" onclick={(e) => onmore(e)} title={t('procs.insp.more')} aria-label={t('procs.insp.more')}><Glyph name="more" size={12} /></button>
@@ -139,7 +145,7 @@
             <div><span>CPU</span><b style="color:rgb({C.cpu})">{pctFmt(live.cpu)}</b></div>
             <div><span>{L.mem}</span><b style="color:rgb({C.mem})">{fmtBytes(live.mem)}</b></div>
             <div><span>{L.disk}</span><b style="color:rgb({C.disk})">{fmtRate(live.disk)}</b></div>
-            <div><span>GPU</span><b style="color:rgb({C.gpu})">{pctFmt(live.gpu)}</b></div>
+            <div><span>GPU</span><b style="color:rgb({C.gpu})">{sys.gpuOn ? pctFmt(live.gpu) : '–'}</b></div>
           </div>
           <div class="ic-chart">
             <div class="ic-lbl"><span><i style="background:rgb({C.cpu})"></i>CPU</span></div>

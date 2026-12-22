@@ -72,6 +72,9 @@ pub struct Item {
     pub user_backup: bool,
     pub on: bool,
     pub publisher: String,
+    /// Chương trình của Windows đang chạy hộ (`rundll32.exe`, `cmd.exe`…) khi mục không phải của Microsoft: nhà phát hành của tệp đó không
+    /// nói lên mục là của ai nên `publisher` để trống. Rỗng = mục có tệp riêng.
+    pub host: String,
     pub is_ms: bool,
     pub pid: u32,
     /// Dịch vụ: auto | delayed | demand | disabled | boot | system

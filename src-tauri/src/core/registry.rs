@@ -2,7 +2,8 @@ use winreg::enums::{RegType, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KE
 use winreg::types::FromRegValue;
 use winreg::{RegKey, RegValue};
 
-use super::util::{exe_path, reg_err, reg_keys};
+use super::track::program;
+use super::util::{reg_err, reg_keys};
 use crate::tr;
 use super::Item;
 
@@ -86,7 +87,7 @@ pub fn scan(out: &mut Vec<Item>) -> usize {
                 kind: "Run".into(),
                 on: approved_on(h, &ab_sub, &n),
                 source: tr!(label),
-                file_path: exe_path(&cmd),
+                file_path: program(&cmd),
                 command: cmd,
                 key1: format!(r"{h}\{ab_sub}"),
                 key3: format!(r"{h}\{sub}"),
@@ -104,7 +105,7 @@ pub fn scan(out: &mut Vec<Item>) -> usize {
                 kind: "RegMove".into(),
                 on: true,
                 source: tr!(label),
-                file_path: exe_path(&cmd),
+                file_path: program(&cmd),
                 command: cmd,
                 key1: format!(r"{h}\{sub}"),
                 name: n.clone(),
@@ -124,7 +125,7 @@ pub fn scan(out: &mut Vec<Item>) -> usize {
                 kind: "RegMove".into(),
                 on: false,
                 source: def.map(|d| tr!(d.2)).unwrap_or_else(|| orig.clone()),
-                file_path: exe_path(&cmd),
+                file_path: program(&cmd),
                 command: cmd,
                 user_backup: h == "HKCU" && def.is_some_and(|d| d.0 == "HKLM"),
                 key1: orig,

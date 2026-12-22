@@ -5,7 +5,7 @@
   import { store } from './store.svelte.js';
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
-  import { collator, fold, haystack, hiddenOf, errText, START_ORDER, STATE_ORDER, START_LABELS, STATE_LABELS, CRITICAL } from './format.js';
+  import { collator, fold, haystack, hiddenOf, makerText, makerTip, errText, START_ORDER, STATE_ORDER, START_LABELS, STATE_LABELS, CRITICAL } from './format.js';
   import { t } from './i18n.svelte.js';
   import { InspState } from './inspector.svelte.js';
   import SplitView from './SplitView.svelte';
@@ -183,7 +183,7 @@
       {:else if key === 'account'}
         <span class="ellipsis muted" title={s.account}>{acct(s.account)}</span>
       {:else if key === 'publisher'}
-        <span class="ellipsis" class:muted={!s.publisher} title={s.network ? t('startup.network_tip') : s.publisher}>{s.publisher || (s.network ? t('startup.network') : '—')}</span>
+        <span class="ellipsis" class:muted={!s.publisher} title={makerTip(s)}>{makerText(s) || '—'}</span>
       {:else if key === 'ram'}
         <RamCell id={s.id} shared={s.shared} />
       {:else if key === 'command'}

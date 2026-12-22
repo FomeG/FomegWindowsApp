@@ -125,6 +125,8 @@ export default {
   'startup.insp.not_running': 'Not running',
   'startup.insp.unknown': 'Unknown',
   'startup.insp.unknown_tip': "This item runs through a Windows program (cmd, PowerShell, rundll32…) or names no file, so the app can't tell whether it is running.",
+  'startup.host': 'Through {exe}',
+  'startup.host_tip': "This entry uses {exe} of Windows to run another file. The app doesn't know who made that file: see the command line for what it runs.",
   'startup.network': 'File on the network',
   'startup.network_tip': "The file is on another PC or a network drive. The app doesn't read its publisher and icon, because that takes very long while the other PC is off.",
   'startup.insp.chart_label': 'RAM, 2 minutes',

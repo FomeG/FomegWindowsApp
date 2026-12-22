@@ -11,7 +11,8 @@ use windows::Win32::System::TaskScheduler::{
 };
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4};
 
-use super::util::{exe_path, win_err};
+use super::track::program;
+use super::util::win_err;
 use super::Item;
 
 /// Chỉ số (VT_I4) cho get_Item của các collection Task Scheduler (bắt đầu từ 1).
@@ -146,7 +147,7 @@ unsafe fn task_item(t: &IRegisteredTask) -> Option<Item> {
     }
 
     let acts = exec_actions(&def);
-    let first_exe = acts.iter().map(|(p, _)| exe_path(p)).find(|e| !e.is_empty()).unwrap_or_default();
+    let first_exe = acts.iter().map(|(p, _)| program(p)).find(|e| !e.is_empty()).unwrap_or_default();
     let cmds: Vec<String> = acts.iter().map(|(p, a)| format!("{} {}", p, a).trim().to_string()).collect();
     let enabled = t.Enabled().map(|v| v.as_bool()).unwrap_or(true);
     Some(Item {
