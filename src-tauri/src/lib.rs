@@ -46,7 +46,7 @@ pub fn run(mcp_exe: &'static [u8]) {
     // Bản release chạy quyền Admin (tác vụ đăng nhập / mở lại sau cập nhật thì không hỏi UAC): bỏ các biến môi trường của tài
     // khoản có thể khiến app nạp mã lạ, ghim windir / SystemRoot. Phải là việc đầu tiên, khi chưa có luồng nào.
     if !cfg!(debug_assertions) {
-        crate::core::autostart::harden_env();
+        crate::core::harden::harden_env();
     }
     // mở cùng Windows và chưa hiện cửa sổ lần nào: sập thì chỉ ghi log
     crate::core::crash::install(|| tray::launch_state() == (true, false));
@@ -87,7 +87,7 @@ pub fn run(mcp_exe: &'static [u8]) {
         .setup(move |app| {
             // cửa sổ (tauri.conf.json) đã tạo xong trước khi vào đây: chương trình app mở không thừa hưởng thiết lập WebView2 của app
             if !cfg!(debug_assertions) {
-                crate::core::autostart::clear_webview_env();
+                crate::core::harden::clear_webview_env();
             }
             monitor::spawn(app.handle().clone(), st.clone());
             tray::setup(app.handle());

@@ -16,6 +16,7 @@ pub mod ports;
 pub mod proc_actions;
 pub mod procs;
 pub mod folders;
+pub mod harden;
 pub mod mcp;
 pub mod migrate;
 pub mod registry;

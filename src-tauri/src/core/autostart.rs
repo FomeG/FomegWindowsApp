@@ -12,7 +12,7 @@
 // - `AllowStartOnDemand` = false: không chương trình nào `schtasks /run` được tác vụ để mượn app chạy Admin không hỏi UAC.
 // - An toàn (`reason`): chỉ tạo khi app đang chạy Admin, đúng tài khoản đang đăng nhập Windows, và exe nằm trong Program
 //   Files theo đường dẫn thật (không qua junction / symlink / subst / ổ mạng – `admin_only`), vì thư mục đó chỉ Admin sửa được.
-//   Bản release luôn bỏ các biến môi trường của tài khoản có thể khiến app chạy Admin nạp mã lạ (`harden_env`, đầu `run()`).
+//   Bản release luôn bỏ các biến môi trường của tài khoản có thể khiến app chạy Admin nạp mã lạ (`core/harden.rs`, đầu `run()`).
 // - `--autostart-remove` (bộ gỡ NSIS gọi, hooks.nsh): xoá tác vụ `Autostart-S-*` của mọi tài khoản rồi thoát, tối đa 15 s.
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -25,7 +25,7 @@ use windows::Win32::System::TaskScheduler::{
     TASK_RUNLEVEL_TYPE, TASK_TRIGGER_LOGON, TASK_TRIGGER_TYPE2,
 };
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86};
+use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86};
 
 use super::{folders, tasks, util, Item};
 use crate::tr;
@@ -176,12 +176,6 @@ pub fn classify(f: Option<&Found>, exe: &str) -> &'static str {
     }
 }
 
-/// Biến môi trường app chạy Admin phải bỏ qua: trình duyệt / tham số WebView2, profiler .NET, hook khởi động .NET.
-pub fn scrub_env_name(name: &str) -> bool {
-    let n = name.to_ascii_uppercase();
-    ["WEBVIEW2_", "COR_", "CORECLR_"].iter().any(|p| n.starts_with(p)) || n == "DOTNET_STARTUP_HOOKS"
-}
-
 /// `path` nằm hẳn BÊN TRONG `root` (so từng thành phần, không phân biệt hoa thường): `C:\Program Files Evil\x.exe` không
 /// thuộc `C:\Program Files`, chính `root` cũng không. Có `.` / `..` thì không nhận.
 pub fn inside(path: &Path, root: &Path) -> bool {
@@ -199,66 +193,6 @@ pub fn inside(path: &Path, root: &Path) -> bool {
     match (parts(path), parts(root)) {
         (Some(p), Some(r)) => p.len() > r.len() && p[..r.len()] == r[..],
         _ => false,
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Môi trường của app chạy Admin
-
-/// Gọi đầu `run()` ở bản release, khi chưa có luồng nào. Tác vụ đăng nhập (và lần mở lại sau khi cập nhật) đưa cho app
-/// chạy Admin môi trường của TÀI KHOẢN, mà `HKCU\Environment` thì tài khoản thường sửa được: `WEBVIEW2_*` chọn trình duyệt /
-/// tham số của WebView2 (vd. mở cổng gỡ lỗi), `COR_*` / `CORECLR_*` / `DOTNET_STARTUP_HOOKS` nạp mã vào mmc (Dịch vụ, Task
-/// Scheduler), `windir` quyết định explorer.exe nào được mở (`util::windir`). Bỏ các biến đó và ghim `windir` / `SystemRoot`
-/// về thư mục Windows thật.
-pub fn harden_env() {
-    let names: Vec<std::ffi::OsString> =
-        std::env::vars_os().map(|(k, _)| k).filter(|k| scrub_env_name(&k.to_string_lossy())).collect();
-    for k in names {
-        std::env::remove_var(k);
-    }
-    if let Some(dir) = util::system_windows_dir() {
-        std::env::set_var("windir", &dir);
-        std::env::set_var("SystemRoot", &dir);
-    }
-    for (name, value) in webview_env() {
-        std::env::set_var(name, value);
-    }
-    load_dlls_from_system32();
-}
-
-/// Thiết lập WebView2 mặc định cho cửa sổ của app. Loader hỏi từng biến này trước, có biến (kể cả rỗng) thì dùng luôn chứ không đọc
-/// thiết lập chung của tài khoản. Cửa sổ tạo xong thì `clear_webview_env` bỏ chúng đi để chương trình app mở không thừa hưởng.
-fn webview_env() -> Vec<(&'static str, std::ffi::OsString)> {
-    let mut v: Vec<(&'static str, std::ffi::OsString)> = vec![
-        ("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "".into()),
-        ("WEBVIEW2_RELEASE_CHANNELS", "".into()),
-        ("WEBVIEW2_CHANNEL_SEARCH_KIND", "0".into()),
-        ("WEBVIEW2_RELEASE_CHANNEL_PREFERENCE", "0".into()),
-        ("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "".into()),
-    ];
-    // cùng thư mục Tauri dùng (chủ đề, tuỳ chọn giao diện nằm trong đó); không đọc được thì bỏ qua, KHÔNG để rỗng (= cạnh exe)
-    if let Some(dir) = folders::known_folder(&FOLDERID_LocalAppData).filter(|d| !d.is_empty()) {
-        v.push(("WEBVIEW2_USER_DATA_FOLDER", Path::new(&dir).join(super::migrate::NEW_WEBVIEW).into_os_string()));
-    }
-    v
-}
-
-/// Gọi khi cửa sổ đã tạo xong (đầu `setup` của Tauri).
-pub fn clear_webview_env() {
-    for (name, _) in webview_env() {
-        std::env::remove_var(name);
-    }
-}
-
-/// DLL mở bằng tên trần: không tìm trong thư mục đang đứng, và nạp sẵn uxtheme.dll (thư viện cửa sổ / menu mở bằng tên trần) từ
-/// System32. DLL mà exe liên kết thẳng thì `/DEPENDENTLOADFLAG` trong build.rs lo. Không đổi thư mục tìm mặc định của cả tiến trình: tiện
-/// ích menu chuột phải của chương trình khác cần nạp DLL nằm cạnh nó.
-fn load_dlls_from_system32() {
-    use windows::core::w;
-    use windows::Win32::System::LibraryLoader::{LoadLibraryExW, SetDllDirectoryW, LOAD_LIBRARY_SEARCH_SYSTEM32};
-    unsafe {
-        let _ = SetDllDirectoryW(w!(""));
-        let _ = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
 }
 
@@ -678,30 +612,6 @@ mod tests {
         assert_eq!(model_name(&other_exe), "Autostart-S-1-5-21-1-2-3-1001");
         let plain = Item { kind: "Run".into(), name: "OneDrive".into(), ..Default::default() };
         assert_eq!(model_name(&plain), "OneDrive");
-    }
-
-    #[test]
-    fn env_scrub_names() {
-        for n in [
-            "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
-            "webview2_additional_browser_arguments",
-            "COR_PROFILER",
-            "COR_ENABLE_PROFILING",
-            "CORECLR_PROFILER_PATH_64",
-            "DOTNET_STARTUP_HOOKS",
-        ] {
-            assert!(scrub_env_name(n), "{n}");
-        }
-        for n in ["PATH", "COMPUTERNAME", "CORE_COUNT", "windir", "DOTNET_ROOT"] {
-            assert!(!scrub_env_name(n), "{n}");
-        }
-        // thư mục dữ liệu WebView2: đúng thư mục Tauri dùng theo identifier, không bao giờ rỗng
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
-        assert_eq!(conf["identifier"], super::super::migrate::NEW_WEBVIEW);
-        let env = webview_env();
-        assert!(env.iter().all(|(n, _)| scrub_env_name(n)));
-        let data = &env.iter().find(|(n, _)| *n == "WEBVIEW2_USER_DATA_FOLDER").unwrap().1;
-        assert!(Path::new(data).is_absolute() && Path::new(data).ends_with(super::super::migrate::NEW_WEBVIEW));
     }
 
     #[test]
