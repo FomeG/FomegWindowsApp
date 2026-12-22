@@ -53,10 +53,11 @@ pub fn icon_data_url(path: &str) -> Option<String> {
     CACHE.lock().ok()?.entry(key).or_insert(result).clone()
 }
 
-struct Com(bool);
+/// COM trên luồng đang gọi, tự trả lại khi xong (dùng cả ở shell.rs).
+pub(super) struct Com(bool);
 
 impl Com {
-    fn initialize() -> Option<Self> {
+    pub(super) fn initialize() -> Option<Self> {
         // Cần COM trên đúng luồng gọi Shell; giữ apartment hiện tại nếu khác STA.
         let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if result.is_ok() || result == RPC_E_CHANGED_MODE {

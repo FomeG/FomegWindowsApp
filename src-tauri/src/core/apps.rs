@@ -7,6 +7,8 @@
 //!   trình gỡ ra Temp rồi chạy lại) tự vào job, nên biết chắc khi nào gỡ xong mà không phải đoán. Trình gỡ cần quyền Admin mà
 //!   app chạy quyền thường thì Windows hỏi UAC và không cho đưa vào job: theo dõi con cháu của nó qua PID cha. Xong thì đọc lại
 //!   khoá registry để biết app đã thật sự bị gỡ hay người dùng bấm Huỷ. App Store: `RemovePackageAsync`.
+//! - App đang chạy quyền Admin: lệnh gỡ lấy từ registry không được thừa hưởng quyền đó. Explorer mở nó bằng quyền thường
+//!   (`shell::run_as_user`), cần quyền Admin thì Windows hỏi UAC – giống Cài đặt của Windows và giống lúc app chạy quyền thường.
 //! - Dung lượng thật: đo thư mục cài đặt bằng `du::list_dir` (một lệnh mỗi thư mục, không mở từng tệp) trên ≤ 6 luồng,
 //!   có hạn thời gian, ghi nhớ 10 phút. `EstimatedSize` trình cài tự khai thường thiếu hoặc sai.
 //!
@@ -747,7 +749,7 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
         release();
         return Err(tr!("apps.err.cannot_uninstall"));
     }
-    let tracked = match launch(&app.command) {
+    let mut tracked = match launch(&app.command, app.scope) {
         Ok(t) => t,
         Err(e) => {
             release();
@@ -817,7 +819,7 @@ pub fn modify(id: &str) -> Result<(), String> {
             s(&key, "ModifyPath")
         }
     };
-    launch(&cmd).map(drop)
+    launch(&cmd, app.scope).map(drop)
 }
 
 /// "Thôi chờ" trình gỡ hiện tại (người dùng bấm; xong thì đọc lại registry như bình thường).
@@ -881,21 +883,61 @@ fn grow_family(family: &mut HashSet<u32>, tree: &[(u32, u32, String)]) {
     }
 }
 
-/// Tiến trình trình gỡ (và job chứa mọi tiến trình con của nó; None khi nó chạy quyền cao hơn app).
+/// Tiến trình trình gỡ (và job chứa mọi tiến trình con của nó; None khi nó không do app trực tiếp mở).
 struct Tracked {
     process: windows::Win32::Foundation::HANDLE,
     job: Option<windows::Win32::Foundation::HANDLE>,
+    /// Explorer mở giúp: (tên exe, giờ nhờ mở). Chưa biết tiến trình nào, `wait` tự tìm.
+    asked: Option<(String, u64)>,
+}
+
+/// Explorer không báo gì về chương trình nó mở: hết từng này thời gian mà không thấy tiến trình và cũng không có hộp UAC đang hỏi
+/// thì coi như không có gì để chờ (người dùng chọn Không, hoặc nó chỉ chuyển lời cho chương trình đang chạy rồi thoát).
+const START_WAIT: Duration = Duration::from_secs(8);
+
+/// Tiến trình tên `name` do Explorer vừa mở (từ `since`). `stop` = thôi tìm.
+pub(super) fn find_started(name: &str, since: u64, stop: &dyn Fn() -> bool) -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE};
+    let mut quiet = Instant::now();
+    while !stop() && quiet.elapsed() < START_WAIT {
+        let explorer = super::proc_actions::shell_pid();
+        for (pid, parent, exe) in util::process_tree() {
+            if exe.eq_ignore_ascii_case("consent.exe") {
+                quiet = Instant::now(); // Windows đang hỏi UAC
+            }
+            // Windows ghi Explorer là tiến trình cha cả khi chương trình được mở qua UAC
+            if Some(parent) != explorer || !exe.eq_ignore_ascii_case(name) {
+                continue;
+            }
+            unsafe {
+                let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid) else { continue };
+                let (mut made, mut a, mut b, mut c) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+                let ok = GetProcessTimes(h, &mut made, &mut a, &mut b, &mut c).is_ok();
+                if ok && ((made.dwHighDateTime as u64) << 32 | made.dwLowDateTime as u64) >= since {
+                    return Some(h);
+                }
+                let _ = CloseHandle(h);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    None
 }
 
 impl Tracked {
     /// Chờ tới khi job hết tiến trình (không có job: tới khi nó và con cháu của nó thoát), tối đa tới `until` / tới khi người
     /// dùng bấm "Thôi chờ". Trình gỡ chính đã thoát mà chỉ còn chương trình KHÔNG phải trình gỡ (trình duyệt mở
     /// trang khảo sát, app vừa được mở lại…) thì cũng coi là xong.
-    fn wait(&self, until: Instant, location: &str) {
+    fn wait(&mut self, until: Instant, location: &str) {
         use windows::Win32::System::JobObjects::{JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION};
         use windows::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
+        if let Some((name, since)) = self.asked.take() {
+            let stop = || Instant::now() > until || STOP_WAIT.load(Ordering::Relaxed);
+            self.process = find_started(&name, since, &stop).unwrap_or_default();
+        }
         if self.process.is_invalid() {
-            return; // Windows không trả tiến trình nào để theo dõi
+            return; // không có tiến trình nào để theo dõi
         }
         let main = unsafe { GetProcessId(self.process) };
         let mut family = HashSet::from([main]);
@@ -993,7 +1035,8 @@ fn with_system_path(cmd: &str) -> String {
 
 /// Chạy một dòng lệnh như Windows (CreateProcess), trong một job để theo dõi cả tiến trình con.
 /// App chạy quyền thường mà trình gỡ cần quyền Admin -> hỏi UAC (ShellExecute "runas"), theo dõi qua PID cha.
-fn launch(cmd: &str) -> Result<Tracked, String> {
+/// App chạy quyền Admin -> `launch_as_user`.
+fn launch(cmd: &str, scope: &str) -> Result<Tracked, String> {
     use windows::core::{Error, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_ELEVATION_REQUIRED};
     use windows::Win32::System::JobObjects::{
@@ -1004,6 +1047,13 @@ fn launch(cmd: &str) -> Result<Tracked, String> {
     let cmd = with_system_path(&util::expand_env(cmd.trim()));
     if cmd.is_empty() {
         return Err(tr!("apps.err.no_uninstall_cmd"));
+    }
+    if crate::is_elevated() {
+        // mục cài riêng cho một tài khoản: Explorer của tài khoản khác không gỡ được nó
+        if scope == "user" && super::elevate::shell_user_differs() {
+            return Err(tr!("apps.err.other_user"));
+        }
+        return launch_as_user(&cmd);
     }
     let mut line = util::wide(&cmd);
     let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
@@ -1044,8 +1094,22 @@ fn launch(cmd: &str) -> Result<Tracked, String> {
             }
             _ => None,
         };
-        Ok(Tracked { process: pi.hProcess, job })
+        Ok(Tracked { process: pi.hProcess, job, asked: None })
     }
+}
+
+/// Lệnh trong registry, kể cả mục của cả máy, thường trỏ tới tệp mà chương trình khác sửa được: không chạy bằng quyền Admin của app.
+/// Không mở được bằng quyền thường thì báo lỗi, không bao giờ chạy thay bằng quyền Admin.
+fn launch_as_user(cmd: &str) -> Result<Tracked, String> {
+    let (exe, args) = split_command(cmd);
+    let path = std::path::Path::new(&exe);
+    if path.is_absolute() && !path.is_file() {
+        return Err(tr!("apps.err.run_uninstaller", e = tr!("shell.err.not_found"))); // Explorer chỉ hiện hộp lỗi riêng của nó
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let since = util::file_time_now();
+    super::shell::run_as_user(&exe, &args).map_err(|e| tr!("apps.err.no_desktop", e = util::win_err(&e)))?;
+    Ok(Tracked { process: Default::default(), job: None, asked: Some((name, since)) })
 }
 
 fn launch_elevated(cmd: &str) -> Result<Tracked, String> {
@@ -1064,7 +1128,7 @@ fn launch_elevated(cmd: &str) -> Result<Tracked, String> {
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| tr!("apps.err.run_uninstaller", e = util::win_err(&e)))?;
-    Ok(Tracked { process: info.hProcess, job: None })
+    Ok(Tracked { process: info.hProcess, job: None, asked: None })
 }
 
 // ---------------- cho trợ lý AI ----------------

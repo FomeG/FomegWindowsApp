@@ -456,6 +456,7 @@ apps_uninstall({ id }) -> name            // starts the app's own uninstaller (o
 event app_uninstall { id, name, removed /* entry gone */, error: string|null, took_ms }
 apps_uninstall_stop() -> ()               // stop waiting for the running uninstaller (it keeps running; app_uninstall still arrives)
 apps_modify({ id }) -> ()                 // ModifyPath / MsiExec /I, not tracked
+// both always start with the user's normal rights (through Explorer when the app is elevated); Windows asks UAC when needed
 apps_open({ id, what: 'folder'|'registry' }) -> ()
 ```
 

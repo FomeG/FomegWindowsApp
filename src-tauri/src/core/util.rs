@@ -41,6 +41,12 @@ pub fn process_tree() -> Vec<(u32, u32, String)> {
     out
 }
 
+/// Giờ hệ thống dạng FILETIME (cùng đồng hồ với giờ tạo tiến trình).
+pub fn file_time_now() -> u64 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
+}
+
 pub fn pwstr(p: PWSTR) -> String {
     if p.is_null() {
         return String::new();

@@ -128,7 +128,7 @@ export default {
   'apps.insp.shared_with': 'may be shared with {name}',
   'apps.insp.related_hint': 'Click Uninstall to choose which of these folders to clean after uninstalling.',
   'apps.insp.store_note': 'Microsoft Store app: Windows removes the package and its data in AppData\\Local\\Packages.',
-  'apps.insp.win32_note': "Uninstall runs the app's own uninstaller (like Windows Settings). Data the app created in AppData usually isn't deleted.",
+  'apps.insp.win32_note': "Uninstall runs the app's own uninstaller (like Windows Settings), always with normal rights; if it needs admin rights, Windows asks. Data the app created in AppData usually isn't deleted.",
   'apps.insp.blocked_note': "This app can't be uninstalled from here (the installer blocks it).",
   'apps.insp.guessed_note': "The app doesn't declare an install folder – the folder below is inferred from the uninstaller / icon location.",
   'apps.insp.scope': 'Installed for',

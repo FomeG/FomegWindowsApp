@@ -58,6 +58,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Nhãn Microsoft không còn dựa vào lời tự khai.** Mục khởi động và dịch vụ chỉ được coi là của Microsoft khi tệp nằm trong thư mục Windows hoặc có chữ ký số hợp lệ của Microsoft; mục mượn chương trình của Windows (rundll32, cmd…) để chạy thứ khác thì luôn hiện. Dòng đếm của trang Khởi động ghi số mục của Microsoft đang ẩn.
 - **Chương trình đặt tên giống tiến trình Windows kết thúc được.** Tên như lsass.exe chỉ được bảo vệ khi chạy từ thư mục hệ thống; chạy từ nơi khác thì ngăn chi tiết của trang Tiến trình có cảnh báo.
 - **Lịch sử biến môi trường được mã hoá.** Các giá trị cũ mà app giữ để hoàn tác không còn nằm ở dạng chữ thường trên đĩa; nút "Xoá lịch sử" ở ngăn tổng quan của trang Biến môi trường xoá hết chúng.
+- **Trình gỡ của ứng dụng luôn mở bằng quyền thường.** Khi app đang chạy với quyền quản trị, Gỡ cài đặt và Sửa đổi ở trang Ứng dụng không trao quyền đó cho trình gỡ nữa; trình gỡ nào cần thì Windows hỏi, giống Cài đặt của Windows. Steam hay trình khởi chạy game mở lên khi gỡ cũng không còn chạy bằng quyền quản trị.
 - **Bộ cài bản mới được khoá từ lúc kiểm tra tới lúc chạy.** Chương trình khác không thay được tệp bộ cài sau khi app đã kiểm chữ ký.
 - **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
 

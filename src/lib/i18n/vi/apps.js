@@ -123,7 +123,7 @@ export default {
   'apps.insp.shared_with': 'có thể dùng chung với {name}',
   'apps.insp.related_hint': 'Bấm Gỡ cài đặt để chọn dọn các thư mục này sau khi gỡ xong.',
   'apps.insp.store_note': 'Ứng dụng Microsoft Store: Windows gỡ cả gói và dữ liệu của nó trong AppData\\Local\\Packages.',
-  'apps.insp.win32_note': 'Gỡ cài đặt sẽ mở trình gỡ của chính ứng dụng (giống Cài đặt của Windows). Dữ liệu ứng dụng tự tạo trong AppData thường không bị xoá theo.',
+  'apps.insp.win32_note': 'Gỡ cài đặt sẽ mở trình gỡ của chính ứng dụng (giống Cài đặt của Windows), luôn bằng quyền thường; trình gỡ cần quyền quản trị thì Windows hỏi. Dữ liệu ứng dụng tự tạo trong AppData thường không bị xoá theo.',
   'apps.insp.blocked_note': 'Ứng dụng này không cho gỡ từ đây (trình cài đặt chặn gỡ).',
   'apps.insp.guessed_note': 'Ứng dụng không khai báo thư mục cài đặt – thư mục dưới đây suy ra từ vị trí trình gỡ / biểu tượng.',
   'apps.insp.scope': 'Cài cho',

@@ -2,7 +2,8 @@
 // - menu chuột phải GỐC của Windows (IContextMenu – giống Explorer: Mở, Open with, Send to, Defender, Copy as path…)
 //   kèm vài mục riêng của app ở đầu menu;
 // - xoá vào Thùng rác / xoá vĩnh viễn (SHFileOperationW, có hộp tiến trình của Windows);
-// - hộp chọn thư mục (IFileOpenDialog).
+// - hộp chọn thư mục (IFileOpenDialog);
+// - mở chương trình bằng quyền thường khi app đang chạy quyền Admin (nhờ Explorer mở giúp).
 // Menu và hộp chọn phải chạy trên luồng giao diện (STA, sở hữu cửa sổ) – commands.rs gọi qua run_on_main_thread.
 
 use std::cell::RefCell;
@@ -15,13 +16,15 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     DefSubclassProc, FileOpenDialog, IContextMenu, IContextMenu2, IContextMenu3, IFileOpenDialog, IShellFolder,
+    IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser, ShellWindows, CSIDL_DESKTOP,
+    SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH,
     RemoveWindowSubclass, SHBindToParent, SHFileOperationW, SHParseDisplayName, SetWindowSubclass, CMF_EXPLORE,
     CMF_EXTENDEDVERBS, CMF_NORMAL, CMINVOKECOMMANDINFOEX, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, GCS_VERBW,
     SHFILEOPSTRUCTW, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DeleteMenu, DestroyMenu, GetCursorPos, GetMenuItemCount, GetMenuItemID, InsertMenuW,
-    SetForegroundWindow, TrackPopupMenuEx, HMENU, MF_BYCOMMAND, MF_BYPOSITION, MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL,
+    AllowSetForegroundWindow, CreatePopupMenu, DeleteMenu, DestroyMenu, GetCursorPos, GetMenuItemCount, GetMenuItemID, InsertMenuW,
+    SetForegroundWindow, TrackPopupMenuEx, HMENU, MF_BYCOMMAND, MF_BYPOSITION, MF_SEPARATOR, MF_STRING, SHOW_WINDOW_CMD, SW_SHOWNORMAL,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
 };
 
@@ -330,6 +333,35 @@ pub fn open_url(url: &str) -> Result<(), String> {
     explorer(url)
 }
 
+/// Chạy chương trình bằng quyền thường của người đang dùng máy dù app đang chạy quyền Admin: nhờ Explorer giữ màn hình nền mở
+/// giúp. Chương trình nào cần quyền Admin thì Windows hỏi UAC, như khi bấm đúp trong Explorer. Chỉ báo là Explorer đã nhận lời,
+/// không trả tiến trình. Không có Explorer thì lỗi; người gọi KHÔNG được tự chạy thay bằng quyền Admin.
+pub fn run_as_user(exe: &str, args: &str) -> windows::core::Result<()> {
+    run_from_desktop(exe, args, SW_SHOWNORMAL)
+}
+
+fn run_from_desktop(exe: &str, args: &str, show: SHOW_WINDOW_CMD) -> windows::core::Result<()> {
+    use windows::core::{Error, BSTR};
+    use windows::Win32::Foundation::E_FAIL;
+    use windows::Win32::System::Com::{IDispatch, IServiceProvider, CLSCTX_LOCAL_SERVER};
+    use windows::Win32::System::Variant::VARIANT;
+    let _com = super::icons::Com::initialize().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+    unsafe {
+        let shells: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        let (desktop, none) = (VARIANT::from(CSIDL_DESKTOP as i32), VARIANT::default());
+        let mut hwnd = 0;
+        let window = shells.FindWindowSW(&desktop, &none, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
+        let browser: IShellBrowser = window.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+        let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+        // đối tượng này nằm trong tiến trình Explorer, nên chương trình được mở bằng quyền của Explorer
+        let explorer: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
+        if let Some(pid) = super::proc_actions::shell_pid() {
+            let _ = AllowSetForegroundWindow(pid); // cửa sổ mới được lên trên cửa sổ của app
+        }
+        explorer.ShellExecute(&BSTR::from(exe), &VARIANT::from(args), &none, &none, &VARIANT::from(show.0))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +397,30 @@ verbs: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "rename"), "Đổi tên phải bị bỏ");
         drop(menu);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mở qua Explorer thật (cửa sổ ẩn): chương trình chạy đúng tham số và là con của Explorer, không phải của app.
+    #[test]
+    fn machine_run_from_desktop_uses_explorer() {
+        use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        if super::super::proc_actions::shell_pid().is_none() {
+            eprintln!("máy không có Explorer giữ màn hình nền – bỏ qua");
+            return;
+        }
+        let out = std::env::temp_dir().join(format!("fomeg-desktop-{}.txt", std::process::id()));
+        let cmd = super::super::util::system_dir().join("cmd.exe");
+        let since = super::super::util::file_time_now();
+        let args = format!("/d /c echo \"a b\"> \"{}\" & ping -n 3 127.0.0.1 >nul", out.display());
+        run_from_desktop(cmd.to_str().unwrap(), &args, SW_HIDE).unwrap();
+        let started = super::super::apps::find_started("CMD.EXE", since, &|| false);
+        assert!(started.is_some(), "tìm thấy tiến trình vừa mở");
+        unsafe { windows::Win32::Foundation::CloseHandle(started.unwrap()) }.unwrap();
+        let text = (0..40).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::read_to_string(&out).ok().filter(|t| t.ends_with('\n'))
+        });
+        assert_eq!(text.as_deref().map(str::trim), Some("\"a b\""), "đúng tham số");
+        let _ = std::fs::remove_file(&out);
     }
 
     #[test]

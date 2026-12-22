@@ -33,6 +33,12 @@ apps.err.no_uninstall_cmd:
 apps.err.run_uninstaller:
   vi: 'Không chạy được trình gỡ: %{e}'
   en: 'Could not run the uninstaller: %{e}'
+apps.err.no_desktop:
+  vi: 'Không mở được trình gỡ bằng quyền thường qua Explorer: %{e}'
+  en: 'Could not open the uninstaller with normal rights through Explorer: %{e}'
+apps.err.other_user:
+  vi: 'Ứng dụng này cài riêng cho tài khoản đang cấp quyền quản trị cho app, không phải tài khoản đang đăng nhập Windows. Đăng nhập tài khoản đó để gỡ.'
+  en: 'This app is installed only for the account that gave this window its admin rights, not for the account signed in to Windows. Sign in to that account to uninstall it.'
 apps.err.no_folder:
   vi: 'Ứng dụng không khai báo thư mục cài đặt.'
   en: 'The app does not declare an install folder.'
