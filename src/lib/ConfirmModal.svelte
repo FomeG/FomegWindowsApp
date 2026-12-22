@@ -46,7 +46,7 @@
     {/if}
     <div class="modal-actions">
       <button type="button" class="btn {c.danger ? 'danger solid' : 'primary'}" onclick={() => c.resolve(true)}>{(typeof c.okLabel === 'function' ? c.okLabel(c.checked) : c.okLabel) || t('shell.confirm.ok')}</button>
-      <button type="button" class="btn" bind:this={cancelBtn} onclick={() => c.resolve(false)}>{t('shell.cancel')}</button>
+      <button type="button" class="btn" bind:this={cancelBtn} onclick={() => c.resolve(false)}>{c.cancelLabel || t('shell.cancel')}</button>
     </div>
   </div>
 {/if}

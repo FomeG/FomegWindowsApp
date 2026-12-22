@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use crate::core::procs::{start_ms, WEBVIEW_EXE};
-use crate::core::{is_critical, proc_params, services, trust};
+use crate::core::{is_critical, proc_params, services, trust, win_close};
 use crate::tr;
 use std::ffi::{c_void, OsString};
 use std::mem::{size_of, size_of_val};
@@ -58,6 +58,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetShellWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
 };
 
+/// Chờ chương trình tự đóng sau khi được yêu cầu, trước khi hỏi người dùng có kết thúc ngay không.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
 /// Khởi động lại: tiến trình cũ có thể đóng chậm (đang ghi tệp, đang trong trình điều khiển); bản thay thế chờ sẵn.
 const RESTART_WAIT: Duration = Duration::from_secs(30);
 /// Nhìn tiến trình mới trong chừng này: sai lệnh, thiếu tệp… thì nó thoát ngay.
@@ -69,10 +71,11 @@ const CRITICAL: &str = "procs.err.critical";
 const PPL: &str = "procs.err.ppl";
 const SERVICE: &str = "procs.err.service";
 const STILL_RUNNING: &str = "procs.err.still_running";
+const STILL_OPEN: &str = "procs.err.still_open";
 
 /// Vì sao không làm được. `code` để giao diện xử lý, không phải so chữ đã dịch: `gone` (đã thoát, hoặc PID nay là
 /// tiến trình khác), `own` (của chính app này), `critical` (tiến trình Windows cần để chạy), `service` (chứa dịch vụ
-/// Windows), `running` (hết giờ chờ mà chưa thoát), "" (lỗi khác). `text` = câu hiện cho người dùng.
+/// Windows), `open` (đã được yêu cầu đóng nhưng chưa đóng, chưa bị kết thúc), `running` (hết giờ chờ mà chưa thoát), "" (lỗi khác). `text` = câu hiện cho người dùng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fail {
     pub code: &'static str,
@@ -86,6 +89,7 @@ impl Fail {
             CRITICAL => "critical",
             SERVICE => "service",
             STILL_RUNNING => "running",
+            STILL_OPEN => "open",
             _ => "",
         };
         Self { code, text: tr!(key) }
@@ -564,7 +568,10 @@ const TREE_ROUNDS: usize = 3;
 /// Kết thúc các tiến trình được chọn (kèm mọi tiến trình con nếu `tree`) trong một lượt: mở và kiểm tra tất cả trước,
 /// yêu cầu kết thúc từ gốc xuống mà không chờ từng cái, rồi chờ chung một hạn. Tiến trình con thường tự thoát theo cha,
 /// nên đã kiểm tra xong mà tự thoát cũng là xong.
-pub fn kill_all(list: &[ProcRef], tree: bool) -> Vec<Ended> {
+///
+/// `ask` = yêu cầu các cửa sổ của chúng đóng trước. Quá `CLOSE_WAIT` mà chương trình chưa đóng thì nó và các tiến trình phụ
+/// của nó được để yên, trả về mã `open`; các chương trình khác vẫn được kết thúc.
+pub fn kill_all(list: &[ProcRef], tree: bool, ask: bool) -> Vec<Ended> {
     let mut seen_pid = HashSet::new();
     let list: Vec<ProcRef> = list.iter().filter(|r| seen_pid.insert(r.pid)).copied().collect();
     let entries = match process_snapshot() {
@@ -588,10 +595,20 @@ pub fn kill_all(list: &[ProcRef], tree: bool) -> Vec<Ended> {
     }
     // Cha trước con: tiến trình giám sát không kịp mở lại con vừa bị kết thúc.
     jobs.sort_by_key(|j| j.entry.created);
+    let mut known: HashSet<(u32, u64)> = jobs.iter().map(|j| (j.entry.pid, j.entry.created)).collect();
+    if ask {
+        let open = close_windows(&jobs, &entries);
+        jobs.retain(|job| {
+            let keep = !open.contains(&job.entry.pid);
+            if !keep {
+                report(job, Fail::new(STILL_OPEN), &mut out);
+            }
+            keep
+        });
+    }
     end_jobs(&mut jobs, &mut out);
 
     if tree {
-        let mut known: HashSet<(u32, u64)> = jobs.iter().map(|j| (j.entry.pid, j.entry.created)).collect();
         for _ in 0..TREE_ROUNDS {
             // Đọc lại sau khi cha đã nhận lệnh: thấy cả con vừa sinh ra trong lúc đó.
             let entries = match process_snapshot() {
@@ -622,6 +639,39 @@ pub fn kill_all(list: &[ProcRef], tree: bool) -> Vec<Ended> {
         report(job, fail, &mut out);
     }
     out
+}
+
+/// Yêu cầu các cửa sổ đóng rồi chờ. Trả về PID của các chương trình chưa đóng và các tiến trình phụ của chúng (cùng exe,
+/// hoặc là con cháu) trong danh sách.
+fn close_windows(jobs: &[Job], entries: &[ProcessEntry]) -> HashSet<u32> {
+    // Không đủ quyền thì cũng không gửi được yêu cầu: để lỗi quyền được báo ở bước kết thúc.
+    let pids = jobs.iter().filter(|j| j.target.denied.is_none()).map(|j| j.entry.pid).collect();
+    let asked = win_close::ask(&pids, shell_pid());
+    let deadline = Instant::now() + CLOSE_WAIT;
+    let open: Vec<&Job> = jobs
+        .iter()
+        .filter(|j| asked.contains(&j.entry.pid) && wait_exit(j.target.handle.0, wait_ms(deadline)) != Ok(true))
+        .collect();
+    let running = |j: &&Job| wait_exit(j.target.handle.0, 0) != Ok(true);
+    let related = |j: &&Job| {
+        open.iter().any(|o| o.target.image == j.target.image || is_descendant(entries, j.entry.pid, o.entry.pid))
+    };
+    jobs.iter().filter(related).filter(running).map(|j| j.entry.pid).collect()
+}
+
+/// `pid` là `ancestor` hoặc con cháu của nó.
+fn is_descendant(entries: &[ProcessEntry], pid: u32, ancestor: u32) -> bool {
+    let find = |pid: u32| entries.iter().find(|e| e.pid == pid);
+    let mut cur = find(pid);
+    for _ in 0..32 {
+        let Some(e) = cur else { return false };
+        if e.pid == ancestor {
+            return true;
+        }
+        // PID cha có thể đã được dùng lại: cha phải sinh trước con
+        cur = find(e.ppid).filter(|parent| parent.created <= e.created);
+    }
+    false
 }
 
 fn report(job: &Job, fail: Fail, out: &mut [Ended]) {
@@ -1152,7 +1202,8 @@ pub struct Restarted {
 }
 
 /// Khởi động lại với dòng lệnh, thư mục làm việc, môi trường, người dùng, phiên và mức nâng quyền của tiến trình cũ.
-pub fn restart(which: ProcRef) -> Result<Restarted, Fail> {
+/// `ask` = yêu cầu cửa sổ của nó đóng trước; chưa đóng thì trả về mã `open`, chưa kết thúc gì.
+pub fn restart(which: ProcRef, ask: bool) -> Result<Restarted, Fail> {
     let pid = which.pid;
     check_pid(pid)?;
     if own_pids(&process_snapshot()?, std::process::id()).contains(&pid) {
@@ -1244,6 +1295,12 @@ pub fn restart(which: ProcRef) -> Result<Restarted, Fail> {
         let child_token =
             open_token(replacement.info.hProcess, TOKEN_QUERY).map_err(token_error)?;
         identity.verify(&Identity::read(child_token).map_err(token_error)?)?;
+    }
+    if ask
+        && win_close::ask(&HashSet::from([pid]), shell).contains(&pid)
+        && !wait_exit(target.handle.0, wait_ms(Instant::now() + CLOSE_WAIT))?
+    {
+        return Err(Fail::new(STILL_OPEN));
     }
     target.terminate()?;
     if !wait_exit(target.handle.0, wait_ms(Instant::now() + RESTART_WAIT))? {
@@ -1408,6 +1465,13 @@ mod restart_tests {
     }
 
     #[test]
+    fn descendants_follow_parents_created_earlier() {
+        let entries = [entry(1, 0, 10, false), entry(2, 1, 20, false), entry(3, 2, 30, false), entry(4, 3, 5, false)];
+        assert!(is_descendant(&entries, 3, 1) && is_descendant(&entries, 1, 1));
+        assert!(!is_descendant(&entries, 1, 3) && !is_descendant(&entries, 4, 1) && !is_descendant(&entries, 9, 1));
+    }
+
+    #[test]
     fn hosts_of_services_windows_needs_are_refused() {
         let svc = |name: &str, display: &str| (name.to_string(), display.to_string());
         let hosted: Hosted = Ok(HashMap::from([
@@ -1425,7 +1489,7 @@ mod restart_tests {
     #[test]
     fn kill_refuses_this_app_and_unknown_start_times() {
         let me = std::process::id();
-        let out = kill_all(&[ProcRef { pid: me, start_ms: 1 }, ProcRef { pid: 4, start_ms: 1 }, ProcRef { pid: me, start_ms: 1 }], true);
+        let out = kill_all(&[ProcRef { pid: me, start_ms: 1 }, ProcRef { pid: 4, start_ms: 1 }, ProcRef { pid: me, start_ms: 1 }], true, true);
         let codes: Vec<_> = out.iter().map(|e| (e.pid, e.result.as_ref().unwrap_err().code)).collect();
         assert_eq!(codes, [(me, "own"), (4, "critical")]);
     }
@@ -1467,10 +1531,11 @@ mod restart_tests {
         let root = started(&child);
         let ping = ping_of(root.pid);
         // lệch mốc bắt đầu: không đụng tới
-        let wrong = kill_all(&[ProcRef { start_ms: root.start_ms + 1, ..root }, ProcRef { start_ms: 0, ..ping }], true);
+        let wrong = kill_all(&[ProcRef { start_ms: root.start_ms + 1, ..root }, ProcRef { start_ms: 0, ..ping }], true, false);
         assert!(wrong.iter().all(|e| e.result.as_ref().is_err_and(|f| f.code == "gone")), "{wrong:?}");
         assert!(child.try_wait().unwrap().is_none());
-        let done = kill_all(&[root], true);
+        // không có cửa sổ thì yêu cầu đóng cũng như kết thúc ngay
+        let done = kill_all(&[root], true, true);
         assert!(done.len() == 1 && done[0].result.is_ok() && done[0].left.is_empty(), "{done:?}");
         assert!(child.try_wait().unwrap().is_some());
         assert_eq!(Target::open(ping).err().unwrap().code, "gone");
@@ -1479,7 +1544,7 @@ mod restart_tests {
         let mut child = spawn_tree();
         let root = started(&child);
         let ping = ping_of(root.pid);
-        let done = kill_all(&[ping, root], false);
+        let done = kill_all(&[ping, root], false, false);
         assert!(done.iter().map(|e| e.pid).eq([ping.pid, root.pid]) && done.iter().all(|e| e.result.is_ok()), "{done:?}");
         assert!(child.wait().is_ok());
     }
@@ -1662,9 +1727,9 @@ mod restart_tests {
         let old = original.info.dwProcessId;
         // Sai thời điểm tạo phải giữ nguyên tiến trình. Sau đó thử lại với đúng định danh.
         let which = ProcRef { pid: old, start_ms: start_ms(created as i64) };
-        assert_eq!(restart(ProcRef { start_ms: which.start_ms + 1, ..which }).unwrap_err().code, "gone");
+        assert_eq!(restart(ProcRef { start_ms: which.start_ms + 1, ..which }, false).unwrap_err().code, "gone");
         assert!(!wait_exit(original.info.hProcess, 0).unwrap());
-        let Restarted { pid: new, exited } = restart(which).unwrap();
+        let Restarted { pid: new, exited } = restart(which, false).unwrap();
         assert!(!exited);
         assert!(wait_exit(original.info.hProcess, 0).unwrap());
         assert_ne!(new, old);

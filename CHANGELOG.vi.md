@@ -33,6 +33,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **App nhớ cỡ và vị trí cửa sổ.** Mở lại app là cửa sổ ở đúng chỗ cũ, kể cả khi đang phóng to; màn hình phụ đã rút thì cửa sổ được đưa về màn hình còn lại. Cửa sổ thu nhỏ được tới 960 × 520.
 - **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
 - **"Không hỏi lại" khi kết thúc tiến trình có giới hạn.** Lựa chọn này chỉ bỏ câu hỏi cho một hàng thường; kết thúc nhiều hàng, cả cây hoặc tiến trình của Windows thì trang Tiến trình luôn hỏi, và với `svchost` câu hỏi nêu tên các dịch vụ đang chạy bên trong.
+- **Kết thúc tác vụ cho chương trình kịp hỏi lưu tệp.** Chương trình có cửa sổ được yêu cầu đóng trước; sau 5 giây chưa đóng thì app hỏi có kết thúc ngay không. Áp dụng cho Kết thúc tác vụ, Khởi động lại và đề xuất của trợ lý AI; muốn kết thúc ngay thì bấm Shift + Delete hoặc chọn "Kết thúc ngay" trong menu chuột phải.
 
 ### Sửa lỗi
 

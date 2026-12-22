@@ -125,7 +125,7 @@
     {/snippet}
     {#snippet actions()}
       {#if live}
-        <button type="button" class="btn sm danger" disabled={p?.own} onclick={() => onaction('kill')} title={p?.own ? t('procs.menu.own') : t('procs.insp.kill_tip')}><Glyph name="close" size={10} /> {t('procs.kill.ok')}</button>
+        <button type="button" class="btn sm danger" disabled={p?.own} onclick={() => onaction('kill')} title={p?.own ? t('procs.menu.own') : t('procs.kill.tip')}><Glyph name="close" size={10} /> {t('procs.kill.ok')}</button>
         <button type="button" class="btn sm" onclick={() => onaction('open')} disabled={!p?.exe}><Glyph name="folder" size={12} /> {t('procs.menu.open')}</button>
         <button type="button" class="btn sm icon-only" disabled={target.roots > 1 || p?.own} onclick={() => onaction('restart')} title={target.roots > 1 ? t('procs.restart.many_tip', { n: target.roots }) : t('procs.restart.tip')} aria-label={t('procs.menu.restart')}><Glyph name="restart" size={12} /></button>
         <button type="button" class="btn sm icon-only" onclick={(e) => onmore(e)} title={t('procs.insp.more')} aria-label={t('procs.insp.more')}><Glyph name="more" size={12} /></button>

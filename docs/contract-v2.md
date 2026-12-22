@@ -201,20 +201,23 @@ true the next `procs` event has `reset: true` with every process in `added`.
 ### Commands
 - A process is named by `{ pid, start_ms }`, both taken from the row the user sees (`procRef` in `src/lib/procEnd.js`), never
   looked up again by PID. Windows reuses PIDs: a different or missing `start_ms` is refused as `gone`.
-- `proc_kill({ targets: [{ pid, start_ms }], tree })` → `[{ pid, ok, code?, error?, left? }]`, one per PID. Immediate
-  `TerminateProcess` with SeDebugPrivilege. All targets are opened and checked first, then ended parents first without waiting in
+- `proc_kill({ targets: [{ pid, start_ms }], tree, ask })` → `[{ pid, ok, code?, error?, left? }]`, one per PID. `ask: true` first
+  posts `WM_CLOSE` to the main windows of the targets (`core/win_close.rs`; not to Explorer's desktop process, console windows, the
+  shared frame of Store apps or a hung program, which are ended as before) and waits up to 5 s: a program that is still open, with its
+  helper processes (same exe or descendants) in the list, is left alone and comes back as `open`. The rest, and everything when `ask`
+  is false, gets an immediate `TerminateProcess` with SeDebugPrivilege. All targets are opened and checked first, then ended parents first without waiting in
   between, then waited for together (3 s in all), so a child that exits with its parent counts as ended. `tree` adds every
   descendant, re-reading the process list up to 3 times for children started meanwhile; `left: [{ pid, code, error }]` = descendants
   still running. `code` ∈ `gone` (already exited, or the PID is another process now), `own` (this app's exe or its WebView2: kept,
   and a tree stops there), `critical`, `service` (a svchost.exe hosting a service of the `CRITICAL` list, named in `error`; or the
-  service list could not be read), `running` (3 s passed), `""` (anything else). `error` is translated. `killOutcome` reads the list.
+  service list could not be read), `open` (asked to close, still open, not ended), `running` (3 s passed), `""` (anything else). `error` is translated. `killOutcome` reads the list.
 - `proc_lookup({ targets })` → `[{ target, pid, name, exe, desc, mem, children, started, blocked? }]`: re-checks a `ket_thuc`
   proposal (target = PID or image name = every process with that name, most memory first). One own sample, read-only. `blocked` for
   critical system processes, svchost.exe and the app itself with its WebView2. Targets after the 50th come back blocked. `started` = when the process started (ms, 0 = unknown): Windows
   reuses PIDs, so the UI refuses a PID whose process started after the assistant wrote the proposal.
-- `proc_restart({ target: { pid, start_ms } })` → `{ ok, pid?, exited?, code?, error? }` (`code` as above; every svchost.exe is `service`). Creates
+- `proc_restart({ target: { pid, start_ms }, ask })` → `{ ok, pid?, exited?, code?, error? }` (`code` as above; every svchost.exe is `service`). Creates
   the replacement suspended with the original's image, command line, working folder and environment (read from its process
-  parameters, 32-bit included), then ends the original, waits up to 30 s for it to exit and lets the replacement run. If the folder or
+  parameters, 32-bit included), then ends the original (`ask` as above; still open after 5 s = `open`, nothing ended), waits up to 30 s for it to exit and lets the replacement run. If the folder or
   environment cannot be read, or the folder is gone, nothing is ended. A replacement that exits within 1.2 s with a non-zero code is an
   error naming the code; with code 0 it is `exited: true` (its PID is already gone). A non-elevated original is relaunched
   non-elevated (via the shell). Not kept: the old console window and redirected input/output (a console program gets a new window).

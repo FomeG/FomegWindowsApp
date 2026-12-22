@@ -588,7 +588,7 @@ pub fn set_watch(state: St<'_>, procs: bool) {
 pub struct KillRes {
     pid: u32,
     ok: bool,
-    /// Vì sao không được (proc_actions::Fail): gone | own | critical | service | running | "" (lỗi khác)
+    /// Vì sao không được (proc_actions::Fail): gone | own | critical | service | open | running | "" (lỗi khác)
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -685,12 +685,13 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
     .await
 }
 
-/// Kết thúc các tiến trình được chọn; `start_ms` của từng cái lấy từ chính hàng người dùng nhìn thấy.
+/// Kết thúc các tiến trình được chọn; `start_ms` của từng cái lấy từ chính hàng người dùng nhìn thấy. `ask` = yêu cầu
+/// cửa sổ của chúng đóng trước (chờ tới 5 giây).
 #[tauri::command]
-pub async fn proc_kill(state: St<'_>, targets: Vec<ProcRef>, tree: bool) -> Result<Vec<KillRes>, String> {
+pub async fn proc_kill(state: St<'_>, targets: Vec<ProcRef>, tree: bool, ask: bool) -> Result<Vec<KillRes>, String> {
     let st = state.inner().clone();
     blocking(move || {
-        let r: Vec<KillRes> = proc_actions::kill_all(&targets, tree)
+        let r: Vec<KillRes> = proc_actions::kill_all(&targets, tree, ask)
             .into_iter()
             .map(|proc_actions::Ended { pid, result, left }| match result {
                 Ok(()) => {
@@ -722,12 +723,12 @@ pub struct RestartRes {
 }
 
 #[tauri::command]
-pub async fn proc_restart(state: St<'_>, target: ProcRef) -> Result<RestartRes, String> {
+pub async fn proc_restart(state: St<'_>, target: ProcRef, ask: bool) -> Result<RestartRes, String> {
     let st = state.inner().clone();
     blocking(move || {
         // thoát app lúc này thì chương trình đã đóng mà không được mở lại
         let _job = jobs::start(jobs::Kind::Restart);
-        let r = match proc_actions::restart(target) {
+        let r = match proc_actions::restart(target, ask) {
             Ok(proc_actions::Restarted { pid, exited }) => {
                 util::log_line(&format!("[Tiến trình] Khởi động lại PID {} -> {pid}{}", target.pid, if exited { " (đã tự đóng)" } else { "" }));
                 RestartRes { ok: true, pid: Some(pid), exited, code: None, error: None }

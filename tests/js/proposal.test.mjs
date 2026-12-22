@@ -54,7 +54,9 @@ test('kết thúc: gửi đúng các tiến trình đã hiện trong popup, cái
     return (await REVIEW_KINDS.ket_thuc.run(rows, { tree: true })).get('chrome.exe');
   };
   assert.deepEqual(await run([{ pid: 1, ok: true }, { pid: 2, ok: false, code: 'gone', error: 'x' }]), { ok: true });
-  assert.deepEqual(sent, { targets: [{ pid: 1, start_ms: 10 }, { pid: 2, start_ms: 20 }], tree: true });
+  assert.deepEqual(sent, { targets: [{ pid: 1, start_ms: 10 }, { pid: 2, start_ms: 20 }], tree: true, ask: true });
+  // chưa đóng (đang hỏi lưu): hàng còn đó để người dùng quyết, không báo xong
+  assert.equal((await run([{ pid: 1, ok: false, code: 'open', error: 'x' }, { pid: 2, ok: false, code: 'open', error: 'x' }])).ok, false);
   assert.equal((await run([{ pid: 1, ok: true }, { pid: 2, ok: false, code: 'running', error: 'còn chạy' }])).ok, false);
   assert.equal((await run([{ pid: 1, ok: true }])).ok, false); // thiếu kết quả của một tiến trình
   assert.deepEqual(await run([{ pid: 1, ok: true, left: [{ pid: 9, code: 'own', error: '' }] }, { pid: 2, ok: true }]), { ok: true });

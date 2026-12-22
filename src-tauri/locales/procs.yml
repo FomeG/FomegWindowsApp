@@ -15,6 +15,9 @@ procs.err.service:
 procs.err.still_running:
   vi: 'Hết thời gian chờ, tiến trình vẫn đang chạy.'
   en: 'Timed out; the process is still running.'
+procs.err.still_open:
+  vi: 'Chương trình chưa đóng: có thể nó đang hỏi bạn lưu tệp, hoặc chỉ ẩn xuống khay.'
+  en: 'The program has not closed: it may be asking you to save a file, or it only moved to the tray.'
 procs.err.access_denied:
   vi: "\u2063%{action}: không đủ quyền truy cập."
   en: "\u2063%{action}: access denied."

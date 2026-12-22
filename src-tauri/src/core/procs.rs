@@ -605,23 +605,38 @@ impl WindowScan {
     }
 }
 
-unsafe extern "system" fn window_callback(hwnd: HWND, state: LPARAM) -> BOOL {
+/// PID của một cửa sổ chính: đang hiện, không có cửa sổ chủ, không phải cửa sổ công cụ.
+pub(super) fn main_window_pid(hwnd: HWND) -> Option<u32> {
     // HWND do EnumWindows cung cấp, có thể biến mất giữa các lần đọc.
     let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
     // GetWindow trả Err khi HWND chủ sở hữu rỗng.
     if !visible || unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok() {
-        return BOOL(1);
+        return None;
     }
     // Đọc cờ kiểu cửa sổ, loại cửa sổ công cụ.
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
     if style & WS_EX_TOOLWINDOW.0 as isize != 0 {
-        return BOOL(1);
+        return None;
     }
     let mut pid = 0;
     // Windows ghi PID vào biến cục bộ.
-    if unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) } == 0 || pid == 0 {
+    (unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) } != 0 && pid != 0).then_some(pid)
+}
+
+/// DWM đang giấu cửa sổ này (ứng dụng Store tạm ngừng, desktop ảo khác…). Cửa sổ đã biến mất cũng tính là bị giấu.
+pub(super) fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // DWM ghi cờ vào một DWORD.
+    let result = unsafe {
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32)
+    };
+    result < 0 || cloaked != 0
+}
+
+unsafe extern "system" fn window_callback(hwnd: HWND, state: LPARAM) -> BOOL {
+    let Some(pid) = main_window_pid(hwnd) else {
         return BOOL(1);
-    }
+    };
     // Tham số trỏ tới WindowScan do lời gọi EnumWindows đang mượn độc quyền.
     let scan = unsafe { &mut *(state.0 as *mut WindowScan) };
     if scan.pending.contains_key(&pid) {
@@ -631,17 +646,7 @@ unsafe extern "system" fn window_callback(hwnd: HWND, state: LPARAM) -> BOOL {
     if title.is_empty() {
         return BOOL(1);
     }
-    let mut cloaked = 0u32;
-    // DWM ghi cờ ẩn vào một DWORD; cửa sổ đã biến mất cũng bị bỏ qua.
-    let result = unsafe {
-        DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAKED,
-            (&mut cloaked as *mut u32).cast(),
-            size_of::<u32>() as u32,
-        )
-    };
-    if result >= 0 && cloaked == 0 {
+    if !is_cloaked(hwnd) {
         scan.pending.insert(pid, title);
     }
     BOOL(1)

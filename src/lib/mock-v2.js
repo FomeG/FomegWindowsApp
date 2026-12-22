@@ -675,12 +675,16 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       }
       return out;
     },
-    async proc_kill({ targets, tree }) {
+    async proc_kill({ targets, tree, ask }) {
       await sleep(80 + rand() * 200);
+      // Notepad giả đang hỏi lưu tệp: được yêu cầu đóng nhưng chưa đóng
+      const saving = ask ? new Set([...procs.values()].filter((p) => p.name === 'notepad.exe' && windowsMap.has(p.pid)).map((p) => p.pid)) : new Set();
+      if (targets.some((x) => saving.has(x.pid))) await sleep(3000);
       const fail = (pid, code, error) => ({ pid, ok: false, code, error });
       const kill = ({ pid, start_ms }) => {
         const p = procs.get(pid);
         if (!p || p.start_ms !== start_ms) return fail(pid, 'gone', 'Không tìm thấy tiến trình hoặc tiến trình đã thoát.');
+        if (saving.has(pid)) return fail(pid, 'open', 'Chương trình chưa đóng: có thể nó đang hỏi bạn lưu tệp, hoặc chỉ ẩn xuống khay.');
         if (p.own) return fail(pid, 'own', 'Tiến trình này đang vẽ cửa sổ của chính ứng dụng này nên được giữ lại.');
         if (pid === 4 || pid === 120 || ['csrss.exe', 'wininit.exe', 'services.exe', 'lsass.exe', 'smss.exe', 'Memory Compression'].includes(p.name)) {
           return fail(pid, 'critical', 'Không thể kết thúc tiến trình hệ thống quan trọng của Windows.');
@@ -706,11 +710,12 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
         return left.length ? { ...r, left } : r;
       });
     },
-    async proc_restart({ target: { pid, start_ms } }) {
+    async proc_restart({ target: { pid, start_ms }, ask }) {
       await sleep(300 + rand() * 400);
       const p = procs.get(pid);
       if (!p || p.start_ms !== start_ms) return { ok: false, code: 'gone', error: 'Không tìm thấy tiến trình hoặc tiến trình đã thoát.' };
       if (p.own) return { ok: false, code: 'own', error: 'Tiến trình này đang vẽ cửa sổ của chính ứng dụng này nên được giữ lại.' };
+      if (ask && p.name === 'notepad.exe') { await sleep(3000); return { ok: false, code: 'open', error: 'Chương trình chưa đóng.' }; }
       if (!p.exe || !p.cmd) return { ok: false, error: 'Không đọc được dòng lệnh (truy cập bị từ chối).' };
       if (p.kind === 'windows' && p.session === 0) return { ok: false, error: 'Không khởi động lại tiến trình hệ thống.' };
       // xem thử: Zalo đóng chậm, jusched mở lại rồi tự đóng

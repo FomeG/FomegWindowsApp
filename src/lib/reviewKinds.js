@@ -143,7 +143,7 @@ const ports = {
     });
   },
   confirmLabel: (o, n) => (n ? t('ai.review.ports.confirm_n', cnt(n)) : t('ai.review.ports.confirm')),
-  summary: (chosen) => t('ai.review.ports.summary', cnt(chosen.length, { procs: fmtInt(new Set(chosen.flatMap((r) => r.pids)).size) })),
+  summary: (chosen) => t('ai.review.ports.summary', cnt(chosen.length, { procs: t('ai.review.kill.side', cnt(new Set(chosen.flatMap((r) => r.pids)).size)) })),
   async run(chosen) {
     const why = await freePorts(chosen.flatMap((r) => r.uses));
     return new Map(chosen.map((r) => [r.key, why.get(r.port) ? { ok: false, error: why.get(r.port) } : { ok: true }]));
@@ -420,7 +420,7 @@ const kill = {
   plainLabel: true,
   get hint() { return t('ai.review.kill.hint'); },
   get doneText() { return t('ai.review.kill.done'); },
-  get options() { return [{ id: 'tree', label: t('ai.review.kill.opt_tree') }]; },
+  get options() { return [{ id: 'tree', label: t('ai.review.kill.opt_tree') }, { id: 'now', label: t('ai.review.kill.opt_now'), danger: true }]; },
   async load(items, review) {
     const found = (await api.procLookup(items.map((x) => x.target))) || [];
     const asked = new Map(items.map((x) => [x.target, x]));
@@ -490,14 +490,15 @@ const kill = {
       : t(o.tree ? 'ai.review.kill.confirm_tree' : 'ai.review.kill.confirm'),
   summary: (chosen) =>
     t('ai.review.kill.summary', cnt(chosen.length, {
-      procs: fmtInt(chosen.reduce((a, r) => a + r.pids.length, 0)),
+      procs: t('ai.review.kill.side', cnt(chosen.reduce((a, r) => a + r.pids.length, 0))),
       mem: fmtBytes(chosen.reduce((a, r) => a + r.mem, 0)),
     })),
   async run(chosen, o) {
     // đúng các tiến trình đã hiện trong popup: cái mở sau đó không bị kết thúc, cái đã thoát thì coi như xong
-    const by = new Map(((await api.procKill(chosen.flatMap((r) => r.refs), !!o.tree)) || []).map((x) => [x.pid, x]));
+    const by = new Map(((await api.procKill(chosen.flatMap((r) => r.refs), !!o.tree, !o.now)) || []).map((x) => [x.pid, x]));
     return new Map(chosen.map((r) => {
-      const { errors } = killOutcome(r.pids.map((pid) => by.get(pid) ?? { pid, error: t('procs.err.no_reply') }));
+      const { errors, open } = killOutcome(r.pids.map((pid) => by.get(pid) ?? { pid, error: t('procs.err.no_reply') }));
+      if (open.length) return [r.key, { ok: false, error: t('ai.review.kill.still_open') }];
       return [r.key, errors.length ? { ok: false, error: t('ai.review.kill.partial', cnt(r.pids.length, { bad: fmtInt(errors.length), error: errors[0] })) } : { ok: true }];
     }));
   },

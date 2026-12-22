@@ -344,7 +344,7 @@
       }
       case 'Enter': { const r = focusedRow(); if (r) { e.preventDefault(); openDetails(r); } break; }
       case 'Escape': if (insp.overlay) { e.preventDefault(); insp.closeOverlay(); } else if (sel.size) { e.preventDefault(); sel.clear(); focusKey = null; anchorKey = null; } break;
-      case 'Delete': { const tg = selectedRows(); if (tg.length) { e.preventDefault(); killRows(tg, false); } break; }
+      case 'Delete': { const tg = selectedRows(); if (tg.length) { e.preventDefault(); killRows(tg, false, e.shiftKey); } break; }
       case 'ContextMenu': case 'F10':
         if (e.key === 'F10' && !e.shiftKey) break;
         e.preventDefault();
@@ -400,6 +400,7 @@
     const own = tg.every((r) => r.p?.own);
     return [
       { id: 'kill', label: n > 1 ? t('procs.menu.kill_n', { n }) : t('procs.menu.kill'), glyph: 'close', hint: own ? t('procs.menu.own') : 'Delete', danger: true, disabled: own },
+      ...(asksFirst(procsOf(tg)) ? [{ id: 'killnow', label: t('procs.menu.killnow'), glyph: 'close', hint: 'Shift+Delete', danger: true, disabled: own }] : []),
       { id: 'killtree', label: t('procs.menu.killtree'), glyph: 'tree', danger: true, disabled: own },
       { id: 'restart', label: t('procs.menu.restart'), glyph: 'restart', danger: true, disabled: own || !one || one.roots > 1, hint: one?.roots > 1 ? t('procs.restart.many', { n: one.roots }) : undefined },
       { sep: true },
@@ -424,7 +425,7 @@
   function run(id, tg) {
     if (!tg.length) return;
     const one = tg[0];
-    if (id === 'kill' || id === 'killtree') return killRows(tg, id === 'killtree');
+    if (id === 'kill' || id === 'killnow' || id === 'killtree') return killRows(tg, id === 'killtree', id === 'killnow');
     if (id === 'restart') return restart(one);
     if (id === 'details') return openDetails(one);
     if (id === 'open') return api.procOpenLocation(one.exe).catch((e) => toasts.error(t('procs.toast.open_fail'), [errText(e)]));
@@ -434,7 +435,12 @@
     if (id.startsWith('copy:')) return copy(tg, id.slice(5));
   }
 
-  async function killRows(tg, tree) {
+  /** Có chương trình nào có cửa sổ để yêu cầu đóng trước không (Explorer giữ màn hình nền nên không yêu cầu được). */
+  const asksFirst = (list) => list.some((p) => !p.own && procs.windows.has(p.pid) && p.name.toLowerCase() !== 'explorer.exe');
+
+  /** Kết thúc các hàng. Chương trình có cửa sổ được yêu cầu đóng trước, chưa đóng thì hỏi có kết thúc ngay không;
+   *  `now` = kết thúc ngay. Cả cây thì luôn kết thúc ngay. */
+  async function killRows(tg, tree, now = false) {
     const all = procsOf(tg);
     if (!all.length) return;
     const label = tg.length === 1 ? nameOf(tg[0]) : t('procs.kill.n_items', { n: tg.length });
@@ -447,29 +453,53 @@
     const sysProc = list.some((p) => p.kind === 'windows' && !procs.windows.has(p.pid));
     // "Không hỏi lại" chỉ bỏ câu hỏi cho một hàng thường; cả cây, nhiều hàng hoặc tiến trình của Windows thì luôn hỏi.
     const simple = tg.length === 1 && !tree && !sysProc;
-    const ask = !simple || !loadPref('proc:noAskKill', false);
-    if (ask) {
-      const key = list.length > 1 ? (tree ? 'procs.kill.msg_many_tree' : 'procs.kill.msg_many') : (tree ? 'procs.kill.msg_tree' : 'procs.kill.msg');
+    const question = !simple || !loadPref('proc:noAskKill', false);
+    const askFirst = !tree && !now && asksFirst(list);
+    if (question) {
+      const many = list.length > 1 ? '_many' : '';
+      const key = `procs.kill.msg${many}${tree ? '_tree' : askFirst ? '_close' : ''}`;
       const services = hosts.length === 1 ? store.servicesIn(hosts[0].pid).map((s) => s.name) : [];
       const msg = [
         t(key, { label, n: list.length }) + (sysProc ? ' ' + t('procs.kill.msg_sys') : ''),
         services.length ? t('procs.kill.msg_services', { names: services.join(', ') }) : '',
         ...kept,
       ].filter(Boolean).join('\n\n');
-      const r = await store.confirm({ title: tree ? t('procs.menu.killtree') : t('procs.menu.kill'), message: msg, okLabel: t('procs.kill.ok'), danger: true, checkLabel: simple ? t('procs.kill.no_ask') : undefined });
+      const r = await store.confirm({ title: t(tree ? 'procs.menu.killtree' : now ? 'procs.menu.killnow' : 'procs.menu.kill'), message: msg, okLabel: t('procs.kill.ok'), danger: true, checkLabel: simple ? t('procs.kill.no_ask') : undefined });
       if (simple ? !r.ok : !r) return;
       if (r.checked) savePref('proc:noAskKill', true);
     }
     try {
       const names = new Map(list.map((p) => [p.pid, p.name]));
-      const res = killOutcome((await api.procKill(list.map(procRef), tree)) || [], (pid) => names.get(pid) || procs.map.get(pid)?.name);
-      const done = new Set([...res.ended, ...res.gone]);
-      procs.dropLocal(list.filter((p) => done.has(p.pid)));
+      const send = async (targets, first) => {
+        const wait = first ? setTimeout(() => toasts.info(t('procs.toast.closing', { name: label })), 900) : 0;
+        try {
+          return killOutcome((await api.procKill(targets.map(procRef), tree, first)) || [], (pid) => names.get(pid) || procs.map.get(pid)?.name);
+        } finally {
+          clearTimeout(wait);
+        }
+      };
+      let res = await send(list, askFirst);
+      const drop = () => {
+        const done = new Set([...res.ended, ...res.gone]);
+        procs.dropLocal(list.filter((p) => done.has(p.pid)));
+        return done;
+      };
+      let done = drop();
+      if (res.open.length) {
+        const open = list.filter((p) => res.open.includes(p.pid));
+        const name = [...new Set(open.map((p) => p.name))].join(', ');
+        const yes = await store.confirm({ title: t('procs.open.title', { name }), message: t('procs.open.msg'), okLabel: t('procs.menu.killnow'), cancelLabel: t('procs.open.leave'), danger: true });
+        if (yes) {
+          const more = await send(open, false);
+          res = { ended: [...res.ended, ...more.ended], gone: [...res.gone, ...more.gone], open: [], own: res.own + more.own, errors: [...res.errors, ...more.errors] };
+          done = drop();
+        } else if (!done.size && !res.errors.length) return;
+      }
       if (!res.ended.length && !res.errors.length && res.gone.length) toasts.info(t('procs.toast.already_gone', { name: label }));
       else if (tg.length === 1 && !res.errors.length) toasts.success(t('procs.toast.killed', { name: label }), done.size > 1 ? [`${fmtInt(done.size)} ${t('procs.unit')}`] : []);
       else if (tg.length === 1 && !res.ended.length) toasts.error(t('procs.toast.kill_fail', { name: label }), res.errors);
       else summarize(t('procs.kill.verb'), t('procs.unit'), done.size, res.errors);
-      if (res.own || (own.length && !ask)) toasts.info(t('procs.toast.kept_own'));
+      if (res.own || (own.length && !question)) toasts.info(t('procs.toast.kept_own'));
     } catch (e) {
       toasts.error(t('procs.toast.kill_fail', { name: label }), [errText(e)]);
     }
@@ -479,12 +509,18 @@
     if (r.roots > 1) return;
     const name = nameOf(r);
     // luôn hỏi (không theo "đừng hỏi lại" của Kết thúc): chương trình bị đóng ngay, tài liệu chưa lưu sẽ mất
-    const yes = await store.confirm({ title: t('procs.restart.title'), message: t('procs.restart.msg', { name, pid: r.pid }), okLabel: t('procs.menu.restart'), danger: true });
+    const askFirst = asksFirst([r.p]);
+    const yes = await store.confirm({ title: t('procs.restart.title'), message: t(askFirst ? 'procs.restart.msg_close' : 'procs.restart.msg', { name, pid: r.pid }), okLabel: t('procs.menu.restart'), danger: true });
     if (!yes) return;
     // chương trình đóng chậm: app chờ tới 30 giây rồi mới mở lại
     const slow = setTimeout(() => toasts.info(t('procs.toast.restart_wait', { name })), 3500);
     try {
-      const res = await api.procRestart(procRef(r.p));
+      let res = await api.procRestart(procRef(r.p), askFirst);
+      if (res?.code === 'open') {
+        clearTimeout(slow);
+        if (!(await store.confirm({ title: t('procs.open.title', { name }), message: t('procs.open.msg'), okLabel: t('procs.restart.now'), cancelLabel: t('procs.open.leave'), danger: true }))) return;
+        res = await api.procRestart(procRef(r.p), false);
+      }
       if (res?.exited) toasts.info(t('procs.toast.restart_exited', { name }), [t('procs.toast.restart_exited_why')]);
       else if (res?.ok) {
         toasts.success(t('procs.toast.restarted', { name }), res.pid ? [t('procs.toast.new_pid', { pid: res.pid })] : []);

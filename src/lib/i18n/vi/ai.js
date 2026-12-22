@@ -191,7 +191,7 @@ export default {
   'ai.review.ports.later': 'Có thể là chương trình khác với lúc trợ lý viết đề xuất – hãy kiểm tra trước khi đóng',
   'ai.review.ports.confirm': 'Kết thúc chương trình',
   'ai.review.ports.confirm_n_other': 'Kết thúc chương trình ({n} cổng)',
-  'ai.review.ports.summary_other': 'Đã chọn {n} cổng · {procs} tiến trình',
+  'ai.review.ports.summary_other': 'Đã chọn {n} cổng · {procs}',
   'ai.review.ports.ok_other': 'Đã đóng {n} cổng',
   'ai.review.ports.fail_other': 'Không đóng được {n} cổng',
 
@@ -231,9 +231,11 @@ export default {
 
   // ket_thuc
   'ai.review.kill.title': 'Xem lại đề xuất kết thúc tiến trình',
-  'ai.review.kill.hint': 'Kết thúc = đóng ngay chương trình, dữ liệu chưa lưu sẽ mất. Mỗi dòng là một ứng dụng với mọi tiến trình của nó; bỏ chọn ứng dụng bạn muốn giữ.',
+  'ai.review.kill.hint': 'Chương trình có cửa sổ được yêu cầu đóng trước để bạn kịp lưu, phần còn lại bị kết thúc ngay. Mỗi dòng là một ứng dụng với mọi tiến trình của nó; bỏ chọn ứng dụng bạn muốn giữ.',
   'ai.review.kill.done': 'Đã kết thúc',
   'ai.review.kill.opt_tree': 'Kết thúc cả các tiến trình con',
+  'ai.review.kill.opt_now': 'Kết thúc ngay, không chờ chương trình tự đóng (mất dữ liệu chưa lưu)',
+  'ai.review.kill.still_open': 'Chưa đóng: có thể đang hỏi bạn lưu tệp, hoặc chỉ ẩn xuống khay. Muốn kết thúc hẳn, tích “Kết thúc ngay” rồi thử lại',
   'ai.review.kill.not_found': 'Không tìm thấy (đã thoát?)',
   'ai.review.kill.pid_other': 'PID {pid} giờ là một tiến trình khác ({name}), không phải tiến trình trợ lý đã xem',
   'ai.review.kill.pid_unsure': 'Không chắc PID {pid} ({name}) còn là chương trình trợ lý đã xem – hãy hỏi lại trợ lý',
@@ -245,7 +247,7 @@ export default {
   'ai.review.kill.confirm_tree': 'Kết thúc cả cây',
   'ai.review.kill.confirm_n_other': 'Kết thúc ({n} ứng dụng)',
   'ai.review.kill.confirm_tree_n_other': 'Kết thúc cả cây ({n} ứng dụng)',
-  'ai.review.kill.summary_other': 'Đã chọn {n} ứng dụng · {procs} tiến trình · {mem} RAM',
+  'ai.review.kill.summary_other': 'Đã chọn {n} ứng dụng · {procs} · {mem} RAM',
   'ai.review.kill.partial_other': '{bad}/{n} tiến trình: {error}',
   'ai.review.kill.ok_other': 'Đã kết thúc {n} ứng dụng',
   'ai.review.kill.ok_line_other': '{label} ({n} tiến trình)',

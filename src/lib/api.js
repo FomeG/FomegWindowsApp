@@ -93,12 +93,13 @@ export const relaunchAdmin = (page, prefs) => call('relaunch_admin', { page, pre
 export const uiPrefsSave = (prefs) => call('ui_prefs_save', { prefs });
 export const setWatch = (procs) => call('set_watch', { procs });
 
-/** targets = [{ pid, start_ms }] (procRef trong procEnd.js). -> [{ pid, ok, code?, error?, left? }], đọc bằng killOutcome */
-export const procKill = (targets, tree = false) => call('proc_kill', { targets, tree });
+/** targets = [{ pid, start_ms }] (procRef trong procEnd.js). -> [{ pid, ok, code?, error?, left? }], đọc bằng killOutcome.
+ *  ask = yêu cầu cửa sổ của chúng đóng trước; chưa đóng sau 5 giây thì không kết thúc, trả mã 'open' */
+export const procKill = (targets, tree = false, ask = false) => call('proc_kill', { targets, tree, ask });
 /** Kiểm tra lại tiến trình trợ lý đề xuất kết thúc (đích = PID hoặc tên exe): [{ target, pid, name, exe, desc, mem, children, blocked? }] */
 export const procLookup = (targets) => call('proc_lookup', { targets });
 /** target = { pid, start_ms } -> { ok, pid?, exited?, code?, error? }; chờ chương trình cũ đóng tới 30 giây */
-export const procRestart = (target) => call('proc_restart', { target });
+export const procRestart = (target, ask = false) => call('proc_restart', { target, ask });
 export const procOpenLocation = (path) => call('proc_open_location', { path });
 export const procProperties = (path) => call('proc_properties', { path });
 /** level ∈ idle|below|normal|above|high|realtime */

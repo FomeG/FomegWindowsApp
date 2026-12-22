@@ -61,7 +61,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 - Cột chọn được: CPU, bộ nhớ, đĩa, GPU, luồng, handle, thời gian chạy, người dùng, nhà phát hành, dòng lệnh.
 - Lọc nhanh: CPU cao, RAM cao, Khởi động trong 5 phút, Ẩn tiến trình hệ thống. Nút **Tạm dừng cập nhật** giữ số liệu đứng yên để dễ đọc.
 - Menu chuột phải có:
-  - **Kết thúc tác vụ**: kết thúc ngay, như `taskkill /F`. Cả nhóm hoặc cả cây được kết thúc trong một lượt.
+  - **Kết thúc tác vụ**: chương trình có cửa sổ được yêu cầu đóng trước để bạn kịp lưu; sau 5 giây chưa đóng thì app hỏi có kết thúc ngay không. **Kết thúc ngay** (Shift + Delete) thì không chờ. Cả nhóm hoặc cả cây được kết thúc trong một lượt.
   - **Kết thúc cây tiến trình**, **Khởi động lại**, **Mở vị trí tệp**, **Thuộc tính**, **Đặt độ ưu tiên**.
   - Sao chép tên / đường dẫn / dòng lệnh, và **Hỏi AI về tiến trình này**.
 - Ngăn chi tiết có biểu đồ CPU, RAM, đĩa và GPU của riêng tiến trình đó.

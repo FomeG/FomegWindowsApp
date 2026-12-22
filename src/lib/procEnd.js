@@ -9,9 +9,9 @@ export const procRef = (p) => ({ pid: p.pid, start_ms: p.start_ms || p.started |
 export const isServiceHost = (p) => p.kind === 'windows' && (p.name || '').toLowerCase() === 'svchost.exe';
 
 /** Đọc kết quả proc_kill. `gone` = đã thoát trước khi kịp kết thúc: cũng không còn chạy, nên không phải lỗi.
- *  -> { ended: [pid], gone: [pid], own: số tiến trình của app này được giữ lại, errors: [chữ] } */
+ *  -> { ended: [pid], gone: [pid], open: [pid] được yêu cầu đóng nhưng chưa đóng, own: số tiến trình của app này được giữ lại, errors: [chữ] } */
 export function killOutcome(res, nameOf = () => '') {
-  const out = { ended: [], gone: [], own: 0, errors: [] };
+  const out = { ended: [], gone: [], open: [], own: 0, errors: [] };
   const line = (pid, text) => {
     const name = nameOf(pid);
     out.errors.push(`PID ${pid}${name ? ` (${name})` : ''}: ${text || t('procs.err.generic')}`);
@@ -20,6 +20,7 @@ export function killOutcome(res, nameOf = () => '') {
     if (x.ok) out.ended.push(x.pid);
     else if (x.code === 'gone') out.gone.push(x.pid);
     else if (x.code === 'own') out.own++;
+    else if (x.code === 'open') out.open.push(x.pid);
     else line(x.pid, x.error);
     for (const l of x.left || []) {
       if (l.code === 'own') out.own++;

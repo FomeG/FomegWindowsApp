@@ -33,6 +33,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The app remembers the window's size and position.** Open it again and the window is where you left it, maximized too; if a second monitor is gone, the window moves to one that is there. The window can now be as small as 960 × 520.
 - **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
 - **"Don't ask again" when ending a process has limits.** It now skips the question only for one ordinary row; ending several rows, a whole tree or a Windows process on the Processes page always asks, and for `svchost` the question names the services running inside.
+- **End task gives programs the chance to ask about saving.** A program with a window is asked to close first; if it is still open after 5 seconds, the app asks whether to end it now. This applies to End task, Restart and AI assistant suggestions; to end it right away, press Shift + Delete or choose "End now" in the right-click menu.
 
 ### Fixed
 
