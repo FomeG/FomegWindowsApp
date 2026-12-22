@@ -92,6 +92,15 @@ pub(crate) struct Entry<'a> {
     pub attrs: u32,
     /// lần sửa cuối, ms Unix
     pub mtime: i64,
+    /// lúc được tạo trên ổ này, ms Unix
+    pub ctime: i64,
+}
+
+impl Entry<'_> {
+    /// Lần sau cùng giữa lúc tạo và lúc sửa: tệp vừa giải nén mang ngày sửa cũ của gói nén.
+    pub fn touched(&self) -> i64 {
+        self.mtime.max(self.ctime)
+    }
 }
 
 /// Liệt kê một thư mục (đường dẫn kết thúc bằng NUL). Err(mã lỗi Win32) nếu không mở được.
@@ -143,6 +152,7 @@ pub(crate) unsafe fn list_handle(h: *mut c_void, buf: &mut [u64], mut f: impl Fn
                         alloc: rd_i64(48).max(0) as u64,
                         attrs: rd_u32(56),
                         mtime: ft_ms(rd_i64(24)),
+                        ctime: ft_ms(rd_i64(8)),
                     });
                 }
                 if next == 0 {
@@ -1180,7 +1190,7 @@ const JUNK: &[(&[&str], &str)] = &[
     (&["d3dscache", "local", "appdata"], "cache shader"),
     (&["dxcache", "nvidia", "local", "appdata"], "cache shader NVIDIA"),
     (&["glcache", "nvidia", "local", "appdata"], "cache shader NVIDIA"),
-    (&["package cache", "programdata"], "bộ cài đã lưu – cần cân nhắc, gỡ cài đặt có thể cần"),
+    (&["package cache", "programdata"], ""),
     (&["node_modules"], "thư viện Node, cài lại được"),
     (&[".cache"], "cache"),
     (&["cache"], "cache ứng dụng"),
@@ -1470,7 +1480,8 @@ fn query_drive(root: &str) -> Option<Drive> {
     }
 }
 
-/// Đường dẫn không được phép xoá từ app (gốc ổ, thư mục hệ thống, hồ sơ người dùng…).
+/// Gốc ổ, thư mục hệ thống, hồ sơ người dùng… – chỉ so chuỗi, dùng cho nơi chứa log, thư mục cài và Dọn dẹp.
+/// Lệnh xoá dùng `delete_blocked` (rộng hơn, xét cả tên thật trên đĩa).
 pub fn protected(path: &str) -> bool {
     let p = path.trim_end_matches('\\').to_lowercase();
     if p.len() <= 2 {
@@ -1498,9 +1509,163 @@ pub fn protected(path: &str) -> bool {
     list.contains(&p) || (!sys.is_empty() && p.starts_with(&(sys + "\\system32")))
 }
 
+/// Thư mục trong %SystemRoot% mà người dùng được dọn (chính nó và mọi thứ bên trong).
+const WINDOWS_CLEANABLE: &[&str] = &[
+    "temp",
+    r"softwaredistribution\download",
+    r"serviceprofiles\networkservice\appdata\local\microsoft\windows\deliveryoptimization\cache",
+    "minidump",
+    "livekernelreports",
+    "logs",
+    "memory.dmp",
+];
+/// Thư mục của Windows trong mọi hồ sơ: không xoá chính nó, vẫn xoá được thứ bên trong.
+const PROFILE_ROOTS: &[&str] = &[
+    "appdata",
+    r"appdata\local",
+    r"appdata\locallow",
+    r"appdata\roaming",
+    r"appdata\local\microsoft",
+    r"appdata\roaming\microsoft",
+    r"appdata\local\packages",
+    r"appdata\local\programs",
+];
+const PERSONAL: &[&str] = &["documents", "desktop", "downloads", "pictures", "music", "videos"];
+const DRIVE_FILES: &[&str] = &["pagefile.sys", "hiberfil.sys", "swapfile.sys", "bootmgr", "bootnxt", "boot", "efi", "recovery", "system volume information", "$recycle.bin", "$winreagent", "config.msi"];
+
+/// Cổng chung cho MỌI lệnh xoá (trang Ổ cứng, đề xuất của AI, phần còn sót, menu chuột phải). Xét cả cách viết đã chuẩn hoá
+/// (/, ., .., dấu chấm cuối, \\?\) lẫn tên thật trên đĩa (tên 8.3, liên kết ở thư mục cha). Không xét được thì chặn.
+/// Có hỏi ổ đĩa: gọi trên luồng nền.
+pub fn delete_blocked(path: &str) -> bool {
+    let Some(n) = normalize_abs(path) else { return true };
+    let p = n.strip_prefix(r"\\?\").or_else(|| n.strip_prefix(r"\\.\")).unwrap_or(&n);
+    if p.contains(['*', '?']) {
+        return true; // SHFileOperation hiểu là mẫu tên: xoá nhiều hơn một mục
+    }
+    let unc = p.strip_prefix(r"UNC\").or_else(|| p.strip_prefix(r"\\"));
+    if let Some(rest) = unc {
+        // gốc chia sẻ, hoặc chia sẻ quản trị (\\máy\C$) có thể trỏ về chính ổ hệ thống
+        let mut parts = rest.split('\\').filter(|s| !s.is_empty());
+        let share = parts.nth(1).unwrap_or("$");
+        return share.ends_with('$') || parts.next().is_none();
+    }
+    let Ok(abs) = std::path::absolute(p) else { return true };
+    let abs = abs.to_string_lossy().into_owned();
+    if blocked_spelling(&abs) {
+        return true;
+    }
+    match real_name(&abs) {
+        Some(r) => blocked_spelling(&r),
+        // có trên ổ hệ thống mà không đọc được tên thật (không đủ quyền) -> chặn; ổ khác có thể là ổ ảo không hỗ trợ
+        None => {
+            let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+            abs.get(..2).is_some_and(|d| d.eq_ignore_ascii_case(&sys)) && std::fs::symlink_metadata(&abs).is_ok()
+        }
+    }
+}
+
+/// Xoá được nhưng nên xem kỹ: khoá yml của lời nhắc (popup đề xuất của AI không tích sẵn các mục này). Chỉ so chuỗi.
+pub fn delete_warning(path: &str) -> Option<&'static str> {
+    let l = normalize_abs(path)?.to_lowercase();
+    let parts: Vec<&str> = l.get(3..)?.split('\\').collect();
+    match parts.as_slice() {
+        ["program files" | "program files (x86)" | "programdata", _] | ["users", _, "appdata", "local", "programs", _] => Some("du.warn.program"),
+        ["users", _, d, ..] if PERSONAL.contains(d) || d.starts_with("onedrive") => Some("du.warn.personal"),
+        _ => None,
+    }
+}
+
+/// Tên thật của một mục: thư mục cha theo đường dẫn thật (liên kết -> đích, 8.3 -> tên dài) + tên dài của chính nó
+/// (không đi theo liên kết nếu mục đó là liên kết: xoá liên kết là hợp lệ).
+fn real_name(p: &str) -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetLongPathNameW;
+    let w: Vec<u16> = p.encode_utf16().chain([0]).collect();
+    let mut buf = vec![0u16; 32_768];
+    let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut buf)) } as usize;
+    let long = if n > 0 && n < buf.len() { String::from_utf16_lossy(&buf[..n]) } else { p.to_owned() };
+    let path = std::path::Path::new(&long);
+    let parent = std::fs::canonicalize(path.parent()?).ok()?;
+    let parent = parent.to_string_lossy();
+    let parent = parent.strip_prefix(r"\\?\").unwrap_or(&parent).trim_end_matches('\\').to_owned();
+    Some(format!("{parent}\\{}", path.file_name()?.to_string_lossy()))
+}
+
+fn blocked_spelling(p: &str) -> bool {
+    let l = p.trim_end_matches('\\').to_lowercase();
+    if l.len() <= 2 {
+        return true; // gốc ổ
+    }
+    let env = |k: &str| std::env::var(k).unwrap_or_default().trim_end_matches('\\').to_lowercase();
+    let within = |dir: &str| l == dir || l.strip_prefix(dir).is_some_and(|r| r.starts_with('\\'));
+    let sys = env("SystemRoot");
+    if !sys.is_empty() && within(&sys) {
+        return !WINDOWS_CLEANABLE.iter().any(|c| within(&format!("{sys}\\{c}")));
+    }
+    let Some(rest) = l.get(3..) else { return true };
+    let parts: Vec<&str> = rest.split('\\').collect();
+    match parts.as_slice() {
+        [one] => DRIVE_FILES.contains(one) || matches!(*one, "users" | "windows" | "program files" | "program files (x86)" | "programdata"),
+        ["users", _] => true,
+        ["users", _, one] if PERSONAL.contains(one) || one.starts_with("onedrive") => true,
+        ["users", _, cloud, one] if cloud.starts_with("onedrive") && PERSONAL.contains(one) => true,
+        ["users", _, sub @ ..] => PROFILE_ROOTS.contains(&sub.join("\\").as_str()),
+        ["program files" | "program files (x86)", "windowsapps" | "common files" | "modifiablewindowsapps", ..] => parts.len() == 2 || parts[1] == "windowsapps",
+        ["programdata", "microsoft" | "package cache", ..] => parts.len() == 2 || parts[1] == "package cache",
+        ["system volume information" | "recovery" | "boot" | "efi", ..] => true,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_guard() {
+        let sys = std::env::var("SystemRoot").unwrap();
+        let prof = std::env::var("USERPROFILE").unwrap();
+        let sd = &sys[..2];
+        for p in [
+            sys.clone(), format!("{sys}."), format!("{sys}\\."), format!(r"\\?\{sys}"), format!(r"\\.\{sys}"), sys.replace('\\', "/"), format!("{sd}\\.\\Windows"),
+            format!("{sys}\\System32"), format!("{sys}\\SysWOW64"), format!("{sys}\\Installer"), format!("{sys}\\Installer\\abc.msi"), format!("{sys}\\WinSxS"), format!("{sys}\\Fonts"),
+            format!("{sys}\\Temp\\..\\System32"), r"\\localhost\C$\Windows".into(), r"\\server\share".into(),
+            format!("{sd}\\"), format!("{sd}\\Users"), prof.clone(), format!("{sd}\\Users\\Public"), format!("{sd}\\Users\\Default"), format!("{sd}\\Users\\Other"),
+            format!("{prof}\\AppData"), format!("{prof}\\AppData\\Local"), format!("{prof}\\AppData\\Roaming"), format!("{prof}\\Documents"), format!("{prof}\\Desktop\\"),
+            format!("{sd}\\Program Files"), format!("{sd}\\PROGRA~1"), format!("{sd}\\PROGRA~2"), format!("{sd}\\Program Files\\Common Files"), format!("{sd}\\Program Files\\WindowsApps\\Any_1.0_x64__8wekyb3d8bbwe"),
+            format!("{sd}\\ProgramData"), format!("{sd}\\ProgramData\\Microsoft"), format!("{sd}\\ProgramData\\Package Cache\\x"), format!("{sd}\\pagefile.sys"), format!("{sd}\\bootmgr"), "relative".into(), String::new(),
+            format!("{prof}\\OneDrive - Contoso"), format!("{prof}\\OneDrive\\Documents"), format!("{sd}\\Recovery\\WindowsRE"), format!("{prof}\\Downloads\\*"), r"D:\Windows".into(),
+        ] {
+            assert!(delete_blocked(&p), "phải chặn: {p}");
+        }
+        for p in [
+            format!("{prof}\\Documents\\old"), format!("{prof}\\Downloads\\x.iso"), format!("{prof}\\AppData\\Local\\Temp"), format!("{prof}\\AppData\\Roaming\\discord"), format!("{prof}\\.cache"),
+            format!("{sys}\\Temp"), format!("{sys}\\Temp\\x.tmp"), format!("{sys}\\SoftwareDistribution\\Download"), format!("{sys}\\Minidump"), format!("{sys}\\LiveKernelReports"),
+            format!("{sys}\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache"), format!("{sd}\\Windows.old"), format!("{prof}\\OneDrive\\Documents\\x"),
+            format!("{sd}\\Program Files\\7-Zip"), format!("{sd}\\ProgramData\\SomeApp"), r"D:\Windows.old.bak".into(), r"D:\Phần mềm\cũ".into(), r"D:\Games".into(), r"\\server\share\old".into(),
+        ] {
+            assert!(!delete_blocked(&p), "không được chặn: {p}");
+        }
+        // liên kết ở giữa đường dẫn trỏ vào Windows: xét theo tên thật; xoá chính liên kết thì được
+        let dir = tmp("guard");
+        let link = dir.join("link");
+        if std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&sys).output().is_ok_and(|o| o.status.success()) {
+            assert!(delete_blocked(&link.join("System32").to_string_lossy()) && delete_blocked(&link.join("Fonts").to_string_lossy()));
+            assert!(!delete_blocked(&link.to_string_lossy()));
+            std::fs::remove_dir(&link).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn delete_warnings() {
+        assert_eq!(delete_warning(r"C:\Program Files\7-Zip"), Some("du.warn.program"));
+        assert_eq!(delete_warning(r"C:\Users\A\AppData\Local\Programs\Code"), Some("du.warn.program"));
+        assert_eq!(delete_warning(r"C:\Users\A\Documents\cũ\x"), Some("du.warn.personal"));
+        for p in [r"C:\Program Files\7-Zip\Lang", r"C:\Users\A\AppData\Local\Temp", r"D:\Games\cũ", r"C:\Users\A\.cache"] {
+            assert_eq!(delete_warning(p), None, "{p}");
+        }
+    }
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("fomeg-du-{}-{name}", std::process::id()));

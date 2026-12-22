@@ -132,7 +132,7 @@ fn decode(v: &RegValue) -> Option<Val> {
 fn read_scope(scope: &str) -> Vec<(String, Val)> {
     let Ok((root, sub)) = hive(scope) else { return Vec::new() };
     let Ok(k) = root.open_subkey_with_flags(sub, KEY_READ) else { return Vec::new() };
-    k.enum_values().filter_map(Result::ok).filter(|(n, _)| !n.is_empty()).filter_map(|(n, v)| decode(&v).map(|x| (n, x))).collect()
+    super::util::reg_values(&k).into_iter().filter(|(n, _)| !n.is_empty()).filter_map(|(n, v)| decode(&v).map(|x| (n, x))).collect()
 }
 
 fn read_one(scope: &str, name: &str) -> Option<Val> {
@@ -140,7 +140,10 @@ fn read_one(scope: &str, name: &str) -> Option<Val> {
     root.open_subkey_with_flags(sub, KEY_READ).ok()?.get_raw_value(name).ok().and_then(|v| decode(&v))
 }
 
-/// %TÊN% -> giá trị trong `map` (tên viết hoa); không có thì giữ nguyên như Windows.
+/// %TÊN% -> giá trị trong `map` (tên viết hoa); không có thì giữ nguyên như Windows. Kết quả vượt quá độ dài một biến có thể
+/// có thì cũng giữ nguyên phần đó: vài biến lồng nhau không phình thành hàng GB.
+const MAX_EXPANDED: usize = 64 * 1024;
+
 fn expand(s: &str, map: &HashMap<String, String>) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -150,7 +153,7 @@ fn expand(s: &str, map: &HashMap<String, String>) -> String {
         match after.find('%') {
             Some(b) if b > 0 => {
                 let name = &after[..b];
-                match map.get(&name.to_uppercase()) {
+                match map.get(&name.to_uppercase()).filter(|v| out.len() + v.len() <= MAX_EXPANDED) {
                     Some(v) => out.push_str(v),
                     None => {
                         out.push('%');
@@ -172,7 +175,7 @@ fn expand(s: &str, map: &HashMap<String, String>) -> String {
 
 /// Bảng để mở rộng: môi trường của app, rồi biến hệ thống, rồi biến người dùng (như Windows dựng cho phiên mới).
 fn expand_map(user: &[(String, Val)], system: &[(String, Val)]) -> HashMap<String, String> {
-    let mut map: HashMap<String, String> = std::env::vars().map(|(k, v)| (k.to_uppercase(), v)).collect();
+    let mut map: HashMap<String, String> = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().to_uppercase(), v.to_string_lossy().into_owned())).collect();
     for (n, v) in system.iter().chain(user) {
         let e = if v.expand { expand(&v.value, &map) } else { v.value.clone() };
         map.insert(n.to_uppercase(), e);
@@ -311,6 +314,17 @@ fn validate(name: &str, new: Option<&Val>) -> Result<(), String> {
     }
 }
 
+/// Path hệ thống không được mất System32 (cmd, ping, powershell… không chạy được nữa). Path đang hỏng sẵn vẫn sửa được.
+fn keeps_system32(scope: &str, name: &str, old: Option<&Val>, new: Option<&Val>) -> bool {
+    if scope != "system" || !name.eq_ignore_ascii_case("PATH") {
+        return true;
+    }
+    let map: HashMap<String, String> = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().to_uppercase(), v.to_string_lossy().into_owned())).collect();
+    let sys = entry_key(&expand(r"%SystemRoot%\System32", &map));
+    let has = |v: Option<&Val>| v.is_some_and(|v| v.value.split(';').any(|e| entry_key(&expand(e, &map)) == sys));
+    !has(old) || has(new)
+}
+
 fn write(scope: &str, name: &str, new: Option<&Val>) -> Result<(), String> {
     let (root, sub) = hive(scope)?;
     let (k, _) = root.create_subkey_with_flags(sub, KEY_SET_VALUE).map_err(reg_err)?;
@@ -336,6 +350,9 @@ fn apply(scope: &str, name: &str, new: Option<Val>, undo_of: Option<u64>) -> Res
     let old = read_one(scope, name);
     if old == new {
         return Ok(None);
+    }
+    if !keeps_system32(scope, name, old.as_ref(), new.as_ref()) {
+        return Err(tr!("env.err.system32"));
     }
     write(scope, name, new.as_ref())?;
     let mut h = history();
@@ -441,6 +458,16 @@ mod tests {
     }
 
     #[test]
+    fn expansion_has_a_limit() {
+        let mut map = HashMap::from([("A".to_string(), "x".repeat(1000))]);
+        for _ in 0..8 {
+            let v = expand(&"%A%".repeat(100), &map);
+            assert!(v.len() <= MAX_EXPANDED + 300, "{}", v.len());
+            map.insert("A".into(), v);
+        }
+    }
+
+    #[test]
     fn refuses_bad_writes() {
         assert!(validate("", None).is_err());
         assert!(validate("A=B", Some(&Val { value: "x".into(), expand: false })).is_err());
@@ -448,6 +475,12 @@ mod tests {
         assert!(validate("path", Some(&Val { value: " ; ".into(), expand: false })).is_err(), "không để trống Path");
         assert!(validate("X", Some(&Val { value: "a".repeat(MAX_VALUE + 1), expand: false })).is_err());
         assert!(validate("MY_VAR", None).is_ok());
+        let v = |s: &str| Val { value: s.into(), expand: true };
+        let (full, short) = (v(r"C:\Git\cmd;%SystemRoot%\system32\"), v(r"C:\Git\cmd"));
+        assert!(!keeps_system32("system", "Path", Some(&full), Some(&short)), "Path hệ thống mất System32");
+        assert!(keeps_system32("system", "Path", Some(&full), Some(&v(&format!(r"{}\System32", std::env::var("SystemRoot").unwrap())))));
+        assert!(keeps_system32("system", "Path", Some(&short), Some(&v("C:\\x"))), "vốn đã thiếu thì vẫn sửa được");
+        assert!(keeps_system32("user", "Path", Some(&full), Some(&short)));
         assert!(hive("other").is_err());
     }
 

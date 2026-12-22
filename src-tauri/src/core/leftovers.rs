@@ -11,7 +11,8 @@
 //!   thư mục trong WindowsApps không còn thuộc tài khoản này (gói của tài khoản khác: gỡ qua PackageManager; mồ côi /
 //!   bản cũ: chỉ báo, Windows tự dọn – không xoá tay thư mục do TrustedInstaller giữ).
 //!
-//! Chỉ đọc. Xoá thư mục đi qua `du_delete_paths` (Thùng rác, chặn thư mục hệ thống); gỡ gói qua `remove_packages`.
+//! Chỉ đọc. Xoá thư mục đi qua `du_delete_paths` (Thùng rác hoặc vĩnh viễn theo lựa chọn của người dùng, chặn thư mục
+//! hệ thống); thư mục cài đặt khai là thư mục chung (`install_shared`) không bao giờ cho tích; gỡ gói qua `remove_packages`.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use crate::tr;
@@ -30,8 +31,9 @@ const MEASURE_WORKERS: usize = 6;
 const RELATED_BUDGET: Duration = Duration::from_secs(5);
 const SCAN_BUDGET: Duration = Duration::from_secs(15);
 const HISTORY_MAX: usize = 300;
+const DAY_MS: i64 = 86_400_000;
 /// dữ liệu app Store mồ côi không đụng tới trong chừng này thì tích sẵn
-const OLD_MS: i64 = 30 * 86_400_000;
+const OLD_MS: i64 = 30 * DAY_MS;
 
 /// Tên quá chung, không dùng làm dấu nhận diện.
 const STOP: &[&str] = &[
@@ -40,6 +42,7 @@ const STOP: &[&str] = &[
     "google", "data", "user", "users", "common", "shared", "tools", "system", "service", "helper", "runtime", "cache", "temp",
     "local", "roaming", "x64", "x86", "amd64", "win64", "win32", "software", "studio", "edition", "free", "pro", "player",
     "browser", "manager", "driver", "drivers", "package", "packages", "packagecache", "default", "settings", "config",
+    "application", "applications", "current", "release", "resources", "files", "games",
 ];
 /// Hậu tố công ty bỏ khi lấy tên nhà phát hành.
 const CORP: &[&str] = &["inc", "corp", "corporation", "llc", "ltd", "limited", "co", "gmbh", "ag", "sa", "srl", "bv", "plc", "company", "international", "technologies", "technology", "software", "the"];
@@ -75,6 +78,9 @@ pub struct Found {
     pub newest: i64,
     /// đo chưa hết (quá hạn), số liệu là tối thiểu
     pub partial: bool,
+    /// lúc app chủ được ghi là đã gỡ (ms Unix; 0 = không rõ / không phải app đã gỡ)
+    #[serde(skip)]
+    pub removed_at: i64,
 }
 
 #[derive(Serialize)]
@@ -84,6 +90,8 @@ pub struct ScanOut {
     /// số app đã gỡ đang được nhớ
     pub removed_known: usize,
     pub windowsapps_error: Option<String>,
+    /// không đọc được đủ danh sách ứng dụng thường: có thể sót app đang dùng thư mục -> không tích sẵn mục nào
+    pub incomplete: bool,
 }
 
 // ---------------- dấu nhận diện ----------------
@@ -99,6 +107,9 @@ fn words(s: &str) -> Vec<String> {
 
 #[derive(Default, Clone, Serialize, Deserialize, Debug)]
 pub struct Ident {
+    /// id của mục trên trang Ứng dụng (rỗng ở lịch sử ghi bởi bản cũ)
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     #[serde(default)]
     pub publisher: String,
@@ -108,11 +119,49 @@ pub struct Ident {
     pub icon: String,
     #[serde(default)]
     pub removed_at: i64,
+    /// thư mục cài chỉ là suy ra (app không khai); None = lịch sử của bản cũ, không rõ
+    #[serde(default)]
+    pub guessed: Option<bool>,
+    /// trang web cài thành app qua trình duyệt: không có thư mục riêng, tên là tên trang web -> không tìm theo tên
+    #[serde(default)]
+    pub web: bool,
 }
 
 impl Ident {
     fn of(a: &App) -> Self {
-        Ident { name: a.name.clone(), publisher: a.publisher.clone(), location: a.location.clone(), icon: a.icon.clone(), removed_at: 0 }
+        let web = a.command.to_ascii_lowercase().contains("--uninstall-app-id=");
+        Ident {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            publisher: a.publisher.clone(),
+            // thư mục suy ra của app web là thư mục của trình duyệt
+            location: if web { String::new() } else { a.location.clone() },
+            icon: a.icon.clone(),
+            removed_at: 0,
+            guessed: Some(a.location_guessed),
+            web,
+        }
+    }
+
+    /// App Store (lịch sử của bản cũ không có id: nhận ra qua thư mục cài).
+    fn store(&self) -> bool {
+        self.id.starts_with("s|") || self.location.to_lowercase().contains("\\windowsapps\\")
+    }
+
+    /// Family của app Store (chữ thường), không đổi khi app cập nhật.
+    fn family(&self) -> Option<String> {
+        if !self.store() {
+            return None;
+        }
+        let full = self.id.strip_prefix("s|").or_else(|| self.location.rsplit('\\').next())?;
+        family_of(&full.to_lowercase())
+    }
+
+    /// Tên không kèm phiên bản + nhà phát hành: bản mới của cùng một app (khoá registry đổi theo phiên bản) vẫn trùng.
+    fn product(&self) -> Option<String> {
+        let base = self.name.split('(').next().unwrap_or(&self.name);
+        let name: String = words(base).into_iter().filter(|w| !w.chars().any(|c| c.is_ascii_digit())).collect();
+        (!name.is_empty()).then(|| format!("{name}|{}", publisher_key(&self.publisher).unwrap_or_else(|| norm(&self.publisher))))
     }
 }
 
@@ -129,6 +178,9 @@ fn publisher_key(p: &str) -> Option<String> {
 }
 
 fn keys(id: &Ident) -> Keys {
+    if id.web {
+        return Keys { keys: Vec::new(), publisher: None };
+    }
     // tên bỏ phần trong ngoặc ("(x64)", "(User)") và các từ có chữ số (phiên bản)
     let base = id.name.split('(').next().unwrap_or(&id.name);
     let all = words(base);
@@ -139,7 +191,7 @@ fn keys(id: &Ident) -> Keys {
         no_ver.iter().map(|s| s.as_str()).collect::<String>(),
         no_ver.iter().filter(|w| !pubw.contains(w.as_str())).map(|s| s.as_str()).collect::<String>(),
     ];
-    if !id.location.is_empty() {
+    if !id.location.is_empty() && !id.store() {
         if let Some(b) = Path::new(&id.location).file_name() {
             k.push(norm(&b.to_string_lossy()));
         }
@@ -209,6 +261,84 @@ struct Entry {
 
 fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default().trim_end_matches('\\').to_owned()
+}
+
+/// Tên chỉ là GỐC dùng chung khi đứng làm thư mục cài đặt (Program Files / ProgramData / Users trên mọi ổ). Chỉ dùng cho
+/// `install_shared`, không lọc `entries()`.
+const SHARED_ROOTS: &[&str] = &["programfiles", "programfilesx86", "programfilesarm", "programdata", "users"];
+
+/// Thư mục cài đặt khai trong registry (hoặc suy ra) mà thực ra là thư mục CHUNG: gốc ổ, mọi thứ trong %SystemRoot%,
+/// gốc AppData / Programs / Program Files / ProgramData (trên mọi ổ), hồ sơ người dùng (`Users\<tên>`, `Users\Public`),
+/// Local / Roaming / LocalLow, OneDrive, đường dẫn có Windows / Temp / Installer / Package Cache / Common Files
+/// (`apps::NOT_APP_DIR`), hoặc tên như Documents, Desktop, Downloads, AppData, Microsoft… (`NEVER`).
+/// Xét cả cách viết đã chuẩn hoá lẫn đường dẫn thật trên đĩa (tên 8.3 như `PROGRA~1`, `.` / `..`, liên kết); không đọc
+/// được đường dẫn thật thì coi là chung. Không bao giờ cho tích để dọn (nhất là khi người dùng chọn xoá vĩnh viễn).
+pub(crate) fn install_shared(location: &str) -> bool {
+    let Some(p) = du::normalize_abs(location) else { return true };
+    if shared_spelling(&p) {
+        return true;
+    }
+    match real_path(&p) {
+        Some(r) => shared_spelling(&r),
+        None => true,
+    }
+}
+
+/// Đường dẫn tuyệt đối đã chuẩn hoá (`du::normalize_abs`) là thư mục chung, không phải thư mục riêng của một app. Chỉ so chuỗi.
+fn shared_spelling(p: &str) -> bool {
+    let sys = env("SystemRoot");
+    if !apps::measurable(p) || (!sys.is_empty() && inside(p, &sys)) {
+        return true;
+    }
+    let l = format!("{}\\", p.to_lowercase());
+    if apps::NOT_APP_DIR.iter().any(|b| l.contains(b)) {
+        return true;
+    }
+    let path = Path::new(p);
+    let name_of = |q: Option<&Path>| q.and_then(Path::file_name).map(|n| norm(&n.to_string_lossy())).unwrap_or_default();
+    let (name, parent) = (name_of(Some(path)), name_of(path.parent()));
+    name.is_empty()
+        || NEVER.contains(&name.as_str())
+        || SHARED_ROOTS.contains(&name.as_str())
+        || name.starts_with("onedrive")
+        // hồ sơ người dùng (Users\<tên>, Users\Public) và Local / Roaming / LocalLow của mọi tài khoản
+        || matches!(parent.as_str(), "users" | "appdata")
+}
+
+/// Đường dẫn thật trên đĩa (tên dài thay tên 8.3, bỏ `.` / `..`, liên kết -> đích), dạng thường (không có `\\?\`).
+fn real_path(p: &str) -> Option<String> {
+    let c = std::fs::canonicalize(p).ok()?;
+    let s = c.to_string_lossy();
+    let s = match s.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!(r"\\{unc}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned(),
+    };
+    du::normalize_abs(&s)
+}
+
+/// Thư mục do Windows giữ (chủ sở hữu là TrustedInstaller): app chỉ báo, không xoá tay.
+fn windows_owned(path: &str) -> bool {
+    const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+    util::owner_sid(path).as_deref() == Some(TRUSTED_INSTALLER)
+}
+
+/// Thư mục không được xoá (chặn chung của app, hoặc do Windows giữ) -> chỉ báo.
+fn protect(v: &mut [Found]) {
+    let common: Vec<String> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramData"].map(env).into_iter().filter(|d| !d.is_empty()).collect();
+    for f in v.iter_mut().filter(|f| f.kind == "folder") {
+        if du::delete_blocked(&f.path) || (common.iter().any(|d| inside(&f.path, d)) && windows_owned(&f.path)) {
+            f.kind = "info";
+            f.sure = false;
+            f.reason = tr!("leftovers.reason.protected");
+        }
+    }
+}
+
+/// App đang cài khác (kể cả mục ẩn của registry) có thư mục cài đặt nằm trong `dir` hoặc trùng nó (vd. game trong thư
+/// viện Steam): xoá `dir` sẽ xoá luôn app đó.
+fn installed_inside<'a>(owners: &'a Owners, dir: &str, except: &str) -> Option<&'a str> {
+    let d = du::normalize_abs(dir)?;
+    owners.ids.iter().filter(|o| o.ident.id != except && o.ident.location.len() > 3).find(|o| inside(&o.ident.location, &d)).map(|o| o.ident.name.as_str())
 }
 
 /// Nhãn nơi "hồ sơ người dùng" (khoá yml); các nhãn khác là tên thư mục, không dịch.
@@ -286,74 +416,104 @@ fn installed_idents(list: &[App]) -> Vec<Ident> {
         for key in root.enum_keys().flatten() {
             let Ok(k) = root.open_subkey_with_flags(&key, KEY_READ) else { continue };
             let name: String = k.get_value("DisplayName").unwrap_or_default();
-            if name.trim().is_empty() || list.iter().any(|a| a.name == name) {
+            let publisher: String = k.get_value("Publisher").unwrap_or_default();
+            // cùng tên với app trong danh sách = chính nó hoặc gói thành phần của nó; khác nhà phát hành thì là app khác
+            let same = |a: &App| a.name == name && (publisher.trim().is_empty() || publisher_key(&publisher) == publisher_key(&a.publisher));
+            if name.trim().is_empty() || list.iter().any(same) {
                 continue;
             }
             out.push(Ident {
                 name,
-                publisher: k.get_value("Publisher").unwrap_or_default(),
+                publisher,
                 location: k.get_value::<String, _>("InstallLocation").map(|s| util::expand_env(s.trim_matches('"'))).unwrap_or_default(),
-                icon: String::new(),
-                removed_at: 0,
+                ..Default::default()
             });
         }
     }
     out
 }
 
+struct Owner {
+    ident: Ident,
+    keys: Keys,
+    /// thư mục cài khai là thư mục chung (AppData, Program Files…): không coi mọi thứ bên trong là của app này
+    wide: bool,
+}
+
 struct Owners {
-    ids: Vec<(Ident, Keys)>,
+    ids: Vec<Owner>,
     /// nhà phát hành -> số app đang cài của họ
     pubs: HashMap<String, usize>,
 }
 
 impl Owners {
     fn new(ids: Vec<Ident>) -> Self {
-        let ids: Vec<(Ident, Keys)> = ids.into_iter().map(|i| {
-            let k = keys(&i);
-            (i, k)
-        }).collect();
+        let ids: Vec<Owner> = ids
+            .into_iter()
+            .map(|mut i| {
+                if let Some(l) = du::normalize_abs(&i.location) {
+                    i.location = l;
+                }
+                Owner { keys: keys(&i), wide: shared_spelling(&i.location), ident: i }
+            })
+            .collect();
         let mut pubs = HashMap::new();
-        for (_, k) in &ids {
-            if let Some(p) = &k.publisher {
+        for o in &ids {
+            if let Some(p) = &o.keys.publisher {
                 *pubs.entry(p.clone()).or_insert(0) += 1;
             }
         }
         Owners { ids, pubs }
     }
 
-    /// App đang cài (khác `except`) sở hữu thư mục này: khớp tên, hoặc thư mục nằm trong / chứa thư mục cài của nó.
+    /// App đang cài (khác app có id `except`; None = không trừ ai) sở hữu thư mục này: thư mục nằm trong / chứa thư mục
+    /// cài của nó, hoặc khớp tên.
     fn owner(&self, path: &str, f: &str, except: Option<&str>) -> Option<&str> {
-        self.ids
-            .iter()
-            .filter(|(i, _)| except != Some(i.name.as_str()))
-            .find(|(i, k)| matches(f, k) || (!i.location.is_empty() && i.location.len() > 3 && (inside(path, &i.location) || inside(&i.location, path))))
-            .map(|(i, _)| i.name.as_str())
+        let all = || self.ids.iter().filter(|o| except.is_none_or(|x| o.ident.id != x));
+        all().find(|o| o.has_path(path)).or_else(|| all().find(|o| matches(f, &o.keys))).map(|o| o.ident.name.as_str())
+    }
+}
+
+impl Owner {
+    /// Thư mục nằm trong, trùng hoặc chứa thư mục cài của app này.
+    fn has_path(&self, path: &str) -> bool {
+        let l = &self.ident.location;
+        l.len() > 3 && (inside(l, path) || (!self.wide && inside(path, l)))
     }
 }
 
 /// Các thư mục của một app (theo dấu nhận diện) trong `ents`, kèm thư mục của nhà phát hành (cấp 2).
-fn find_for(id: &Ident, k: &Keys, ents: &[Entry], owners: &Owners, buf: &mut [u64], out: &mut Vec<Found>) {
-    let solo_pub = k.publisher.as_ref().filter(|p| owners.pubs.get(*p).copied().unwrap_or(0) <= 1);
+/// `except`: id của app đang được xem / gỡ (trang Ứng dụng); None khi tìm phần còn sót của app ĐÃ gỡ – lúc đó mọi app đang
+/// cài đều là chủ, kể cả app cùng tên được cài lại.
+fn find_for(id: &Ident, except: Option<&str>, k: &Keys, ents: &[Entry], owners: &Owners, buf: &mut [u64], out: &mut Vec<Found>) {
+    // cả thư mục của nhà phát hành chỉ khi không còn app nào khác của họ (app đang xem tính là một)
+    let solo_pub = k.publisher.as_ref().filter(|p| owners.pubs.get(*p).copied().unwrap_or(0) <= usize::from(except.is_some()));
+    let store = id.store();
     for e in ents {
+        // app Store chỉ ghi dữ liệu trong hồ sơ người dùng: thư mục trùng tên ở nơi khác là của app thường
+        let appdata = e.area.starts_with("AppData");
+        if store && !appdata {
+            continue;
+        }
         if !id.location.is_empty() && inside(&e.path, &id.location) {
             continue;
         }
         if matches(&e.norm, k) {
-            let shared = owners.owner(&e.path, &e.norm, Some(&id.name)).map(str::to_owned);
+            let shared = owners.owner(&e.path, &e.norm, except).map(str::to_owned);
             out.push(Found {
                 path: e.path.clone(),
                 kind: "folder",
                 area: area_label(e.area),
                 owner: id.name.clone(),
                 reason: tr!("leftovers.reason.name_match", name = id.name),
-                sure: shared.is_none(),
+                // chỉ tích sẵn khi TRÙNG HẲN một dấu nhận diện; gần giống ("ldplayer" / "ldplayer9") thì để người dùng quyết
+                sure: shared.is_none() && appdata && k.keys.contains(&e.norm),
                 shared,
                 ..Default::default()
             });
         } else if k.publisher.as_deref() == Some(e.norm.as_str()) {
             // thư mục của nhà phát hành: chỉ mình app này -> cả thư mục; nhiều app -> xem từng thư mục con
-            if solo_pub.is_some() && owners.owner(&e.path, &e.norm, Some(&id.name)).is_none() {
+            if solo_pub.is_some() && owners.owner(&e.path, &e.norm, except).is_none() {
                 out.push(Found {
                     path: e.path.clone(),
                     kind: "folder",
@@ -367,14 +527,14 @@ fn find_for(id: &Ident, k: &Keys, ents: &[Entry], owners: &Owners, buf: &mut [u6
                 subdirs(&e.path, buf, false, |path, name| {
                     let n = norm(&name);
                     if matches(&n, k) && !(!id.location.is_empty() && inside(&path, &id.location)) {
-                        let shared = owners.owner(&path, &n, Some(&id.name)).map(str::to_owned);
+                        let shared = owners.owner(&path, &n, except).map(str::to_owned);
                         out.push(Found {
                             path,
                             kind: "folder",
                             area: area_label(e.area),
                             owner: id.name.clone(),
                             reason: tr!("leftovers.reason.in_publisher_folder", publisher = id.publisher),
-                            sure: shared.is_none(),
+                            sure: shared.is_none() && appdata && k.keys.contains(&n),
                             shared,
                             ..Default::default()
                         });
@@ -385,13 +545,23 @@ fn find_for(id: &Ident, k: &Keys, ents: &[Entry], owners: &Owners, buf: &mut [u6
     }
 }
 
-/// Bỏ mục nằm trong mục khác, bỏ trùng.
+/// Bỏ mục nằm trong mục khác, bỏ trùng (cùng đường dẫn: giữ mục chỉ báo, rồi tới mục chắc chắn).
 fn dedup(v: &mut Vec<Found>) {
-    v.sort_by_key(|f| f.path.to_lowercase());
+    v.sort_by_key(|f| (f.path.to_lowercase(), f.kind != "info", !f.sure));
     let mut keep: Vec<Found> = Vec::with_capacity(v.len());
     for f in v.drain(..) {
-        if f.kind == "folder" && keep.iter().any(|k| k.kind == "folder" && inside(&f.path, &k.path)) {
+        if let Some(k) = keep.last_mut().filter(|k| k.path.to_lowercase() == f.path.to_lowercase()) {
+            k.removed_at = k.removed_at.max(f.removed_at);
             continue;
+        }
+        let parents = keep.iter_mut().filter(|k| k.kind == "folder" && inside(&f.path, &k.path));
+        if f.kind == "folder" {
+            if parents.count() > 0 {
+                continue;
+            }
+        } else {
+            // thư mục chứa một mục chỉ được báo: không tích sẵn
+            parents.for_each(|k| k.sure = false);
         }
         keep.push(f);
     }
@@ -471,26 +641,45 @@ fn ctx(list: &[App]) -> Arc<Ctx> {
 
 /// Thư mục cài đặt + các thư mục liên quan của app `id`, đã đo. Thư mục cài đặt luôn đứng đầu.
 pub fn related(id: &str) -> Result<Vec<Found>, String> {
-    let list = apps::list().apps;
+    let apps::ListOut { apps: list, unread, .. } = apps::list();
     let app = list.iter().find(|a| a.id == id).cloned().or_else(|| apps::find(id)).ok_or_else(|| tr!("apps.err.gone"))?;
     let cx = ctx(&list);
     let owners = &cx.owners;
     let mut out = Vec::new();
     let store = app.kind == "store";
-    if !app.location.is_empty() && Path::new(&app.location).is_dir() {
+    let ident = Ident::of(&app);
+    if !ident.location.is_empty() && !app.location.is_empty() && Path::new(&app.location).is_dir() {
+        // thư mục cài đặt khai là thư mục chung (AppData, Programs, Documents…): chỉ báo, không bao giờ cho tích
+        let shared_root = !store && install_shared(&app.location);
+        // app khác cài bên trong (hoặc cùng thư mục): cũng chỉ báo, không bao giờ cho tích
+        let holds = if store || shared_root { None } else { installed_inside(owners, &app.location, &app.id) };
+        let blocked = store || shared_root || holds.is_some();
+        // app khác cũng nhận thư mục này (tên khớp / nằm trong thư mục cài của nó): cho tích nhưng không tích sẵn
+        let shared = if blocked {
+            holds.map(str::to_owned)
+        } else {
+            let base = Path::new(&app.location).file_name().map(|n| norm(&n.to_string_lossy())).unwrap_or_default();
+            owners.owner(&app.location, &base, Some(&app.id)).map(str::to_owned)
+        };
         out.push(Found {
             path: app.location.clone(),
-            kind: if store { "info" } else { "folder" },
+            kind: if blocked { "info" } else { "folder" },
             area: tr!("leftovers.area.install"),
             owner: app.name.clone(),
             reason: if store {
                 tr!("leftovers.reason.store_install")
+            } else if shared_root {
+                tr!("leftovers.reason.install_shared")
+            } else if let Some(other) = holds {
+                tr!("leftovers.reason.install_holds", name = other)
             } else if app.location_guessed {
                 tr!("leftovers.reason.install_guessed")
             } else {
                 tr!("leftovers.reason.install")
             },
-            sure: !store && !app.location_guessed && apps::measurable(&app.location),
+            // `!shared_root` đã gồm `apps::measurable`
+            sure: !blocked && shared.is_none() && !app.location_guessed,
+            shared,
             ..Default::default()
         });
     }
@@ -502,10 +691,13 @@ pub fn related(id: &str) -> Result<Vec<Found>, String> {
             }
         }
     }
-    let ident = Ident::of(&app);
     let k = keys(&ident);
     let mut buf = vec![0u64; du::BUF_U64];
-    find_for(&ident, &k, &cx.ents, owners, &mut buf, &mut out);
+    find_for(&ident, Some(&app.id), &k, &cx.ents, owners, &mut buf, &mut out);
+    protect(&mut out);
+    if !complete(&unread) {
+        out.iter_mut().for_each(|f| f.sure = false);
+    }
     let first = out.first().map(|f| f.path.clone());
     dedup(&mut out);
     // giữ thư mục cài đặt ở đầu
@@ -547,22 +739,54 @@ fn save<T: Serialize>(p: Option<std::path::PathBuf>, v: &T) {
 
 static HISTORY: Mutex<()> = Mutex::new(());
 
-/// Gọi sau mỗi lần đọc danh sách: app có lần trước mà nay không còn -> ghi là đã gỡ.
-pub fn note_seen(list: &[App]) {
-    let _g = HISTORY.lock();
-    let old: HashMap<String, Ident> = load(seen_path());
-    let now: HashMap<String, Ident> = list.iter().map(|a| (a.id.clone(), Ident::of(a))).collect();
-    let names: HashSet<&str> = list.iter().map(|a| a.name.as_str()).collect();
-    let gone: Vec<Ident> = old.into_iter().filter(|(id, i)| !now.contains_key(id) && !names.contains(i.name.as_str())).map(|(_, i)| i).collect();
-    if !gone.is_empty() {
-        add_removed(gone);
-    }
-    save(seen_path(), &now);
+type Seen = HashMap<String, Ident>;
+
+/// Danh sách ứng dụng thường đã đọc đủ chưa (`apps::ListOut::unread`). Lỗi riêng phần Store không tính: máy đã tắt dịch
+/// vụ Store lỗi mãi, mà app Store giữ dữ liệu ở `Packages`, được xét riêng.
+fn complete(unread: &[String]) -> bool {
+    !unread.iter().any(|u| u.starts_with("w|"))
 }
 
-fn add_removed(gone: Vec<Ident>) {
-    let mut h: Vec<Ident> = load(removed_path());
-    let t = chrono::Utc::now().timestamp_millis();
+/// Gọi sau mỗi lần đọc danh sách: app có lần trước mà nay không còn -> ghi là đã gỡ.
+pub fn note_seen(list: &apps::ListOut) {
+    let _g = HISTORY.lock();
+    let now: Vec<Ident> = list.apps.iter().map(Ident::of).collect();
+    let (seen, removed) = update_history(load(seen_path()), load(removed_path()), now, &list.unread, chrono::Utc::now().timestamp_millis());
+    save(seen_path(), &seen);
+    if let Some(h) = removed {
+        save(removed_path(), &h);
+    }
+}
+
+/// (đã thấy, đã gỡ) lần trước + danh sách lần này -> (đã thấy, đã gỡ nếu có thay đổi). App vắng mặt chỉ tính là đã gỡ
+/// khi phần registry / kho Store chứa nó đọc được (`unread`), không phải bản mới của cùng một app, và không phải app web.
+fn update_history(old: Seen, mut removed: Vec<Ident>, now: Vec<Ident>, unread: &[String], t: i64) -> (Seen, Option<Vec<Ident>>) {
+    let names: HashSet<String> = now.iter().map(|i| i.name.clone()).collect();
+    let fams: HashSet<String> = now.iter().filter_map(Ident::family).collect();
+    let products: HashSet<String> = now.iter().filter_map(Ident::product).collect();
+    let mut seen: Seen = now.into_iter().map(|i| (i.id.clone(), i)).collect();
+    let here = |seen: &Seen, i: &Ident| seen.contains_key(&i.id) || names.contains(&i.name) || i.family().is_some_and(|f| fams.contains(&f));
+    let (before, mut gone) = (removed.len(), Vec::new());
+    for (id, mut i) in old {
+        // bản cũ của app này chỉ ghi id ở khoá
+        i.id = id;
+        if here(&seen, &i) {
+            continue;
+        }
+        if unread.iter().any(|u| i.id.starts_with(u.as_str())) {
+            seen.insert(i.id.clone(), i); // chưa biết: để lần sau xét
+        } else if !i.web && i.product().is_none_or(|p| !products.contains(&p)) {
+            gone.push(i);
+        }
+    }
+    // app đã được cài lại thì không còn là "đã gỡ"
+    removed.retain(|i| !here(&seen, i));
+    let changed = removed.len() != before || !gone.is_empty();
+    add_removed(&mut removed, gone, t);
+    (seen, changed.then_some(removed))
+}
+
+fn add_removed(h: &mut Vec<Ident>, gone: Vec<Ident>, t: i64) {
     for mut i in gone {
         h.retain(|x| x.name != i.name);
         i.removed_at = t;
@@ -572,13 +796,18 @@ fn add_removed(gone: Vec<Ident>) {
     if n > HISTORY_MAX {
         h.drain(..n - HISTORY_MAX);
     }
-    save(removed_path(), &h);
 }
 
 /// App vừa được gỡ qua trang Ứng dụng.
 pub fn note_removed(app: &App) {
+    let i = Ident::of(app);
+    if i.web {
+        return;
+    }
     let _g = HISTORY.lock();
-    add_removed(vec![Ident::of(app)]);
+    let mut h: Vec<Ident> = load(removed_path());
+    add_removed(&mut h, vec![i], chrono::Utc::now().timestamp_millis());
+    save(removed_path(), &h);
 }
 
 /// Quên một app đã gỡ (người dùng bấm "Bỏ qua").
@@ -631,10 +860,33 @@ fn all_packages() -> Result<(HashSet<String>, HashSet<String>), String> {
     Ok((full, prov))
 }
 
+/// Thư mục cài đặt cũ của một app đã gỡ, nếu còn và không app đang cài nào ở trong đó. Thư mục chung (Documents,
+/// AppData, Programs…) không bao giờ liệt kê.
+fn old_install(id: &Ident, owners: &Owners) -> Option<Found> {
+    let p = du::normalize_abs(&id.location)?;
+    if !Path::new(&p).is_dir() || install_shared(&p) || owners.ids.iter().any(|o| o.has_path(&p)) {
+        return None;
+    }
+    let base = Path::new(&p).file_name().map(|n| norm(&n.to_string_lossy())).unwrap_or_default();
+    let shared = owners.owner(&p, &base, None).map(str::to_owned);
+    Some(Found {
+        kind: "folder",
+        area: tr!("leftovers.area.old_install"),
+        owner: id.name.clone(),
+        reason: tr!("leftovers.reason.old_install"),
+        // thư mục suy ra (hoặc không rõ): để người dùng quyết
+        sure: shared.is_none() && id.guessed == Some(false),
+        shared,
+        path: p,
+        ..Default::default()
+    })
+}
+
 pub fn scan() -> ScanOut {
     let t0 = Instant::now();
-    let list = apps::list().apps;
-    note_seen(&list);
+    let read = apps::list();
+    note_seen(&read);
+    let (list, incomplete) = (read.apps, !complete(&read.unread));
     let cx = ctx(&list);
     let (owners, ents) = (&cx.owners, &cx.ents);
     let removed: Vec<Ident> = load(removed_path());
@@ -642,17 +894,14 @@ pub fn scan() -> ScanOut {
     let mut buf = vec![0u64; du::BUF_U64];
 
     // 1. thư mục của app đã gỡ (không còn app nào đang cài nhận)
-    for id in &removed {
+    for id in removed.iter().filter(|i| !i.web) {
         let k = keys(id);
         let mut found = Vec::new();
-        if !id.location.is_empty() && Path::new(&id.location).is_dir() && apps::measurable(&id.location) && owners.owner(&id.location, &norm(&id.location), None).is_none() {
-            found.push(Found { path: id.location.clone(), kind: "folder", area: tr!("leftovers.area.old_install"), owner: id.name.clone(), reason: tr!("leftovers.reason.old_install"), sure: true, ..Default::default() });
-        }
-        find_for(id, &k, ents, owners, &mut buf, &mut found);
+        find_for(id, None, &k, ents, owners, &mut buf, &mut found);
+        found.retain(|f| f.shared.is_none()); // app đang cài khác cũng dùng: không tính là sót
+        found.extend(old_install(id, owners));
         for mut f in found {
-            if f.shared.is_some() {
-                continue; // app đang cài khác cũng dùng: không tính là sót
-            }
+            f.removed_at = id.removed_at;
             f.reason = tr!("leftovers.reason.removed_on", reason = f.reason, date = date(id.removed_at));
             out.push(f);
         }
@@ -705,20 +954,99 @@ pub fn scan() -> ScanOut {
         Err(e) => wa_error = Some(e),
     }
 
+    protect(&mut out);
     dedup(&mut out);
     measure(&mut out, SCAN_BUDGET.saturating_sub(t0.elapsed()).max(Duration::from_secs(3)));
     let now = chrono::Utc::now().timestamp_millis();
     // dữ liệu app Store mồ côi = thư mục trong %LOCALAPPDATA%\Packages (so theo đường dẫn, không theo nhãn đã dịch)
     let store_dir = format!("{}\\Packages\\", env("LOCALAPPDATA")).to_lowercase();
     for f in &mut out {
-        if f.kind == "folder" && f.path.to_lowercase().starts_with(&store_dir) {
+        if f.kind != "folder" {
+            continue;
+        }
+        if f.path.to_lowercase().starts_with(&store_dir) {
             f.sure = f.newest > 0 && now - f.newest > OLD_MS;
+        }
+        // vẫn có tệp được ghi sau khi app chủ đã gỡ: còn chương trình khác dùng (bản portable, app cùng tên…)
+        if f.removed_at > 0 && f.newest > f.removed_at + DAY_MS {
+            f.sure = false;
+            f.reason = tr!("leftovers.reason.changed_after", reason = f.reason, date = date(f.newest));
+        }
+        // đo chưa hết thì chưa biết tệp mới nhất; danh sách app thiếu thì chưa biết hết chủ
+        if f.partial || incomplete {
+            f.sure = false;
         }
     }
     // bỏ mục rỗng (trừ gói / thông tin)
     out.retain(|f| f.kind != "folder" || f.bytes > 0 || f.files > 0);
     out.sort_by_key(|f| std::cmp::Reverse(f.bytes));
-    ScanOut { items: out, took_ms: t0.elapsed().as_millis() as u64, removed_known: removed.len(), windowsapps_error: wa_error }
+    ScanOut { items: out, took_ms: t0.elapsed().as_millis() as u64, removed_known: removed.len(), windowsapps_error: wa_error, incomplete }
+}
+
+// ---------------- xem lại ngay trước khi xoá ----------------
+
+/// Một dòng người dùng đã chọn dọn, như trên màn hình.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Pick {
+    pub path: String,
+    /// app của dòng này (`Found::owner`)
+    #[serde(default)]
+    pub owner: String,
+    /// app khác cũng dùng mà dòng đó đã ghi rõ (`Found::shared`)
+    #[serde(default)]
+    pub shared: Option<String>,
+}
+
+/// Phần danh sách ứng dụng không đọc được ở lần tìm gần nhất người dùng đã xem.
+static SHOWN_UNREAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Gọi sau khi đưa kết quả tìm lên màn hình (`related` / `scan`).
+pub fn remember_shown() {
+    if let Ok(mut g) = SHOWN_UNREAD.lock() {
+        *g = apps::list().unread;
+    }
+}
+
+/// Danh sách trên màn hình có thể đã cũ (cài lại app trong lúc popup mở, trình gỡ chạy lâu): đọc lại danh sách ứng dụng
+/// và trả lý do không được xoá của từng dòng (None = xoá được).
+pub fn recheck(picks: &[Pick]) -> Vec<Option<String>> {
+    let read = apps::list_with(true);
+    let shown = SHOWN_UNREAD.lock().map(|g| g.clone()).unwrap_or_default();
+    if read.unread.iter().any(|u| !shown.contains(u)) {
+        return picks.iter().map(|_| Some(tr!("leftovers.err.list_incomplete"))).collect();
+    }
+    let owners = Owners::new(installed_idents(&read.apps));
+    let store_dir = format!("{}\\Packages\\", env("LOCALAPPDATA")).to_lowercase();
+    let mut mine = None;
+    picks
+        .iter()
+        .map(|p| {
+            // dữ liệu app Store: theo gói đang cài
+            if let Some(rest) = p.path.to_lowercase().strip_prefix(&store_dir) {
+                let fam = rest.split('\\').next().unwrap_or(rest);
+                return match mine.get_or_insert_with(my_packages) {
+                    Ok((_, fams)) => fams.contains(fam).then(|| tr!("leftovers.err.now_used", name = fam)),
+                    Err(_) => Some(tr!("leftovers.err.list_incomplete")),
+                };
+            }
+            used_now(p, &owners).map(|name| tr!("leftovers.err.now_used", name = name))
+        })
+        .collect()
+}
+
+/// App đang cài dùng thư mục này mà dòng người dùng xem không ghi.
+fn used_now<'a>(p: &Pick, owners: &'a Owners) -> Option<&'a str> {
+    let path = du::normalize_abs(&p.path)?;
+    let f = Path::new(&path).file_name().map(|n| norm(&n.to_string_lossy())).unwrap_or_default();
+    owners
+        .ids
+        .iter()
+        // mục ẩn còn lại của chính app vừa gỡ
+        .filter(|o| !(o.ident.id.is_empty() && o.ident.name == p.owner))
+        .filter(|o| p.shared.as_deref() != Some(o.ident.name.as_str()))
+        // dòng đã ghi "dùng chung" thì trùng TÊN với app nữa cũng không có gì mới; app cài ở trong thì luôn chặn
+        .find(|o| o.has_path(&path) || (p.shared.is_none() && matches(&f, &o.keys)))
+        .map(|o| o.ident.name.as_str())
 }
 
 fn date(ms: i64) -> String {
@@ -729,8 +1057,11 @@ fn date(ms: i64) -> String {
 pub fn remove_packages(names: &[String]) -> Vec<(String, Result<(), String>)> {
     use windows::core::HSTRING;
     use windows::Management::Deployment::{PackageManager, RemovalOptions};
-    let mine = my_packages().map(|m| m.0).unwrap_or_default();
-    let all = all_packages().map(|a| a.0).unwrap_or_default();
+    // không đọc được gói của tài khoản này thì không biết gói nào đang dùng: không gỡ gì
+    let (mine, all) = match my_packages().and_then(|m| all_packages().map(|a| (m.0, a.0))) {
+        Ok(v) => v,
+        Err(e) => return names.iter().take(100).map(|n| (n.clone(), Err(e.clone()))).collect(),
+    };
     names
         .iter()
         .take(100)
@@ -778,6 +1109,9 @@ pub fn ai_report(scan: &ScanOut) -> String {
         }
         let _ = write!(s, "{line}");
     }
+    if scan.incomplete {
+        s.push_str("(Không đọc được đủ danh sách ứng dụng đang cài: có thể có thư mục vẫn đang được dùng, không đề xuất xoá.)\n");
+    }
     if let Some(e) = &scan.windowsapps_error {
         let _ = writeln!(s, "(Không xem được WindowsApps: {e})");
     }
@@ -790,7 +1124,7 @@ mod tests {
 
     #[test]
     fn keys_and_matching() {
-        let id = Ident { name: "LDPlayer 14".into(), publisher: "XUANZHI INTERNATIONAL CO., LIMITED".into(), location: r"C:\LDPlayer\LDPlayer9".into(), icon: r"C:\LDPlayer\LDPlayer9\dnplayer.exe".into(), removed_at: 0 };
+        let id = Ident { id: "ld".into(), name: "LDPlayer 14".into(), publisher: "XUANZHI INTERNATIONAL CO., LIMITED".into(), location: r"C:\LDPlayer\LDPlayer9".into(), icon: r"C:\LDPlayer\LDPlayer9\dnplayer.exe".into(), ..Default::default() };
         let k = keys(&id);
         assert!(matches("ldplayer9", &k) && matches("ldplayer", &k) && matches("dnplayer", &k));
         assert!(!matches("ldmultiplayer", &k) && !matches("player", &k));
@@ -799,6 +1133,72 @@ mod tests {
         assert!(matches("code", &vs) && matches("visualstudiocode", &vs));
         assert!(!matches("visualstudio", &vs) && !matches("microsoft", &vs));
         assert_eq!(family_of("Microsoft.WindowsCalculator_11.2411.1.0_x64__8wekyb3d8bbwe").as_deref(), Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
+    }
+
+    /// Thư mục cài đặt khai là thư mục chung không bao giờ được tích (so chuỗi, đọc biến môi trường; chỉ tạo / xoá trong
+    /// thư mục tạm).
+    #[test]
+    fn install_shared_blocks_common_folders() {
+        let (la, prof, sys) = (env("LOCALAPPDATA"), env("USERPROFILE"), env("SystemRoot"));
+        for p in [
+            la.clone(),
+            format!(r"{la}\Programs"),
+            env("APPDATA"),
+            format!(r"{prof}\AppData"),
+            format!(r"{prof}\AppData\LocalLow"),
+            format!(r"{prof}\Documents"),
+            format!(r"{prof}\Desktop\"),
+            format!(r"{prof}\OneDrive - Contoso"),
+            // cách viết khác của cùng thư mục: `/`, `.` cuối, `..`
+            la.replace('\\', "/"),
+            format!(r"{la}\."),
+            format!(r"{la}\Discord\.."),
+            format!(r"{sys}\SysWOW64"),
+            format!(r"{sys}\Installer"),
+            r"C:\Program Files".into(),
+            r"C:\Program Files\.".into(),
+            // tên 8.3: có thì là Program Files, không có thì không đọc được đường dẫn thật -> vẫn là chung
+            r"C:\PROGRA~1".into(),
+            r"D:\Program Files".into(),
+            r"D:\Program Files (x86)".into(),
+            r"E:\Users\Public".into(),
+            r"E:\Users\Someone".into(),
+            r"E:\Users\Someone\AppData\Roaming".into(),
+            r"E:\Windows\SysWOW64".into(),
+            r"C:\ProgramData\Package Cache\{0A1B2C3D}".into(),
+            r"D:\".into(),
+            "D:".into(),
+            r"relative\dir".into(),
+            String::new(),
+        ] {
+            assert!(install_shared(&p), "phải là thư mục chung: {p}");
+        }
+        // thư mục riêng của một app (chỉ so chuỗi; đường dẫn thật xét riêng ở dưới)
+        for p in [r"C:\Program Files\7-Zip".to_owned(), format!(r"{la}\Programs\Microsoft VS Code"), format!(r"{la}\Discord"), r"D:\Games\Steam".into()] {
+            assert!(!shared_spelling(&p), "không phải thư mục chung: {p}");
+        }
+        // đường dẫn thật (chỉ trong thư mục tạm): `.` / `..` / `/` được giải; không có trên đĩa -> None (= coi là chung)
+        let base = std::env::temp_dir().join(format!("fomeg-leftovers-{}", std::process::id()));
+        let dir = base.join("Some App");
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        let real = real_path(&d);
+        assert!(real.as_deref().is_some_and(|r| r.ends_with(r"\Some App") && !r.starts_with(r"\\?\")), "{real:?}");
+        assert_eq!(real_path(&format!(r"{d}\..\Some App\.")), real);
+        assert_eq!(real_path(&d.replace('\\', "/")), real);
+        assert_eq!(real_path(&format!(r"{d}\missing")), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Thư mục cài đặt chứa (hoặc trùng) thư mục cài của app khác thì không cho tích.
+    #[test]
+    fn install_folder_holding_another_app() {
+        let id = |name: &str, location: &str| Ident { id: name.into(), name: name.into(), location: location.into(), ..Default::default() };
+        let owners = Owners::new(vec![id("Steam", r"D:\Steam"), id("Game", "D:/Steam/steamapps/common/Game"), id("Twin", r"E:\Tools\Twin\")]);
+        assert_eq!(installed_inside(&owners, r"D:\Steam", "Steam"), Some("Game"));
+        assert_eq!(installed_inside(&owners, r"D:\Steam\steamapps\common\Game", "Game"), None);
+        assert_eq!(installed_inside(&owners, r"E:\Tools\Twin", "Other"), Some("Twin"));
+        assert_eq!(installed_inside(&owners, r"D:\Steamy", "Other"), None);
     }
 
     /// Chạy thật trên máy này (chỉ đọc): thư mục liên quan của vài app + phần còn sót.
@@ -846,5 +1246,153 @@ mod timing {
         let t = Instant::now();
         let _ = related(&ids[0]).unwrap();
         println!("related #0 lần 2 (đo đã nhớ): {} ms", t.elapsed().as_millis());
+    }
+}
+
+#[cfg(test)]
+mod rules {
+    use super::*;
+
+    const R: &str = r"C:\Users\A\AppData\Roaming";
+
+    fn app(id: &str, name: &str, publisher: &str, location: &str) -> Ident {
+        Ident { id: id.into(), name: name.into(), publisher: publisher.into(), location: location.into(), guessed: Some(false), ..Default::default() }
+    }
+
+    /// (đường dẫn, tích sẵn, app khác cũng dùng)
+    fn find(id: &Ident, except: Option<&str>, installed: &[Ident], folders: &[(&'static str, &str)]) -> Vec<(String, bool, Option<String>)> {
+        let ents: Vec<Entry> = folders.iter().map(|(area, p)| Entry { area, path: p.to_string(), norm: norm(p.rsplit('\\').next().unwrap()) }).collect();
+        let (mut out, mut buf) = (Vec::new(), vec![0u64; du::BUF_U64]);
+        find_for(id, except, &keys(id), &ents, &Owners::new(installed.to_vec()), &mut buf, &mut out);
+        out.into_iter().map(|f| (f.path, f.sure, f.shared)).collect()
+    }
+
+    #[test]
+    fn installed_apps_keep_their_folders() {
+        let dir = format!(r"{R}\discord");
+        let e = [("AppData\\Roaming", dir.as_str())];
+        let a = app("w|u|Discord", "Discord", "Discord Inc.", r"C:\Users\A\AppData\Local\Discord");
+        // đã gỡ thật, không còn ai
+        assert_eq!(find(&a, None, &[], &e), [(dir.clone(), true, None)]);
+        // cài lại: app trong lịch sử trùng tên với app đang cài -> app đang cài là chủ
+        assert_eq!(find(&a, None, std::slice::from_ref(&a), &e), [(dir.clone(), false, Some("Discord".into()))]);
+        // chính app đang gỡ thì không tính là chủ khác…
+        assert_eq!(find(&a, Some(&a.id), std::slice::from_ref(&a), &e), [(dir.clone(), true, None)]);
+        // …nhưng app khác cùng tên thì có
+        let b = app("w|m64|Discord", "Discord", "Someone Else", r"D:\Other\Discord");
+        assert_eq!(find(&a, Some(&a.id), &[a.clone(), b], &e), [(dir, false, Some("Discord".into()))]);
+    }
+
+    #[test]
+    fn only_exact_names_in_appdata_are_ticked() {
+        let a = app("w|m64|LD", "LDPlayer 9", "XUANZHI", r"C:\LDPlayer\LDPlayer9");
+        let (exact, near, program) = (format!(r"{R}\LDPlayer9"), format!(r"{R}\LDPlayer12"), r"C:\Program Files\LDPlayer9".to_owned());
+        let r = find(&a, None, &[], &[("AppData\\Roaming", &exact), ("AppData\\Roaming", &near), ("Program Files", &program)]);
+        assert_eq!(r, [(exact, true, None), (near, false, None), (program, false, None)]);
+    }
+
+    #[test]
+    fn store_and_web_apps() {
+        let s = app("s|Spotify.Spotify_1.2.3.0_x64__zpdnekdrzrea0", "Spotify", "Spotify AB", r"C:\Program Files\WindowsApps\Spotify.Spotify_1.2.3.0_x64__zpdnekdrzrea0");
+        let (mine, other) = (format!(r"{R}\Spotify"), r"C:\Program Files\Spotify".to_owned());
+        assert_eq!(find(&s, None, &[], &[("AppData\\Roaming", &mine), ("Program Files", &other)]), [(mine.clone(), true, None)]);
+        // lịch sử của bản cũ: không có id, nhận ra qua thư mục cài
+        let old = Ident { id: String::new(), ..s.clone() };
+        assert!(old.store() && old.family() == s.family() && s.family().as_deref() == Some("spotify.spotify_zpdnekdrzrea0"));
+        // trang web cài qua trình duyệt: không tìm theo tên, không nhận thư mục của ai
+        let web = Ident::of(&App { id: "w|u|x".into(), name: "Spotify".into(), location: r"C:\Program Files\Google\Chrome\Application".into(), command: r#""C:\x\chrome.exe" --profile-directory=Default --uninstall-app-id=abc"#.into(), ..Default::default() });
+        assert!(web.web && web.location.is_empty());
+        assert!(find(&web, None, &[], &[("AppData\\Roaming", &mine)]).is_empty());
+        assert_eq!(find(&s, None, &[web], &[("AppData\\Roaming", &mine)]), [(mine, true, None)]);
+    }
+
+    #[test]
+    fn publisher_folder_needs_no_other_app() {
+        let a = app("w|m64|A", "First Tool", "Contoso Ltd", r"C:\Program Files\First");
+        let b = app("w|m64|B", "Second Tool", "Contoso Ltd", r"C:\Program Files\Second");
+        let dir = format!(r"{R}\Contoso");
+        let e = [("AppData\\Roaming", dir.as_str())];
+        assert_eq!(find(&a, None, &[], &e), [(dir.clone(), false, None)]);
+        assert_eq!(find(&a, Some(&a.id), std::slice::from_ref(&a), &e), [(dir.clone(), false, None)]);
+        // còn app khác của họ: không lấy cả thư mục (chỉ xem từng thư mục con)
+        assert!(find(&a, None, std::slice::from_ref(&b), &e).is_empty());
+        assert!(find(&a, Some(&a.id), &[a.clone(), b], &e).is_empty());
+    }
+
+    #[test]
+    fn history_of_removed_apps() {
+        let seen = |v: &[&Ident]| v.iter().map(|i| (i.id.clone(), (*i).clone())).collect::<Seen>();
+        let names = |h: &Option<Vec<Ident>>| h.iter().flatten().map(|i| i.name.clone()).collect::<Vec<_>>();
+        let a = app("w|m64|A", "Tool A", "Contoso", "");
+        let py = app("w|u|{1}", "Python 3.11.2 (64-bit)", "Python Software Foundation", "");
+        let py2 = app("w|u|{2}", "Python 3.12.1 (64-bit)", "Python Software Foundation", "");
+        let st = app("s|Foo.Bar_1.0.0.0_x64__8wekyb3d8bbwe", "Bar", "Foo", "");
+        let st2 = app("s|Foo.Bar_2.0.0.0_x64__8wekyb3d8bbwe", "Bar (new)", "Foo", "");
+        let web = Ident { web: true, ..app("w|u|web", "Some Site", "", "") };
+
+        // cập nhật (khoá đổi theo phiên bản, đổi tên app Store), app web biến mất: không phải gỡ
+        let (now, h) = update_history(seen(&[&a, &py, &st, &web]), vec![], vec![a.clone(), py2.clone(), st2.clone()], &[], 5);
+        assert!(h.is_none() && now.len() == 3);
+        // gỡ thật
+        let (now, h) = update_history(now, vec![], vec![a.clone(), st2.clone()], &[], 7);
+        assert_eq!(names(&h), [py2.name.as_str()]);
+        assert_eq!(h.as_ref().unwrap()[0].removed_at, 7);
+        assert_eq!(now.len(), 2);
+        // không đọc được kho Store: app Store vẫn được nhớ, chưa tính là gỡ
+        let (now, none) = update_history(now, vec![], vec![a.clone()], &["s|".into()], 8);
+        assert!(none.is_none() && now.contains_key(&st2.id));
+        // không đọc được một khoá Uninstall
+        let (now, none) = update_history(now, vec![], vec![st2.clone()], &["w|m64|".into()], 9);
+        assert!(none.is_none() && now.contains_key(&a.id));
+        // đọc lại được mà vẫn không có -> gỡ; app đã cài lại (tên hoặc family) rời lịch sử
+        let (_, h) = update_history(now, vec![py.clone(), st.clone()], vec![py.clone(), st2], &[], 10);
+        assert_eq!(names(&h), [a.name]);
+        // tệp đã nhớ của bản cũ: id chỉ nằm ở khoá
+        let (_, h) = update_history(HashMap::from([(py.id.clone(), Ident { id: String::new(), ..py.clone() })]), vec![], vec![], &[], 11);
+        assert_eq!(h.unwrap()[0].id, py.id);
+    }
+
+    #[test]
+    fn recheck_before_deleting() {
+        let pick = |path: &str, owner: &str, shared: Option<&str>| Pick { path: path.into(), owner: owner.into(), shared: shared.map(str::to_owned) };
+        let dir = format!(r"{R}\discord");
+        let a = app("w|u|Discord", "Discord", "Discord Inc.", r"D:\Discord");
+        let none = Owners::new(vec![]);
+        assert_eq!(used_now(&pick(&dir, "Discord", None), &none), None);
+        // vừa cài lại
+        let live = Owners::new(vec![a.clone()]);
+        assert_eq!(used_now(&pick(&dir, "Discord", None), &live), Some("Discord"));
+        assert_eq!(used_now(&pick(r"D:\Discord", "Discord", None), &live), Some("Discord"));
+        // mục ẩn còn lại của chính app vừa gỡ
+        let hidden = Owners::new(vec![Ident { id: String::new(), ..a.clone() }]);
+        assert_eq!(used_now(&pick(&dir, "Discord", None), &hidden), None);
+        // dòng đã ghi rõ dùng chung với app này; app khác cài bên trong thì vẫn chặn
+        let other = app("w|m64|P", "Discord PTB", "Discord Inc.", r"D:\Discord\ptb");
+        assert_eq!(used_now(&pick(&dir, "X", Some("Discord")), &live), None);
+        assert_eq!(used_now(&pick(r"D:\Discord", "X", Some("Discord")), &Owners::new(vec![a, other])), Some("Discord PTB"));
+    }
+
+    #[test]
+    fn dedup_keeps_report_only_rows() {
+        let row = |path: &str, kind: &'static str, sure: bool| Found { path: path.into(), kind, sure, ..Default::default() };
+        let mut v = vec![row(r"C:\a\B", "folder", true), row(r"C:\A\b", "info", false), row(r"C:\x", "folder", true), row(r"C:\x\in", "info", false), row(r"C:\y", "folder", false), row(r"C:\Y", "folder", true), row(r"C:\y\sub", "folder", true)];
+        dedup(&mut v);
+        let r: Vec<_> = v.iter().map(|f| (f.path.as_str(), f.kind, f.sure)).collect();
+        assert_eq!(r, [(r"C:\A\b", "info", false), (r"C:\x", "folder", false), (r"C:\x\in", "info", false), (r"C:\Y", "folder", true)]);
+    }
+
+    /// Thư mục cài khai là thư mục chung không biến cả thư mục đó thành của app.
+    #[test]
+    fn wide_install_folder_owns_nothing_inside() {
+        let la = env("LOCALAPPDATA");
+        let o = Owners::new(vec![app("w|u|W", "Wide", "", &la), app("w|u|N", "Narrow", "", &format!(r"{la}\Narrow"))]);
+        assert_eq!(o.owner(&format!(r"{la}\Foo"), "foo", None), None);
+        assert_eq!(o.owner(&format!(r"{la}\Narrow\data"), "data", None), Some("Narrow"));
+    }
+
+    #[test]
+    fn windows_owner_is_recognised() {
+        assert!(windows_owned(&format!(r"{}\System32", env("SystemRoot"))));
+        assert!(!windows_owned(&std::env::temp_dir().to_string_lossy()));
     }
 }

@@ -6,6 +6,7 @@ pub mod leftovers;
 pub mod agent_pipe;
 pub mod agent_tools;
 pub mod cleanup;
+pub mod crash;
 pub mod gpu;
 pub mod i18n;
 pub mod icons;

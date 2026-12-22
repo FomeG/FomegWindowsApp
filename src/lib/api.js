@@ -141,9 +141,12 @@ export const appsUninstallStop = () => call('apps_uninstall_stop');
 export const appsOpen = (id, what) => call('apps_open', { id, what });
 /** Thư mục cài đặt + thư mục liên quan (đã đo): [Found] */
 export const appsRelated = (id) => call('apps_related', { id });
-/** Phần còn sót: { items: [Found], took_ms, removed_known, windowsapps_error }.
+/** Phần còn sót: { items: [Found], took_ms, removed_known, windowsapps_error, incomplete }.
  *  Found = { path, package, kind: 'folder'|'package'|'info', area, owner, reason, sure, shared, bytes, files, newest, partial } */
 export const leftoversScan = () => call('leftovers_scan');
+/** Dọn thư mục đã chọn: [{ path, owner, shared }] như trên màn hình (backend đọc lại danh sách app trước khi xoá).
+ *  Trả từng mục như duDeletePaths. */
+export const leftoversDelete = (items, permanent) => call('leftovers_delete', { items, permanent });
 export const leftoversRemovePackages = (names) => call('leftovers_remove_packages', { names });
 export const leftoversForget = (name) => call('leftovers_forget', { name });
 

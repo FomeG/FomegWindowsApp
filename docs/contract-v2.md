@@ -211,14 +211,21 @@ Files are NOT kept in the tree: `du_files` lists one folder's files on demand (t
 | `du_children` | `scan, ids[], sort: size\|alloc\|files\|dirs\|name\|mtime, desc, limit` | `[{ node: Node, path, children: Node[] (top-k by sort), more }]` |
 | `du_files` | `path, limit` | `{ total, items: [{ name, size, alloc, mtime }] }` largest first |
 | `du_cancel` / `du_close` | – | stop / stop and free the tree |
-| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`: `done` = nothing was aborted; `error` = Windows' message (the deletion may be partial); `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses drive roots / Windows / Program Files / ProgramData / Users / the profile root |
+| `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`: `done` = nothing was aborted; `error` = Windows' message (the deletion may be partial); `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses every path `delete_blocked` blocks |
 | `du_exists` | `path` | bool (after a native-menu command) |
 | `du_open` | `path, is_dir` | folder → opens it in Explorer; file → Explorer with the file selected |
-| `du_menu` | `path, is_dir, shift` | the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
-| `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked? }]`; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, protected) |
-| `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item on failure; refuses relative and protected paths; the current scan tree is synced (see "Tree sync") |
+| `du_menu` | `path, is_dir, shift` | error while the app is elevated (menu commands run with the app's rights and any program can add one), and the page opens its own menu. Otherwise the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed, also "Delete" / "Cut" on paths `delete_blocked` blocks). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
+| `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn? }]`; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder): the review popup shows it and does not pre-tick the row |
+| `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item on failure; refuses relative paths and those `delete_blocked` blocks; the current scan tree is synced (see "Tree sync") |
 | `du_sync_paths` | `paths[]` (first 20 used) | `{ inexact: string[] }`. Called after an operation outside the app that changed the disk (Windows context menu delete / cut / paste). Applies the same tree-sync rules as `du_delete` (no sizes taken beforehand, so the item kind is read from the disk, or from the tree if it is gone). Does not rescan the drive |
 | `du_pick_folder` | – | folder path from the Windows folder picker, or `null` |
+
+**Delete guard (`du::delete_blocked`).** One check for every delete command and for the native menu. It judges the normalized spelling (`/`, `.`, `..`,
+trailing dots, `\\?\`) and the real name on disk (8.3 names, links in a parent folder); a link itself may be deleted. Blocked: drive roots and boot
+files, share roots and admin shares (`X$`), names with `*` / `?`, everything inside Windows except `Temp`, `SoftwareDistribution\Download`, the Delivery
+Optimization cache, `Minidump`, `LiveKernelReports`, `Logs` and `MEMORY.DMP`; the containers Program Files, Common Files, ProgramData,
+ProgramData\Microsoft, Users, every profile and its AppData / Documents / Desktop… folders themselves (their contents stay deletable); WindowsApps
+and Package Cache with their contents. A path on the system drive whose real name can't be read is blocked.
 
 **Tree sync after delete (`du_delete`, `du_delete_paths`, `du_sync_paths`).** The backend updates the current scan tree itself, right after
 Windows finishes, so the UI only refreshes its view and never rescans. `du_delete` and `du_delete_paths` take each item's size
@@ -327,14 +334,28 @@ Related folders and leftovers (`core/leftovers.rs`):
 
 ```
 apps_related({ id }) -> [Found]           // install folder first, then related folders, measured (≤ 5 s)
-leftovers_scan() -> { items: [Found], took_ms, removed_known, windowsapps_error: string|null }
+leftovers_scan() -> { items: [Found], took_ms, removed_known, windowsapps_error: string|null,
+                      incomplete /* part of the Uninstall registry could not be read: nothing is pre-checked */ }
 Found = { path, package: string|null, kind: 'folder'|'package'|'info', area, owner, reason, sure /* pre-check */,
           shared: string|null /* another installed app also matches */, bytes, files, newest, partial }
+leftovers_delete({ items: [{ path, owner, shared }], permanent }) -> [{ path, ok, error?, inexact? }]   // like du_delete_paths
 leftovers_remove_packages({ names }) -> [{ name, ok, error }]   // only packages NOT installed for this user; removed for all users
 leftovers_forget({ name }) -> ()          // drop a removed app from the history
 ```
 
-Folders are deleted with `du_delete_paths(paths, false)` (Recycle Bin). Uninstalling from the Apps page opens the shared
+An install folder declared in the registry (or guessed) that is a shared folder (drive roots, anything in `%SystemRoot%`,
+AppData / Programs / profile roots, Program Files / ProgramData / Users on any drive, Local / Roaming / LocalLow, OneDrive, Temp /
+Installer / Package Cache / Common Files, or names such as Documents, Desktop, Downloads, AppData; judged on both the spelling and
+the real path, so `/`, `.`/`..` and 8.3 names don't slip through) comes as `kind: 'info'` with a reason and can never be ticked
+(`leftovers::install_shared`); `leftovers_scan` never lists such a remembered install folder. An install folder that contains (or
+is) another installed app's install folder is also `kind: 'info'`, with that app in `shared`.
+
+Folders are deleted with `leftovers_delete(items, permanent)`: each item is the row as shown (`owner`, `shared`), `permanent` is
+`false` (Recycle Bin). The backend first re-reads the app list and refuses a folder that an installed app uses now and the row did not
+name (the app was installed again while the popup was open, another app lives inside it), and refuses everything when a part of the
+list that was readable when the rows were shown is not readable now. The rest goes through `du_delete_paths`' code and guard.
+`sure` needs an exact name match inside AppData and no other owner; folders protected by the delete guard or owned by
+TrustedInstaller are `kind: 'info'`. Uninstalling from the Apps page opens the shared
 `ActionReview` popup with kind `go_cai`; checked folders are deleted only after `app_uninstall.removed` is true.
 
 The backend re-reads every entry by `id`; the UI never sends paths or commands to run. AI: the `installed_apps` tool
@@ -369,7 +390,7 @@ icon?: string }`.
   the app is not elevated. The UI hides `cache` items under 5 MB once measured.
 - `cleanup_apply` accepts only ids of the LATEST scan (≤ 30 min old) and never paths. It permanently deletes everything
   inside each path (the path itself is kept). Files that are open elsewhere, links (junction/symlink, never followed or
-  removed), files without access, and (with `keepRecent`) files changed in the last 24 h are skipped silently and counted
+  removed), files without access, and (with `keepRecent`) files changed or created in the last 24 h are skipped silently and counted
   in `skipped` / `kept_recent`. `skipped_bytes` = size of the files that could not be deleted (in use, no access; not
   folders or links), `skipped_recent_bytes` = the part of it changed in the last 24 h, counted against the same time mark as
   the re-measure. Both are 0 when nothing was skipped; the UI (`cleanup.svelte.js`) uses them to show the part of an item that is kept, instead of a misleading 0 B.

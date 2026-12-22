@@ -54,6 +54,9 @@ startup.scan.err_tasks:
 startup.scan.err_services:
   vi: 'Lỗi khi quét dịch vụ.'
   en: 'Error while scanning services.'
+startup.scan.warn_values:
+  vi: 'Registry: %{n} giá trị không đọc được (tên hoặc dữ liệu hỏng) nên không hiện trong danh sách.'
+  en: 'Registry: %{n} values could not be read (broken name or data), so they are not listed.'
 startup.scan.warn_services:
   vi: 'Dịch vụ: %{e}'
   en: 'Services: %{e}'
