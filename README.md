@@ -349,6 +349,7 @@ Số đo trên máy thử:
 | `%LOCALAPPDATA%\fomeg-windows-app\pubcache.json` | Cache nhà phát hành, giúp mở app nhanh |
 | `%LOCALAPPDATA%\fomeg-windows-app\env_history.dat` | 100 thay đổi biến môi trường gần nhất kèm giá trị cũ, để Hoàn tác; mã hoá bằng DPAPI, xoá được bằng nút "Xoá lịch sử" ở trang Biến môi trường |
 | `%LOCALAPPDATA%\fomeg-windows-app\changes.json` | 100 lần gần nhất app bật / tắt mục khởi động hoặc đổi kiểu khởi động của dịch vụ (tên mục, trạng thái trước và sau), để Hoàn tác; xoá được bằng nút "Xoá lịch sử" ở trang Khởi động / Dịch vụ |
+| `%LOCALAPPDATA%\fomeg-windows-app\removed_entries\` | Bản sao `.reg` của những dòng bạn đã bỏ khỏi danh sách ứng dụng (khi trình gỡ không còn); mở tệp để khôi phục |
 | `%LOCALAPPDATA%\fomeg-windows-app\apps_seen.json`, `apps_removed.json` | Ứng dụng đã thấy / đã gỡ, để tìm phần còn sót |
 | `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` | Máy chủ MCP do app tự giải nén |
 | `%LOCALAPPDATA%\com.fomeg.windows-app` | Dữ liệu WebView2: chủ đề, ngôn ngữ, tuỳ chọn giao diện |

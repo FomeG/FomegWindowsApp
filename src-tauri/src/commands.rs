@@ -251,6 +251,21 @@ pub async fn apps_modify(id: String) -> Result<(), String> {
     .await?
 }
 
+/// Bỏ khỏi danh sách một ứng dụng mà trình gỡ không còn (`App.broken` = "gone"). Trả lại tên và tệp .reg đã sao lưu.
+#[tauri::command]
+pub async fn apps_remove_entry(id: String) -> Result<crate::core::app_entry::Removed, String> {
+    blocking(move || {
+        let name = apps::cached(&id).map_or_else(|| id.clone(), |a| a.name);
+        let r = crate::core::app_entry::remove(&id);
+        util::log_line(&match &r {
+            Ok(x) => format!("[Ứng dụng] Bỏ khỏi danh sách: {name} ({id}), bản sao: {}", x.backup),
+            Err(e) => format!("[Ứng dụng] Không bỏ được {name} khỏi danh sách: {}", plain(e)),
+        });
+        r
+    })
+    .await?
+}
+
 /// Câu lỗi để ghi log: bỏ ký tự ẩn đánh dấu "cần quyền Admin" (errors.need_admin).
 fn plain(e: &str) -> &str {
     e.trim_start_matches('\u{2063}')

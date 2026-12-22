@@ -215,6 +215,7 @@ function mk(o) {
     per_user: !!o.per_user,
     shared: o.shared ?? 0,
     network: /^\\\\/.test(o.file_path ?? ''),
+    missing: !!o.missing || ['Logitech Download Assistant', 'EpicGamesLauncher'].includes(o.name),
     untracked: o.kind !== 'Svc' && o.kind !== 'Service' && o.kind !== 'Packaged' && !/\\(?!(cmd|powershell|pwsh|rundll32|wscript|cscript|explorer|msiexec)\.exe$)[^\\]+$/i.test(o.file_path ?? ''),
     _mb: o._mb,
     _group: o._group,
@@ -827,14 +828,14 @@ export function createMockBackend() {
   const app = (id, name, publisher, version, ago, est, location, o = {}) => ({
     id, kind: 'win32', name, publisher, version, installed: day(ago), est_bytes: est, location, location_guessed: false,
     location_gone: false, usage_known: true,
-    icon: location ? `${location}\\${name.split(' ')[0]}.exe` : '', scope: 'machine', arch: '64-bit', can_uninstall: true, can_modify: false,
+    icon: location ? `${location}\\${name.split(' ')[0]}.exe` : '', scope: 'machine', arch: '64-bit', can_uninstall: true, broken: '', can_modify: false,
     msi: false, system: false, key: `HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${id.split('|')[2]}`,
     command: `"${location}\\uninstall.exe"`, url: '', ...o,
   });
   const store = (full, name, publisher, ago, location) => ({
     id: `s|${full}`, kind: 'store', name, publisher, version: full.split('_')[1], installed: day(ago), est_bytes: 0, location, location_guessed: false,
     location_gone: false, usage_known: true,
-    icon: `${location}\\Assets\\StoreLogo.scale-100.png`, scope: 'user', arch: '', can_uninstall: true, can_modify: false, msi: false, system: false,
+    icon: `${location}\\Assets\\StoreLogo.scale-100.png`, scope: 'user', arch: '', can_uninstall: true, broken: '', can_modify: false, msi: false, system: false,
     key: full, command: `Remove-AppxPackage ${full}`, url: '',
   });
   let appList = [
@@ -850,7 +851,8 @@ export function createMockBackend() {
     // game trong thư mục Steam (tổng chỉ tính thư mục Steam một lần), app web của trình duyệt (không có thư mục), thư mục khai không còn
     app('w|m64|Steam App 730', 'Counter-Strike 2', 'Valve', '', 80, 0, `${PF86}\\Steam\\steamapps\\common\\Counter-Strike Global Offensive`, { command: `"${PF86}\\Steam\\steam.exe" steam://uninstall/730`, icon: `${PF86}\\Steam\\steam\\games\\cs2.ico` }),
     app('w|u|YouTube', 'YouTube', 'Google\\Chrome', '1.0', 200, 0, '', { scope: 'user', arch: '', usage_known: false, command: `"${PF}\\Google\\Chrome\\Application\\chrome.exe" --profile-directory=Default --uninstall-app-id=agimnkijcaahngcdmfeangaknmldooml` }),
-    app('w|m32|Half Life', 'Half Life 1.1', 'Vnpanda.com', '1.1', 900, 575 * MB, `${PF86}\\Vnpanda.com\\Half Life`, { arch: '32-bit', location_gone: true, usage_known: false, icon: '' }),
+    app('w|m32|Half Life', 'Half Life 1.1', 'Vnpanda.com', '1.1', 900, 575 * MB, `${PF86}\\Vnpanda.com\\Half Life`, { arch: '32-bit', location_gone: true, usage_known: false, icon: '', broken: 'gone' }),
+    app('w|m32|{9dff3540}', 'Microsoft Visual C++ 2013 Redistributable (x86) - 12.0.40664', 'Microsoft Corporation', '12.0.40664.0', 600, 17 * MB, '', { arch: '32-bit', usage_known: false, broken: 'setup', command: '"C:\\ProgramData\\Package Cache\\{9dff3540}\\vcredist_x86.exe"  /uninstall' }),
     app('w|m64|NVIDIA App', 'NVIDIA App', 'NVIDIA Corporation', '11.0.1.189', 30, 0, `${PF}\\NVIDIA Corporation\\NVIDIA App`, { can_uninstall: false }),
     store('Microsoft.WindowsCalculator_11.2411.1.0_x64__8wekyb3d8bbwe', 'Máy tính', 'Microsoft Corporation', 150, `${PF}\\WindowsApps\\Microsoft.WindowsCalculator_11.2411.1.0_x64__8wekyb3d8bbwe`),
     store('Microsoft.GamingApp_2411.1001.4.0_x64__8wekyb3d8bbwe', 'Xbox', 'Microsoft Corporation', 20, `${PF}\\WindowsApps\\Microsoft.GamingApp_2411.1001.4.0_x64__8wekyb3d8bbwe`),
@@ -895,6 +897,14 @@ export function createMockBackend() {
     return a.name;
   };
   handlers.apps_modify = async ({ id }) => { console.info('[mock] modify', id); };
+  handlers.apps_remove_entry = async ({ id }) => {
+    await sleep(150);
+    const a = appList.find((x) => x.id === id);
+    if (a?.broken !== 'gone') throw 'Trình gỡ của ứng dụng này vẫn còn (hoặc không kiểm tra được), nên không bỏ khỏi danh sách. Hãy bấm Làm mới rồi gỡ như thường.';
+    if (!settings.is_admin && a.scope === 'machine') throw needAdmin();
+    appList = appList.filter((x) => x.id !== id);
+    return { name: a.name, backup: `C:\\Users\\An\\AppData\\Local\\fomeg-windows-app\\removed_entries\\20261223-101500123 ${a.name.replace(/\W/g, '_')}.reg` };
+  };
   handlers.apps_uninstall_stop = async () => { console.info('[mock] uninstall stop'); };
   handlers.apps_open = async ({ id, what }) => { console.info('[mock] open', what, id); };
   const R = 'C:\\Users\\An\\AppData\\Roaming', LA = 'C:\\Users\\An\\AppData\\Local';

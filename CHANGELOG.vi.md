@@ -24,6 +24,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Bảng đọc được bằng trình đọc màn hình.** Bấm phím mũi tên thì hàng đang trỏ được báo cho trình đọc màn hình, và app cũng báo khi trợ lý trả lời xong. Shift+F10 mở menu chuột phải của hàng, ở các bảng có menu này.
 - **Xem giấy phép của phần mềm nguồn mở có trong app.** Cài đặt → Thông tin → Phần mềm nguồn mở liệt kê mọi thư viện app dùng, kèm phiên bản, địa chỉ mã nguồn và nguyên văn giấy phép.
 - **Xem lại và hoàn tác thay đổi ở Khởi động và Dịch vụ.** Khung tổng quan bên phải có mục Thay đổi gần đây: 100 lần gần nhất bạn bật / tắt hoặc đổi kiểu khởi động, kèm nút Hoàn tác. Đổi nhiều mục một lúc thì hoàn tác được cả nhóm, dịch vụ trở lại đúng kiểu cũ (kể cả Tự động (trễ)). Trợ lý AI cũng xem được danh sách này khi bạn hỏi vừa tắt gì.
+- **Biết mục khởi động nào đã mất tệp chạy.** Ở trang Khởi động và Dịch vụ, mục trỏ tới tệp không còn trên máy có nhãn "Mất tệp", và trang Khởi động có thêm thẻ "Mất tệp" để lọc ra tắt một lượt. Ổ mạng và ổ đang tháo ra không bị tính.
+- **Bỏ ứng dụng chết khỏi danh sách.** Trang Ứng dụng có thẻ "Mất trình gỡ" cho những ứng dụng không gỡ được nữa. Nếu trình gỡ đã bị xoá tay, nút "Bỏ khỏi danh sách" xoá dòng đó khỏi danh sách của Windows, không đụng tệp nào và lưu một bản sao .reg để khôi phục. Nếu là gói như Visual C++ thiếu bản cài lưu sẵn, app chỉ cách tải lại đúng bản đó để gỡ.
 
 ### Thay đổi
 

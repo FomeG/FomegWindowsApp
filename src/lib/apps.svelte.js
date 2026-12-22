@@ -217,7 +217,25 @@ class Apps {
       toasts.error(t('apps.toast.waiting_uninstaller', { name: cur }), [t('apps.toast.waiting_uninstaller_hint')]);
       return;
     }
+    if (a.broken === 'gone') return void this.#removeEntry(a);
+    if (a.broken === 'setup') return void toasts.warn(t('apps.toast.cant_uninstall_here', { name: a.name }), [t('apps.insp.setup_note')]);
     ai.review = { kind: 'go_cai', app: a, items: [{ key: a.id, label: t('apps.related.searching_label'), reason: '', app: a }] };
+  }
+
+  /** Trình gỡ không còn: chỉ bỏ dòng này khỏi danh sách của Windows (backend kiểm tra lại, lưu bản sao .reg rồi mới xoá). */
+  async #removeEntry(a) {
+    if (!(await store.confirm({ title: t('apps.entry.title', { name: a.name }), message: t('apps.entry.ask'), okLabel: t('apps.act.remove_entry'), danger: true }))) return;
+    try {
+      const r = await api.appsRemoveEntry(a.id);
+      this.list = this.list.filter((x) => x.id !== a.id);
+      this.related.delete(a.id);
+      this.sizeV++;
+      this.leftStale = true; // thư mục còn lại của nó giờ có thể hiện ở tab "Còn sót lại"
+      toasts.success(t('apps.entry.done', { name: a.name }), [t('apps.entry.backup', { path: r.backup }), t('apps.toast.see_leftovers')]);
+    } catch (e) {
+      toasts.error(t('apps.entry.failed', { name: a.name }), [errText(e)]);
+    }
+    this.load({ quiet: true });
   }
 
   /** Chạy trình gỡ; `folders` được dọn khi gỡ xong thật – vào Thùng rác, hoặc vĩnh viễn nếu `permanent` (chọn trong popup

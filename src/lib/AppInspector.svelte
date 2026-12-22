@@ -67,8 +67,8 @@
       <span>{fmtDay(app.installed)}</span>
     {/snippet}
     {#snippet actions()}
-      <button type="button" class="btn sm danger" onclick={() => apps.uninstall(app)} disabled={!app.can_uninstall || !!apps.removing} title={app.can_uninstall ? t('apps.insp.uninstall_tip') : t('apps.insp.no_uninstall_tip')}>
-        {#if removing}<span class="spin sm" aria-hidden="true"></span> {t('apps.act.uninstalling')}{:else}<Glyph name="delete" size={12} /> {t('apps.act.uninstall')}{/if}
+      <button type="button" class="btn sm danger" onclick={() => apps.uninstall(app)} disabled={!app.can_uninstall || !!apps.removing || app.broken === 'setup'} title={app.broken === 'gone' ? t('apps.insp.broken_note') : app.broken ? t('apps.insp.setup_note') : app.can_uninstall ? t('apps.insp.uninstall_tip') : t('apps.insp.no_uninstall_tip')}>
+        {#if removing}<span class="spin sm" aria-hidden="true"></span> {t('apps.act.uninstalling')}{:else if app.broken === 'gone'}<Glyph name="delete" size={12} /> {t('apps.act.remove_entry')}{:else}<Glyph name="delete" size={12} /> {t('apps.act.uninstall')}{/if}
       </button>
       {#if app.can_modify}<button type="button" class="btn sm" onclick={() => apps.modify(app)}><Glyph name="edit" size={12} /> {t('apps.act.modify')}</button>{/if}
       <span class="insp-act-break"></span>
@@ -103,17 +103,14 @@
             <span class="mono muted small">{f.partial ? '≥ ' : ''}{fmtBytes(f.bytes)}</span>
           </button>
         {/each}
-        {#if app.kind !== 'store'}<div class="res-sub faint">{t('apps.insp.related_hint')}</div>{/if}
+        {#if app.kind !== 'store' && !app.broken}<div class="res-sub faint">{t('apps.insp.related_hint')}</div>{/if}
       {/if}
     </section>
 
-    <p class="small">
-      {#if app.kind === 'store'}
-        {t('apps.insp.store_note')}
-      {:else}
-        {t('apps.insp.win32_note')}
-      {/if}
-    </p>
+    {#if app.broken}<p class="note warn"><Glyph name="warning" size={13} /> {t(app.broken === 'gone' ? 'apps.insp.broken_note' : 'apps.insp.setup_note')}</p>{/if}
+    {#if app.broken !== 'setup'}
+      <p class="small">{t(app.broken ? 'apps.insp.broken_hint' : app.kind === 'store' ? 'apps.insp.store_note' : 'apps.insp.win32_note')}</p>
+    {/if}
     {#if !app.can_uninstall}<p class="note warn"><Glyph name="lock" size={13} /> {t('apps.insp.blocked_note')}</p>{/if}
     {#if app.location_gone}<p class="note"><Glyph name="info" size={13} /> {t('apps.insp.gone_note')}</p>{/if}
     {#if app.location_guessed}<p class="note"><Glyph name="info" size={13} /> {t('apps.insp.guessed_note')}</p>{/if}

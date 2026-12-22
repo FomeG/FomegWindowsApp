@@ -3,6 +3,12 @@ _version: 2
 apps.err.gone:
   vi: 'Không tìm thấy ứng dụng này nữa.'
   en: 'This app can no longer be found.'
+apps.err.not_broken:
+  vi: 'Trình gỡ của ứng dụng này vẫn còn (hoặc không kiểm tra được), nên không bỏ khỏi danh sách. Hãy bấm Làm mới rồi gỡ như thường.'
+  en: 'The uninstaller of this app is still there (or could not be checked), so the entry stays. Refresh the list, then uninstall as usual.'
+apps.err.entry_backup:
+  vi: 'Chưa xoá gì: không ghi được bản sao lưu của dòng này (%{e}).'
+  en: 'Nothing was deleted: a backup of this entry could not be written (%{e}).'
 apps.err.gone_maybe_removed:
   vi: 'Không tìm thấy ứng dụng này nữa (có thể đã được gỡ).'
   en: 'This app can no longer be found (it may have been uninstalled).'

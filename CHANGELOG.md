@@ -24,6 +24,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Tables work with screen readers.** The current row is reported to the screen reader as you press the arrow keys, and the app also says when the assistant has answered. Shift+F10 opens the row’s right-click menu, in tables that have one.
 - **See the licences of the open-source software inside the app.** Settings → About → Open-source software lists every library the app uses, with its version, source address and full licence text.
 - **Review and undo changes on Startup and Services.** The overview pane on the right has Recent changes: the last 100 times you switched something on or off or changed a start type, each with an Undo button. A bulk change is undone as a group, and services return to their exact earlier type (including Automatic (Delayed)). The AI assistant can read this list when you ask what you turned off.
+- **See which startup entries lost their program.** On the Startup and Services pages, entries that point to a file no longer on this PC are labelled "File missing", and the Startup page has a "File missing" tab so you can turn them off together. Network drives and unplugged drives are not counted.
+- **Remove dead apps from the list.** The Apps page has a "No uninstaller" tab for apps that can no longer be uninstalled. If the uninstaller was deleted by hand, "Remove from list" deletes that line from the Windows app list, touches no files and keeps a .reg copy to restore it. For packages such as Visual C++ whose saved setup file is missing, the app explains how to download that version again to uninstall it.
 
 ### Changed
 

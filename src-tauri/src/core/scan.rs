@@ -5,7 +5,7 @@ use crate::tr;
 
 use super::crash::caught;
 use super::services::{self, SvcInfo};
-use super::util::{cached_ms_paths, cached_publisher, exe_path, is_ms_publisher, on_network, publisher, saved_network_drives};
+use super::util::{cached_ms_paths, cached_publisher, exe_path, file_missing, is_ms_publisher, on_network, program_missing, publisher, saved_network_drives};
 use super::{track, trust};
 use super::{folders, is_critical, registry, tasks, Item, ScanResult};
 
@@ -130,6 +130,7 @@ pub fn run() -> ScanResult {
         if it.kind != "Packaged" {
             it.publisher = publisher(&it.file_path);
             it.network = on_network(&it.file_path, &saved);
+            it.missing = file_gone(it);
             // Task trong \Microsoft\ đã được đánh dấu is_ms từ trước (chỉ Admin tạo được ở đó).
             it.is_ms = it.is_ms || trust::is_ms(it);
         }
@@ -170,6 +171,17 @@ pub fn run() -> ScanResult {
     res.services = services;
     res.took_ms = t0.elapsed().as_millis() as u64;
     res
+}
+
+/// Tệp chạy của mục không còn trên máy (`Item.missing`).
+fn file_gone(it: &Item) -> bool {
+    // tác vụ có thể chạy bằng tài khoản khác: `%LOCALAPPDATA%`… của tài khoản đó không phải của mình
+    let l = it.command.to_ascii_lowercase();
+    if it.kind == "Task" && ["%localappdata%", "%appdata%", "%userprofile%", "%homepath%", "%temp%", "%tmp%", "%username%"].iter().any(|v| l.contains(v)) {
+        return false;
+    }
+    // lối tắt đã cho đúng đường dẫn tệp đích; các loại khác là dòng lệnh, phải chắc đường dẫn được cắt đúng chỗ
+    file_missing(&it.file_path) && (it.kind == "Folder" || program_missing(&format!("\"{}\"", it.file_path)))
 }
 
 /// Chạy `f` cho từng đường dẫn trên vài luồng.
@@ -237,6 +249,40 @@ pub fn refresh_service(name: &str) -> Result<Item, String> {
     let mut it = svc_item(info);
     it.publisher = publisher(&it.file_path);
     it.network = on_network(&it.file_path, &saved_network_drives());
+    it.missing = file_gone(&it);
     it.is_ms = trust::is_ms(&it);
     Ok(it)
+}
+
+#[cfg(test)]
+mod missing_tests {
+    use super::*;
+
+    fn item(kind: &str, command: &str) -> Item {
+        Item { kind: kind.into(), command: command.into(), file_path: exe_path(command), ..Default::default() }
+    }
+
+    #[test]
+    fn a_missing_file_is_marked_only_when_the_path_is_certain() {
+        let d = std::env::temp_dir().join("fomeg khong co").to_string_lossy().into_owned();
+        let exe = format!(r"{d}\app.exe");
+        assert!(file_gone(&item("Run", &format!("\"{exe}\" --an"))) && file_gone(&item("Service", &exe)));
+        // không có đuôi: app chỉ đoán được đường dẫn tới dấu cách đầu tiên
+        assert!(!file_gone(&item("Run", &format!(r"{d}\app --an"))));
+        // tác vụ của tài khoản khác: biến không phải của mình
+        assert!(file_gone(&item("Task", &exe)) && !file_gone(&item("Task", r"%LocalAppData%\fomeg khong co\app.exe")));
+        // lối tắt cho sẵn đường dẫn đầy đủ, tệp loại nào cũng được
+        let lnk = |kind: &str| Item { file_path: format!(r"{d}\ghi chu.txt"), ..item(kind, "") };
+        assert!(file_gone(&lnk("Folder")) && !file_gone(&lnk("Run")));
+    }
+
+    #[test]
+    fn machine_items_marked_missing_really_are() {
+        let r = run();
+        for x in r.startup.iter().chain(&r.services).filter(|x| x.missing) {
+            println!("[{}] {} – {}", x.kind, x.name, x.file_path);
+            assert!(!std::path::Path::new(&x.file_path).exists());
+        }
+        println!("{} mục khởi động, {} dịch vụ, {} ms", r.startup.len(), r.services.len(), r.took_ms);
+    }
 }

@@ -73,6 +73,9 @@ pub struct App {
     pub scope: &'static str,
     pub arch: &'static str,
     pub can_uninstall: bool,
+    /// trình gỡ không còn chạy được: "gone" = chương trình gỡ đã mất, chỉ còn dòng này trong danh sách (`app_entry` bỏ được nó); "setup" = mất
+    /// bản cài mà nhà phát hành lưu sẵn để gỡ: phải chạy lại bộ cài. "" = còn, hoặc không biết chắc
+    pub broken: &'static str,
     pub can_modify: bool,
     pub msi: bool,
     /// gói hệ thống của Windows (không gỡ được)
@@ -395,6 +398,17 @@ fn uninstall_command(k: &RegKey, key: &str) -> (String, bool) {
     (raw, msi)
 }
 
+/// `App.broken` của một mục. MSI thì không bao giờ (Windows Installer tự lo), kể cả khi lệnh gỡ ghi khác.
+fn broken(k: &RegKey, command: &str, msi: bool) -> &'static str {
+    if msi || !util::program_missing(command) {
+        return "";
+    }
+    // gói dựng bằng WiX (Visual C++, .NET…): trình gỡ chính là bản cài được giữ trong Package Cache; bỏ dòng này đi thì các gói MSI bên trong
+    // vẫn còn cài mà không còn chỗ nào để gỡ
+    let bundle = ["BundleCachePath", "BundleProviderKey", "BundleUpgradeCode", "BundleVersion"].iter().any(|n| k.get_raw_value(n).is_ok());
+    if bundle || command.to_ascii_lowercase().contains(r"\package cache\") { "setup" } else { "gone" }
+}
+
 /// Một mục của khoá Uninstall. Chưa suy ra thư mục cài cho mục không khai (`guess_location` cần biết các mục khác).
 fn read_win32(code: &str, root: &RegKey, key: &str, scope: &'static str, arch: &'static str) -> Option<App> {
     let k = root.open_subkey_with_flags(key, KEY_READ).ok()?;
@@ -437,6 +451,7 @@ fn read_win32(code: &str, root: &RegKey, key: &str, scope: &'static str, arch: &
         scope,
         arch,
         can_uninstall: dw(&k, "NoRemove") != Some(1),
+        broken: broken(&k, &command, msi),
         can_modify: modify && !no_modify,
         msi,
         system: false,
@@ -493,6 +508,18 @@ fn find_win32(id: &str) -> Option<App> {
         guess_location(&mut a, &declared_locations());
     }
     Some(a)
+}
+
+/// Như `find_win32`, kèm chỗ của khoá: ((hive, cờ view), tên khoá con ngay dưới Uninstall).
+pub(super) fn find_entry(id: &str) -> Option<(App, (winreg::HKEY, u32), String)> {
+    let mut it = id.splitn(3, '|');
+    let (Some("w"), Some(code), Some(key)) = (it.next(), it.next(), it.next()) else { return None };
+    // tên rỗng = cả khoá Uninstall, có `\` = khoá con của một mục
+    if key.is_empty() || key.contains('\\') {
+        return None;
+    }
+    let (_, hive, flags, ..) = ROOTS.into_iter().find(|r| r.0 == code)?;
+    Some((find_win32(id)?, (hive, flags), key.to_owned()))
 }
 
 /// Còn khoá gỡ không. Chỉ "không tìm thấy" mới tính là đã gỡ; không đọc được thì coi là còn.
@@ -589,6 +616,7 @@ fn store_app(p: &windows::ApplicationModel::Package) -> Option<App> {
         scope: "user",
         arch: "",
         can_uninstall: !system,
+        broken: "",
         can_modify: false,
         msi: false,
         system,
@@ -1512,7 +1540,13 @@ pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: b
             sz,
             if a.kind == "store" { "Store" } else if a.scope == "user" { "người dùng" } else { "cả máy" },
             if a.arch.is_empty() { String::new() } else { format!(" {}", a.arch) },
-            if a.system { " · hệ thống, không gỡ được" } else if !a.can_uninstall { " · không cho gỡ" } else { "" },
+            match a.broken {
+                _ if a.system => " · hệ thống, không gỡ được",
+                _ if !a.can_uninstall => " · không cho gỡ",
+                "gone" => " · TRÌNH GỠ KHÔNG CÒN (người dùng bỏ dòng này khỏi danh sách được ở trang Ứng dụng)",
+                "setup" => " · mất bản cài lưu sẵn nên chưa gỡ được (phải chạy lại bộ cài của nhà phát hành)",
+                _ => "",
+            },
             if a.location.is_empty() { "(không khai thư mục)" } else { &a.location },
         );
         if s.len() + line.len() > SUMMARY_MAX {
@@ -1708,6 +1742,9 @@ mod tests {
         assert!(!r.apps.is_empty());
         let n = |f: fn(&App) -> bool| r.apps.iter().filter(|a| f(a)).count();
         println!("thư mục: {} khai, {} suy ra, {} không có, {} không còn; không rõ lần dùng: {}", n(|a| !a.location.is_empty() && !a.location_guessed), n(|a| a.location_guessed), n(|a| a.location.is_empty()), n(|a| a.location_gone), n(|a| !a.usage_known));
+        for a in r.apps.iter().filter(|a| !a.broken.is_empty()) {
+            println!("  trình gỡ mất [{}] {} | msi {} | {}", a.broken, a.name, a.msi, a.command);
+        }
         for a in r.apps.iter().filter(|a| a.location_gone || a.location_guessed || launcher_call(&a.command)) {
             println!("  {} | {} | suy ra {} | không còn {} | {}", a.name, a.location, a.location_guessed, a.location_gone, a.command);
         }

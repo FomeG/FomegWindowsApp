@@ -205,6 +205,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::apps_measure_stop,
             commands::apps_uninstall,
             commands::apps_modify,
+            commands::apps_remove_entry,
             commands::apps_uninstall_stop,
             commands::apps_open,
             commands::apps_related,

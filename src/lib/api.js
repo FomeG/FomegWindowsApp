@@ -200,6 +200,8 @@ export const appsMeasureStop = () => call('apps_measure_stop');
  *  (state: 'removed' | 'kept' | 'waiting' | 'detached' | 'expired', xem docs/contract-v2.md). */
 export const appsUninstall = (id) => call('apps_uninstall', { id });
 export const appsModify = (id) => call('apps_modify', { id });
+/** Bỏ khỏi danh sách một app mà trình gỡ không còn (`broken` = 'gone'). Trả { name, backup } (tệp .reg để khôi phục). */
+export const appsRemoveEntry = (id) => call('apps_remove_entry', { id });
 /** Thôi chờ trình gỡ đang chạy: nhả lượt gỡ, app vẫn theo dõi trong nền ('app_uninstall' báo 'detached'). */
 export const appsUninstallStop = () => call('apps_uninstall_stop');
 /** what: 'folder' | 'registry' */

@@ -188,6 +188,29 @@ test('đo dung lượng: Làm mới đo lại từ đầu, số cũ còn hiện;
   assert.deepEqual(apps.size(machine[4]), { bytes: 0, measured: false, gone: true });
 });
 
+test('mất trình gỡ: hỏi rồi mới bỏ khỏi danh sách; gói thiếu bản cài thì chỉ chỉ cách làm', async () => {
+  reset();
+  machine = [app('w|m64|Dead', { broken: 'gone' }), app('w|m64|Vc', { broken: 'setup' }), app('w|m64|Ok')];
+  await apps.load({ quiet: true });
+  answers.set('apps_remove_entry', () => { machine = machine.filter((a) => a.id !== 'w|m64|Dead'); return { name: 'Dead', backup: 'C:\\data\\dead.reg' }; });
+  let asked = 0;
+  const ask = async (id, yes) => {
+    store.confirm = async () => { asked++; return yes; };
+    apps.uninstall(apps.list.find((a) => a.id === id));
+    await wait();
+  };
+  await ask('w|m64|Vc', true);
+  assert.deepEqual([asked, count('apps_remove_entry'), toasts.list.map((x) => x.kind)], [0, 0, ['warn']]);
+  await ask('w|m64|Dead', false);
+  assert.deepEqual([asked, count('apps_remove_entry'), apps.list.length], [1, 0, 3]);
+  toasts.list.length = 0;
+  await ask('w|m64|Dead', true);
+  assert.deepEqual(calls.find(([c]) => c === 'apps_remove_entry')[1], { id: 'w|m64|Dead' });
+  assert.deepEqual([apps.list.map((a) => a.id), toasts.list.map((x) => x.kind), apps.leftStale], [['w|m64|Vc', 'w|m64|Ok'], ['success'], true]);
+  assert.ok(toasts.list[0].details.some((x) => x.includes('dead.reg')));
+  assert.equal(count('apps_uninstall'), 0);
+});
+
 test('lâu không dùng: không biết thì không tính, chưa thấy thì chỉ tới nơi lịch sử bắt đầu', () => {
   const now = 1000 * DAY;
   const full = { usageFull: true, usageSince: now - 200 * DAY };

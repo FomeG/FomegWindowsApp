@@ -232,6 +232,7 @@
         {#if item.pid && running}<button type="button" class="link" onclick={showProcess}>{t('startup.insp.show_process', { pid: item.pid })}</button>{/if}
       </div>
     </section>
+    {#if item.missing}<p class="note warn"><Glyph name="warning" size={13} /> {t('startup.insp.missing_note')}</p>{/if}
     {#if ownStart}<p class="small">{t('startup.insp.own_start')}</p>{/if}
     {#if item.per_user}<p class="small">{t('startup.insp.per_user')}</p>{/if}
 

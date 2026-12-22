@@ -1,6 +1,7 @@
 // Lõi native: quét + thao tác bằng Windows API trực tiếp (không qua PowerShell).
 pub mod actions;
 pub mod ai;
+pub mod app_entry;
 pub mod apps;
 pub mod autostart;
 pub mod changes;
@@ -87,6 +88,9 @@ pub struct Item {
     pub untracked: bool,
     /// Tệp chạy nằm trên máy khác hay ổ mạng: app không đọc nó (máy đó đang tắt thì mỗi lần đọc chờ khoảng 20 giây), nên không có nhà phát hành
     pub network: bool,
+    /// Tệp chạy không còn: đường dẫn đầy đủ trên ổ của máy này và Windows trả lời rõ là không có tệp. Không biết chắc (ổ mạng, ổ chưa cắm,
+    /// không đủ quyền xem, tên trần) thì false.
+    pub missing: bool,
 }
 
 impl Item {

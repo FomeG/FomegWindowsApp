@@ -170,6 +170,7 @@
         <span class="cell-name ellipsis" title={s.description || s.name}>
           {#if s.critical}<span class="lock" title={CRITICAL.tip}><Icon name="shield" size={12} /></span>{/if}
           <span class="ellipsis">{s.name}</span>
+          {#if s.missing}<span class="pill app-pill warn-text" title={t('startup.missing_tip', { path: s.file_path })}>{t('startup.missing')}</span>{/if}
         </span>
       {:else if key === 'key1'}
         <span class="ellipsis mono muted" title={s.key1}>{s.key1}</span>

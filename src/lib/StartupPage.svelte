@@ -59,6 +59,8 @@
   const inKinds = $derived(allKinds ? base : base.filter((it) => kindSet.has(it.kind)));
   const hiddenMs = $derived(ui.showMs ? 0 : store.startup.reduce((n, it) => n + (it.is_ms && (allKinds || kindSet.has(it.kind)) ? 1 : 0), 0));
   const onCount = $derived(inKinds.reduce((n, it) => n + (it.on ? 1 : 0), 0));
+  // tab "Mất tệp" chỉ có khi có mục như vậy (đang đứng ở đó thì giữ lại)
+  const goneCount = $derived(inKinds.reduce((n, it) => n + (it.missing ? 1 : 0), 0));
 
   // Mục vừa bật / tắt bằng công tắc của hàng: giữ nguyên chỗ tới khi đổi tab / bộ lọc / sắp xếp hoặc quét lại, để hàng dưới
   // không trồi lên ngay dưới con trỏ (bấm lần hai là tắt nhầm chương trình khác). id -> trạng thái lúc chưa bấm.
@@ -83,7 +85,7 @@
   }
 
   const rows = $derived.by(() => {
-    const list = ui.tab === 'on' ? inKinds.filter(onOf) : ui.tab === 'off' ? inKinds.filter((it) => !onOf(it)) : inKinds.slice();
+    const list = ui.tab === 'on' ? inKinds.filter(onOf) : ui.tab === 'off' ? inKinds.filter((it) => !onOf(it)) : ui.tab === 'missing' ? inKinds.filter((it) => it.missing) : inKinds.slice();
     const { key, desc } = ui.sort;
     const dir = desc ? -1 : 1;
     let cmp;
@@ -162,7 +164,7 @@
         label={t('startup.tabs_label')}
         value={ui.tab}
         onchange={(v) => (ui.tab = v)}
-        items={[['all', t('startup.tab.all'), inKinds.length], ['on', t('startup.tab.on'), onCount], ['off', t('startup.tab.off'), inKinds.length - onCount]]}
+        items={[['all', t('startup.tab.all'), inKinds.length], ['on', t('startup.tab.on'), onCount], ['off', t('startup.tab.off'), inKinds.length - onCount], ...(goneCount || ui.tab === 'missing' ? [['missing', t('startup.tab.missing'), goneCount]] : [])]}
       />
       <span class="grow"></span>
       <label class="check"><input type="checkbox" bind:checked={ui.showMs} /> {t('startup.show_ms')}</label>
@@ -203,6 +205,7 @@
         <span class="cell-name ellipsis" title={it.name}>
           {#if it.is_ms}<span class="ms-badge" title="Microsoft"><Icon name="ms" size={11} /></span>{/if}
           <span class="ellipsis" class:off={!it.on}>{it.name}</span>
+          {#if it.missing}<span class="pill app-pill warn-text" title={t('startup.missing_tip', { path: it.file_path })}>{t('startup.missing')}</span>{/if}
         </span>
       {:else if key === 'scope'}
         <span class="ellipsis">{SCOPE_LABELS[scopeOf(it)] || '–'}</span>

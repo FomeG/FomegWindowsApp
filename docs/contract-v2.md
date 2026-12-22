@@ -134,7 +134,7 @@ write-tested (with the user's normal rights, also when the app is elevated) befo
 
 ## Startup items and services — `core/scan.rs`, `core/actions.rs`
 
-`Item` is documented on the struct in `core/mod.rs` (`kind`, `key1`–`key3`). A service appears twice: `Svc` in `services` and a `Service` copy in `startup`. `untracked: true` = a startup entry the app can't tie to a process (it runs through cmd, PowerShell, rundll32… or names no file): the UI says "unknown", not "not running". `network: true` = the program file is on another PC or a network drive (`util::on_network`): the app never reads such a file, so `publisher` is empty and `get_icons` answers `null`; the UI says so.
+`Item` is documented on the struct in `core/mod.rs` (`kind`, `key1`–`key3`). A service appears twice: `Svc` in `services` and a `Service` copy in `startup`. `untracked: true` = a startup entry the app can't tie to a process (it runs through cmd, PowerShell, rundll32… or names no file): the UI says "unknown", not "not running". `network: true` = the program file is on another PC or a network drive (`util::on_network`): the app never reads such a file, so `publisher` is empty and `get_icons` answers `null`; the UI says so. `missing: true` = the program file is gone: a full path on a connected local drive for which Windows says "not found" (`util::file_missing`). Unknown (network, drive not plugged in, access denied, bare name, a task that uses `%LOCALAPPDATA%`-like variables) is `false`.
 
 - `scan()` → `{ startup: Item[], services: Item[], took_ms, timings: [[name, ms]], warnings: string[] }`
 - `toggle_items({ items, on })` → `[{ id, ok, item?, error? }]` — `item` = the entry read again after the change. RunOnce / Policy entries (`RegMove`) are refused when their command is no longer the one in `item`, when the original key is not one of the known keys (`MOVE_DEFS`), or when another command already has that name. `item.user_backup`: a machine-wide entry an older version stored in HKCU; the page shows the command and asks before enabling it.
@@ -572,7 +572,8 @@ App = { id, kind: 'win32'|'store', name, publisher, version, installed /* ms, 0 
         location_gone /* declared folder no longer exists: show that, not est_bytes */, icon /* exe/ico/png path for get_icons */,
         last_used /* ms, 0 = not seen */, launches, usage_known /* false = no program to look up: last_used 0 means UNKNOWN, not unused */,
         scope: 'machine'|'user', arch: '64-bit'|'32-bit'|'',
-        can_uninstall, can_modify, msi, system, key /* registry key or package full name */, command, url }
+        can_uninstall, broken /* 'gone' = the uninstall program no longer exists, 'setup' = the cached vendor setup needed to
+        uninstall was deleted (redistributables), '' = fine or not certain; never set for Windows Installer apps */, can_modify, msi, system, key /* registry key or package full name */, command, url }
 id = 'w|m64|<key>' | 'w|m32|<key>' | 'w|u|<key>' | 's|<PackageFullName>'
 
 apps_measure({ gen, paths }) -> ()        // biggest first, ≤ 6 threads; calling again or apps_measure_stop() cancels
@@ -591,7 +592,9 @@ event app_uninstall { id, name, state, via, late, restart /* Windows Installer w
   ('removed' | 'expired'), unless the same app is uninstalled again. Never clean by itself after a late 'removed': ask.
 apps_uninstall_stop() -> ()               // stop holding the running uninstall ('detached'); it keeps running and is still watched
 apps_modify({ id }) -> ()                 // ModifyPath / MsiExec /I, not tracked
-// both always start with the user's normal rights (through Explorer when the app is elevated); Windows asks UAC when needed
+apps_remove_entry({ id }) -> { name, backup } // only `broken: 'gone'`: checks again, exports the Uninstall key to
+                                          // <data_dir>\removed_entries\*.reg, then deletes that key (no files). HKLM needs admin
+// uninstall and modify always start with the user's normal rights (through Explorer when the app is elevated); Windows asks UAC when needed
 apps_open({ id, what: 'folder'|'registry' }) -> ()
 ```
 

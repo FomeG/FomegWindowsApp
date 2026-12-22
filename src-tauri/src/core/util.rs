@@ -341,6 +341,23 @@ pub fn absent(e: &std::io::Error) -> bool {
     matches!(e.raw_os_error(), Some(2 | 3))
 }
 
+/// Đường dẫn đầy đủ tới một tệp trên ổ của chính máy này mà Windows trả lời rõ là không còn. Ổ mạng, ổ chưa cắm, không đủ quyền xem = không biết -> false.
+pub fn file_missing(p: &str) -> bool {
+    on_local_drive(p) && std::fs::metadata(p).is_err_and(|e| absent(&e))
+}
+
+/// Chương trình đứng đầu một dòng lệnh không còn trên máy (theo `file_missing`). Chỉ kết luận khi biết chắc chỗ kết thúc của đường dẫn: trong ngoặc kép,
+/// hoặc sau một đuôi tệp chạy được; có nhiều chỗ cắt được thì mọi chỗ đều phải không còn. Không có đuôi thì Windows tự thêm ".exe" -> không kết luận.
+pub fn program_missing(cmd: &str) -> bool {
+    let c = expand_env(cmd.trim());
+    let quoted = c.strip_prefix('"').map(|r| r.split('"').next().unwrap_or_default());
+    let paths: Vec<&str> = match quoted {
+        Some(q) => exe_ends(q).last().filter(|e| **e == q.len()).map(|_| q).into_iter().collect(),
+        None => exe_ends(&c).into_iter().map(|e| &c[..e]).collect(),
+    };
+    !paths.is_empty() && paths.iter().all(|p| file_missing(p))
+}
+
 /// Như absent, cho registry (1018 = khoá đang bị xoá).
 pub fn reg_absent(e: &std::io::Error) -> bool {
     absent(e) || e.raw_os_error() == Some(1018)
@@ -833,6 +850,37 @@ pub fn win_err(e: &windows::core::Error) -> String {
         tr!("errors.code", code = format!("{:08X}", e.code().0 as u32))
     } else {
         m.trim().to_string()
+    }
+}
+
+#[cfg(test)]
+mod missing_tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_missing_only_when_windows_says_so() {
+        let dir = std::env::temp_dir().join(format!("fomeg missing {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let here = dir.join("co.exe");
+        std::fs::write(&here, "x").unwrap();
+        let (d, here) = (dir.to_string_lossy().into_owned(), here.to_string_lossy().into_owned());
+        let gone = |cmd: String| program_missing(&cmd);
+
+        assert!(!file_missing(&here) && file_missing(&format!(r"{d}\mat.exe")) && file_missing(&format!(r"{d}\khong-co\mat.exe")));
+        assert!(gone(format!(r#""{d}\mat.exe" /S"#)) && gone(format!(r"{d}\mat.exe /S")) && gone(format!(r"{d}\mat.exe")));
+        assert!(!gone(format!(r#""{here}" /S"#)) && !gone(format!("{here} /S")));
+        // cắt được ở hai chỗ, một chỗ có tệp thật
+        assert!(!gone(format!(r"{here} --mo {d}\mat.exe")));
+        // không biết đường dẫn dừng ở đâu, hoặc Windows còn thêm đuôi
+        assert!(!gone(format!(r"{d}\mat /S")) && !gone(format!(r#""{d}\co" /S"#)));
+        // tên trần, tìm trong PATH; đường dẫn tương đối; biến không có thật
+        for c in ["powershell.exe -File x.ps1", "MsiExec.exe /X{0}", r"..\mat.exe", r"%khong_co_bien_nay%\mat.exe", "", "\"\""] {
+            assert!(!gone(c.to_owned()), "{c}");
+        }
+        // máy khác, ổ không có
+        let free = ('D'..='Z').rev().find(|&l| drive_is_network(l).is_none()).unwrap();
+        assert!(!gone(format!(r"{free}:\Game\mat.exe")) && !gone(r"\\may-khong-co\chung\mat.exe".to_owned()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

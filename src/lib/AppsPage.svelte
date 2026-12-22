@@ -84,13 +84,14 @@
 
   const fmtDay = (ms) => (ms ? new Date(ms).toLocaleDateString(i18n.intl, { day: '2-digit', month: '2-digit', year: 'numeric' }) : '–');
   const now = Date.now();
-  const inTab = (a, t) => t === 'all' || (t === 'recent' ? a.installed > now - RECENT_MS : t === 'stale' ? isStale(a, apps, now) : a.kind === t);
+  const inTab = (a, t) => t === 'all' || (t === 'recent' ? a.installed > now - RECENT_MS : t === 'stale' ? isStale(a, apps, now) : t === 'broken' ? !!a.broken : a.kind === t);
   const counts = $derived({
     all: apps.list.length,
     win32: apps.list.filter((a) => a.kind === 'win32').length,
     store: apps.list.filter((a) => a.kind === 'store').length,
     recent: apps.list.filter((a) => a.installed > now - RECENT_MS).length,
     stale: apps.list.filter((a) => isStale(a, apps, now)).length,
+    broken: apps.list.filter((a) => a.broken).length,
   });
   const sizeOf = (a) => apps.size(a)?.bytes ?? -1;
   const rows = $derived.by(() => {
@@ -173,7 +174,7 @@
     menu?.a
       ? [
           { id: 'modify', label: t('apps.act.modify'), glyph: 'edit', disabled: !menu.a.can_modify },
-          { id: 'uninstall', label: apps.removing === menu.a.id ? t('apps.act.uninstalling') : t('apps.act.uninstall'), glyph: 'delete', danger: true, disabled: apps.removing === menu.a.id },
+          { id: 'uninstall', label: apps.removing === menu.a.id ? t('apps.act.uninstalling') : menu.a.broken === 'gone' ? t('apps.act.remove_entry_dots') : t('apps.act.uninstall'), glyph: 'delete', danger: true, disabled: apps.removing === menu.a.id },
           { sep: true },
           { id: 'folder', label: t('apps.act.open_install_folder'), glyph: 'folder', disabled: !menu.a.location || menu.a.location_gone },
           ...(menu.a.kind === 'win32' ? [{ id: 'registry', label: t('apps.act.open_registry'), glyph: 'open' }] : []),
@@ -264,7 +265,7 @@
         label={t('apps.tabs.label')}
         value={tab}
         onchange={(v) => (tab = v)}
-        items={[['all', t('apps.tab.all'), counts.all], ['win32', KIND_LABELS.win32, counts.win32], ['store', KIND_LABELS.store, counts.store], ['recent', t('apps.tab.recent'), counts.recent], ['stale', t('apps.tab.stale'), counts.stale], ['left', t('apps.tab.left'), apps.left ? apps.left.length : null]]}
+        items={[['all', t('apps.tab.all'), counts.all], ['win32', KIND_LABELS.win32, counts.win32], ['store', KIND_LABELS.store, counts.store], ['recent', t('apps.tab.recent'), counts.recent], ['stale', t('apps.tab.stale'), counts.stale], ...(counts.broken || tab === 'broken' ? [['broken', t('apps.tab.broken'), counts.broken]] : []), ['left', t('apps.tab.left'), apps.left ? apps.left.length : null]]}
       />
     </div>
 
@@ -298,7 +299,8 @@
           <span class="app-ico">{#if img}<img src={img} width="18" height="18" alt="" />{:else}<Glyph name={a.kind === 'store' ? 'store' : 'app'} size={14} />{/if}</span>
           <span class="ellipsis">{a.name}</span>
           {#if apps.removing === a.id}<span class="pill st-pending app-pill"><span class="spin xs"></span> {t('apps.pill.uninstalling')}</span>
-          {:else if apps.waiting.has(a.id)}<span class="pill st-pending app-pill">{t('apps.pill.waiting')}</span>{/if}
+          {:else if apps.waiting.has(a.id)}<span class="pill st-pending app-pill">{t('apps.pill.waiting')}</span>
+          {:else if a.broken}<span class="pill app-pill warn-text" title={t(a.broken === 'gone' ? 'apps.insp.broken_note' : 'apps.insp.setup_note')}>{t('apps.pill.broken')}</span>{/if}
         </span>
       {:else if key === 'publisher'}
         <span class="ellipsis muted" title={a.publisher}>{a.publisher || '–'}</span>

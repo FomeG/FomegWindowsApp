@@ -135,7 +135,7 @@ impl<'a> Toolbox<'a> {
             })),
             tool("process_report", "Everything known about one process: path, publisher, description, command line, user, start time, usage, parent chain, children, Windows services it hosts, ports it listens on, whether it starts with Windows. Use it to explain what a process is and whether it is safe.", pid()),
             tool("process_tree", "Ancestors and ALL descendants of one process with CPU/memory of each and the TOTAL of the whole branch (e.g. an app plus its WebView2 / browser helper processes).", pid()),
-            tool("startup_items", "Things that start with Windows (Registry Run, Startup folder, Scheduled Tasks, services, Store apps): enabled or not, publisher, command, and when Windows last saw the program run (BAM / Prefetch / UserAssist) – a startup item whose program has not run for months is a good candidate to disable. Filter by source, state or name. Names are what a `tat_khoi_dong` proposal uses. A long list comes in pages: the last line gives the `offset` of the next one.", json!({
+            tool("startup_items", "Things that start with Windows (Registry Run, Startup folder, Scheduled Tasks, services, Store apps): enabled or not, publisher, command, and when Windows last saw the program run (BAM / Prefetch / UserAssist) – a startup item whose program has not run for months is a good candidate to disable. `KHÔNG CÒN TỆP CHẠY` = the program file no longer exists (left over from an uninstalled program). Filter by source, state or name. Names are what a `tat_khoi_dong` proposal uses. A long list comes in pages: the last line gives the `offset` of the next one.", json!({
                 "type": "object",
                 "properties": {
                     "source": { "type": "string", "enum": SOURCES },
@@ -494,6 +494,7 @@ impl<'a> Toolbox<'a> {
         );
         Ok(page(head, &list, offset, usize::MAX, |x| {
             let own = if crate::core::autostart::is_own(x) { " · mục chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
+            let own = if x.missing { format!(" · KHÔNG CÒN TỆP CHẠY (chắc là phần sót của chương trình đã gỡ){own}") } else { own.to_owned() };
             format!("{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, maker(x), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path))
         }))
     }
@@ -528,6 +529,9 @@ impl<'a> Toolbox<'a> {
             }
             if x.critical {
                 row.push_str(" · QUAN TRỌNG");
+            }
+            if x.missing {
+                row.push_str(" · KHÔNG CÒN TỆP CHẠY");
             }
             if x.is_ms {
                 row.push_str(" · Microsoft");
