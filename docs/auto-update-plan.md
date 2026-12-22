@@ -42,7 +42,7 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
 
 1. Mở app. 10 giây sau app kiểm tra bản mới ở nền, rồi cứ 6 giờ một lần, **chỉ khi cửa sổ đang hiện** và người dùng bật "Tự kiểm tra bản mới" (mặc định bật).
 2. Có bản mới → popup `UpdateDialog` giữa cửa sổ: phiên bản đang dùng → bản mới, ghi chú của bản đó (theo ngôn ngữ đang chọn, vẽ bằng `markdown.js`), rồi [Bỏ qua bản này] [Để sau] [Cập nhật ngay].
-   - **Để sau**: ẩn tới lần mở app sau. **Bỏ qua bản này**: không báo bản đó nữa (`update:skip`); bản sau báo lại.
+   - **Để sau**: ẩn popup của bản đó tới lần mở app sau, nhiều nhất một ngày; có bản mới hơn thì báo ngay. **Bỏ qua bản này**: không báo bản đó nữa (`update:skip`); bản sau báo lại.
    - **Cập nhật ngay**: chính là bước xác nhận (không hỏi lần nữa); popup chuyển thành thanh tiến trình "Đang tải 4.2 / 9.8 MB" → "Đang cài…". Cài xong bộ cài tự mở lại app bằng quyền thường (`RunAsUser` của Tauri). Cập nhật không đụng tới mục "Chạy app cùng Windows" (cùng đường dẫn trong Program Files); chỉ gỡ app thật mới xoá nó (`src-tauri/windows/hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`).
 3. App đóng; bộ cài chạy chế độ passive (`/P /UPDATE /R`: chỉ có thanh tiến trình) rồi tự mở lại app. Windows hỏi UAC một lần cho bộ cài; chọn Không thì app vẫn chạy và báo chưa cài được. Đang tải thì có nút **Huỷ tải**. Tệp bộ cài bị khoá (không ai ghi / xoá / đổi tên được) từ lúc so với dữ liệu đã kiểm chữ ký tới khi nó chạy (`core/installer.rs`).
 4. **Cài đặt → Thông tin**: công tắc "Tự kiểm tra bản mới", dòng "Kiểm tra bản mới" (trạng thái + nút **Kiểm tra ngay**, kiểm tra tay vẫn báo bản đã Bỏ qua, có nút Cập nhật khi có bản mới). Bản tự build: công tắc bị khoá, ghi "Bản tự build, không tự cập nhật".

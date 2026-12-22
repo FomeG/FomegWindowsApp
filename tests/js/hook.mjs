@@ -7,6 +7,11 @@ import { compileModule } from 'svelte/compiler';
 
 registerHooks({
   load(url, ctx, next) {
+    if (url.endsWith('/package.json')) {
+      // Vite cho import thẳng từng trường của tệp JSON
+      const { version } = JSON.parse(readFileSync(fileURLToPath(url), 'utf8'));
+      return { format: 'module', source: `export const version = ${JSON.stringify(version)};`, shortCircuit: true };
+    }
     if (!url.startsWith('file:') || !/\/src\/.*\.js$/.test(url)) return next(url, ctx);
     const filename = fileURLToPath(url);
     let source = readFileSync(filename, 'utf8');

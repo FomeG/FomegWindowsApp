@@ -19,8 +19,19 @@ function startupKindsPref() {
   return load('ui:startupAll', false) ? [] : ['Run', 'Folder'];
 }
 
+/** Theme đã lưu (chữ thường, không phải JSON như các khoá khác). Đặt lên trang ngay lúc nạp module: trước khi vẽ nên không nháy màu,
+ *  và `prefs.theme` luôn đúng với trang. */
+function savedTheme() {
+  let theme = 'dark';
+  try {
+    if (localStorage.getItem('theme') === 'light') theme = 'light';
+  } catch {}
+  if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme;
+  return theme;
+}
+
 class Prefs {
-  theme = $state(typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  theme = $state(savedTheme());
   collapsed = $state(load('ui:collapsed', false));
   aiOpen = $state(load('ui:aiOpen', false));
   aiWidth = $state(load('ui:aiWidth', 380));

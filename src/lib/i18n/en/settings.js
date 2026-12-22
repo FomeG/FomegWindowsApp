@@ -233,7 +233,7 @@ export default {
   'settings.keys.g.table': 'Tables',
   'settings.keys.g.ai': 'AI assistant',
   'settings.keys.ai': 'Open / close the AI assistant',
-  'settings.keys.rescan': 'Rescan (Startup, Services, Overview) or reload the app list',
+  'settings.keys.rescan': 'Refresh the open page (same as the page’s Refresh / Rescan button)',
   'settings.keys.search': 'Go to the page’s search box',
   'settings.keys.esc': 'Clear search, close menu / popup',
   'settings.keys.move': 'Move the selected row',

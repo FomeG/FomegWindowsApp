@@ -23,6 +23,7 @@
         "center": true,
         "preventOverflow": true,
         "visible": false,
+        "generalAutofillEnabled": false,
         "backgroundColor": "#1b1b1f"
       }
     ],

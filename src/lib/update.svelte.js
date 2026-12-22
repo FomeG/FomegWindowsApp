@@ -13,6 +13,8 @@ import { win } from './win.svelte.js';
 
 const FIRST_MS = 10_000;
 const EVERY_MS = 6 * 3600_000;
+/** "Để sau" có tác dụng bao lâu (app nằm ở khay nhiều tuần nên "tới lần mở sau" là quá lâu). */
+const LATER_MS = 24 * 3600_000;
 
 class Updater {
   /** { enabled, version, repo } */
@@ -26,8 +28,9 @@ class Updater {
   phase = $state('idle');
   got = $state(0);
   total = $state(0);
-  /** "Để sau": ẩn popup tới lần mở app sau */
+  /** "Để sau": ẩn popup của bản đó tới lần mở app sau, nhiều nhất một ngày */
   hidden = $state(false);
+  #later = { version: '', at: 0 };
   /** phiên bản đã bấm "Bỏ qua bản này" (nhớ trong `update:skip`); là $state để popup mở lại được bằng open() */
   skipped = $state(loadPref('update:skip', ''));
   /** người dùng tự mở popup -> focus nút Cập nhật; popup tự hiện thì không (đang gõ mà bấm Space là cập nhật ngay) */
@@ -116,6 +119,8 @@ class Updater {
       } else if (a && !this.show && !this.waiting) {
         this.byUser = false;
         this.waiting = true;
+        // hết hạn "Để sau", hoặc đã có bản mới hơn bản được để sau
+        if (a.version !== this.#later.version || Date.now() - this.#later.at >= LATER_MS) this.hidden = false;
         this.#whenIdle();
       }
       this.avail = a;
@@ -142,12 +147,13 @@ class Updater {
   }
 
   later() {
+    this.#later = { version: this.avail?.version ?? '', at: Date.now() };
     this.hidden = true;
   }
 
+  /** Chỉ bỏ qua đúng bản này: bản sau vẫn báo. */
   skip() {
     if (this.avail) this.#setSkip(this.avail.version);
-    this.hidden = true;
   }
 
   /** Mở popup của bản mới (nút "Cập nhật" ở Có gì mới / Cài đặt → Thông tin); kể cả bản đã "Bỏ qua" / "Để sau". */

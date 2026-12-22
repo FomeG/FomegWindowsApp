@@ -139,6 +139,11 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Hỏi trợ lý về một cổng thì cả TCP lẫn UDP đều được kiểm tra.** Trước đây một cổng chỉ dùng UDP bị trả lời là không có chương trình nào dùng. Danh sách dịch vụ và mục khởi động dài giờ cũng được xem đủ thay vì bị cắt giữa chừng.
 - **Nhiều phiên agent cùng dùng được dữ liệu của app.** Tối đa 16 phiên thay vì 4. Khi hết chỗ, agent được báo là app đang bận thay vì "app chưa mở", và khi app mở lại (cập nhật, chạy bằng quyền Admin) agent tự nối lại.
 - **Cài đặt → Agent (MCP) báo đúng khi tệp máy chủ MCP bị mất.** Trước đây vẫn ghi "Có sẵn trong app". Giờ có cảnh báo và nút "Giải nén lại".
+- **Theme sáng được nhớ đúng.** Trước đây mỗi lần mở app với theme sáng, Cài đặt → Giao diện vẫn đánh dấu Tối, bấm Tối không có tác dụng và biểu đồ dùng nét của theme tối.
+- **Shift+bấm chọn đúng dải hàng bạn thấy.** Sau khi sắp xếp, lọc, hoặc khi trang Dọn dẹp đang đo tiếp, dải chọn trước đây có thể gồm cả hàng khác.
+- **F5 và Ctrl+R làm mới mọi trang có nút làm mới.** Trước đây không có tác dụng ở Cổng, Ổ cứng, Dọn dẹp, và ở tab "Còn sót lại" thì đọc lại nhầm danh sách.
+- **"Để sau" ở popup cập nhật không còn giấu luôn các bản mới hơn.** App nhắc lại sau một ngày, hoặc ngay khi có bản mới hơn. "Bỏ qua bản này" cũng chỉ bỏ qua đúng bản đó.
+- **Ctrl+F và F3 không còn mở thanh tìm của trình duyệt ở các trang dạng bảng.** Thanh đó chỉ thấy các hàng đang hiện nên hay báo không tìm thấy. App cũng thôi lưu và gợi ý lại những gì đã gõ vào ô cài đặt.
 
 ### Bảo mật
 

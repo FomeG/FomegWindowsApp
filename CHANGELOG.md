@@ -139,6 +139,11 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Asking the assistant about a port checks both TCP and UDP.** A port used only over UDP used to be reported as not in use. Long lists of services and startup items can now be read to the end instead of being cut off.
 - **More agent sessions can use the app’s data at once.** Up to 16 sessions instead of 4. When all places are taken, the agent is told that the app is busy instead of "not open", and it reconnects by itself after the app restarts (update, running as administrator).
 - **Settings → Agents (MCP) tells you when the MCP server file is missing.** It used to say "Built into the app" anyway. Now there is a warning and an "Extract again" button.
+- **The light theme is remembered correctly.** With the light theme saved, every start left Settings → Appearance on Dark, clicking Dark did nothing and charts were drawn for the dark theme.
+- **Shift+click selects exactly the rows you see.** After sorting or filtering, or while the Cleanup page was still measuring, the range could include other rows.
+- **F5 and Ctrl+R refresh every page that has a refresh button.** They did nothing on Ports, Disk and Cleanup, and re-read the wrong list on the Leftovers tab.
+- **"Later" in the update popup no longer hides newer versions too.** The app reminds you after a day, or at once when an even newer version is out. "Skip this version" also skips only that version.
+- **Ctrl+F and F3 no longer open the browser’s find bar on pages with tables.** It saw only the rows currently on screen, so it often found nothing. The app also stopped saving and suggesting what was typed into settings fields.
 
 ### Security
 

@@ -3,17 +3,13 @@ import './app.css';
 import './v3.css';
 import App from './App.svelte';
 import { i18n, t } from './lib/i18n.svelte.js';
+import { store } from './lib/store.svelte.js';
 import { toasts } from './lib/toasts.svelte.js';
-import { prefs } from './lib/prefs.svelte.js';
+import { prefs } from './lib/prefs.svelte.js'; // đặt theme đã lưu lên trang ngay khi nạp
 import { mirrorTo } from './lib/storage.js';
 import { historyLen, HISTORY_DEFAULT } from './lib/sys.svelte.js';
 import * as api from './lib/api.js';
 
-// Áp dụng theme trước khi mount để tránh nháy màu.
-try {
-  const t = localStorage.getItem('theme');
-  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-} catch {}
 
 // Font icon của Windows (Segoe Fluent Icons / MDL2). Không có (trình duyệt ngoài Windows) -> ẩn glyph.
 try {
@@ -27,6 +23,8 @@ try {
 // Bản release: ô nhập vẫn có menu Cắt / Sao chép / Dán (không có mục Kiểm tra vì bản release không kèm DevTools).
 // Bản dev: giữ Alt khi chuột phải / bấm F12 để vẫn gỡ lỗi được.
 const DEV = import.meta.env.DEV;
+/** Trang toàn chữ, không có ô tìm riêng: thanh tìm của trình duyệt (Ctrl+F) có ích. */
+const TEXT_PAGES = ['settings', 'changes'];
 const editable = (el) => !!el?.closest?.('input, textarea, [contenteditable="true"]');
 window.addEventListener(
   'contextmenu',
@@ -47,6 +45,10 @@ window.addEventListener(
     if (devtools) {
       e.preventDefault();
       e.stopPropagation();
+    } else if ((e.key === 'F3' || (ctrl && (k === 'f' || k === 'g'))) && !TEXT_PAGES.includes(store.page)) {
+      // thanh tìm của trình duyệt chỉ thấy các hàng đang vẽ (bảng ảo hoá) nên hay báo sai là không có. Chỉ chặn thanh đó: SearchBox vẫn
+      // nhận Ctrl+F.
+      e.preventDefault();
     }
   },
   true

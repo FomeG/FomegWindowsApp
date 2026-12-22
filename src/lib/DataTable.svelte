@@ -65,7 +65,7 @@
   let scrollTop = $state(0);
   let viewH = $state(600);
   let focusId = $state(null);
-  let anchor = -1;
+  let anchorId = null; // đầu dải Shift+bấm. Nhớ mã chứ không nhớ số thứ tự: sắp xếp, lọc hay đo xong một mục là hàng đổi chỗ
   $effect(() => {
     const id = focusId;
     untrack(() => onfocus?.(id));
@@ -94,9 +94,10 @@
   function toggleAll() {
     setBoxes(allSel ? rows : boxRows, !allSel);
   }
-  function setRange(idx, on) {
-    const [a, b] = anchor < idx ? [anchor, idx] : [idx, anchor];
-    setBoxes(rows.slice(a, b + 1), on);
+  /** Các hàng từ đầu dải tới `idx`; null khi đầu dải không còn trong bảng (khi đó Shift+bấm là bấm thường). */
+  function rangeTo(idx) {
+    const from = anchorId == null ? -1 : indexOf(anchorId);
+    return from < 0 ? null : rows.slice(Math.min(from, idx), Math.max(from, idx) + 1);
   }
 
   function indexOf(id) {
@@ -107,7 +108,7 @@
     const r = rows[idx];
     if (!r) return;
     focusId = r.id;
-    anchor = idx;
+    anchorId = r.id;
     if (!selection) return;
     if (selection.size !== 1 || !selection.has(r.id)) {
       selection.clear();
@@ -116,10 +117,8 @@
   }
   function checkClick(e, row, idx) {
     e.stopPropagation();
-    const want = !isOn(row.id);
-    if (e.shiftKey && anchor >= 0 && anchor < rows.length) setRange(idx, want);
-    else setBoxes([row], want);
-    anchor = idx;
+    setBoxes((e.shiftKey && rangeTo(idx)) || [row], !isOn(row.id));
+    anchorId = row.id;
     focusId = row.id;
   }
 
@@ -129,26 +128,22 @@
   function rowClick(e, row, idx) {
     if (isControl(e.target)) return;
     scroller?.focus({ preventScroll: true });
+    const range = e.shiftKey && !e.ctrlKey && !e.metaKey ? rangeTo(idx) : null;
     if (!selection) {
       // bảng chỉ đọc: bấm = trỏ hàng; có cột tích riêng thì Ctrl = đảo ô, Shift = tích cả dải
       if (checked && (e.ctrlKey || e.metaKey)) setBoxes([row], !isOn(row.id));
-      else if (checked && e.shiftKey && anchor >= 0 && anchor < rows.length) {
-        setRange(idx, !isOn(row.id));
-        focusId = row.id;
-        return;
-      }
+      else if (checked && range) setBoxes(range, !isOn(row.id));
       focusId = row.id;
-      anchor = idx;
+      if (!(checked && range)) anchorId = row.id;
       return;
     }
     if (e.ctrlKey || e.metaKey) {
       selection.has(row.id) ? selection.delete(row.id) : selection.add(row.id);
-      anchor = idx;
+      anchorId = row.id;
       focusId = row.id;
-    } else if (e.shiftKey && anchor >= 0 && anchor < rows.length) {
+    } else if (range) {
       selection.clear();
-      const [a, b] = anchor < idx ? [anchor, idx] : [idx, anchor];
-      for (let i = a; i <= b; i++) selection.add(rows[i].id);
+      for (const r of range) selection.add(r.id);
       focusId = row.id;
     } else selectOnly(idx);
   }
@@ -204,7 +199,7 @@
         } else if (i >= 0 && checked) {
           e.preventDefault();
           setBoxes([rows[i]], !isOn(rows[i].id));
-          anchor = i;
+          anchorId = rows[i].id;
         } else if (i >= 0 && ontoggle) {
           e.preventDefault();
           ontoggle(rows[i]);
@@ -260,7 +255,7 @@
   /** Bỏ con trỏ khỏi hàng đang sáng (báo onfocus(null)); lần bấm sau vào chính hàng đó lại được tính là đổi hàng. */
   export function clearFocus() {
     focusId = null;
-    anchor = -1;
+    anchorId = null;
   }
 
   /** Cuộn tới hàng `id`, đặt con trỏ bàn phím vào đó (dùng khi mở trang để xem một mục). */
@@ -268,7 +263,7 @@
     const i = indexOf(id);
     if (i < 0 || !scroller) return;
     focusId = id;
-    anchor = i;
+    anchorId = id;
     scroller.scrollTop = Math.max(0, i * rowHeight - (scroller.clientHeight - HEAD_H) / 3);
     scroller.focus({ preventScroll: true });
   }

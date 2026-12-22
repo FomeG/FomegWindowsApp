@@ -99,13 +99,8 @@
       ai.toggle();
       return;
     }
-    if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && k === 'r')) {
-      e.preventDefault();
-      if (store.page === 'startup' || store.page === 'services' || store.page === 'dashboard') store.scan();
-      // store của trang đang mở đã được tải cùng trang -> import() trả về ngay
-      else if (store.page === 'apps') import('./lib/apps.svelte.js').then((m) => m.apps.load({ force: true }));
-      else if (store.page === 'env') import('./lib/env.svelte.js').then((m) => m.env.load());
-    }
+    // tải lại cả trang web thì mất hết trạng thái. Làm mới dữ liệu là việc của nút trên trang đang mở (RefreshButton nghe phím này).
+    if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && k === 'r')) e.preventDefault();
   }
 
 </script>

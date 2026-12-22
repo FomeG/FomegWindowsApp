@@ -238,7 +238,7 @@ export default {
   'settings.keys.g.table': 'Bảng',
   'settings.keys.g.ai': 'Trợ lý AI',
   'settings.keys.ai': 'Mở / đóng trợ lý AI',
-  'settings.keys.rescan': 'Quét lại (Khởi động, Dịch vụ, Tổng quan) hoặc đọc lại danh sách ứng dụng',
+  'settings.keys.rescan': 'Làm mới trang đang mở (như nút Làm mới / Quét lại của trang)',
   'settings.keys.search': 'Tới ô tìm kiếm của trang',
   'settings.keys.esc': 'Xoá ô tìm kiếm, đóng menu / popup',
   'settings.keys.move': 'Di chuyển dòng đang chọn',
