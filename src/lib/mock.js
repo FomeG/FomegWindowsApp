@@ -208,6 +208,7 @@ function mk(o) {
     account: o.account ?? (o.kind === 'Svc' ? acctFor(o.name || '') : ''),
     critical: !!o.critical,
     shared: o.shared ?? 0,
+    untracked: o.kind !== 'Svc' && o.kind !== 'Service' && o.kind !== 'Packaged' && !/\\(?!(cmd|powershell|pwsh|rundll32|wscript|cscript|explorer|msiexec)\.exe$)[^\\]+$/i.test(o.file_path ?? ''),
     _mb: o._mb,
     _group: o._group,
   };

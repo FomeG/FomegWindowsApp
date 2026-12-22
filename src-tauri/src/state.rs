@@ -7,12 +7,9 @@ use std::time::Instant;
 
 use serde::Serialize;
 
+use crate::core::track::{matcher, Matcher};
 use crate::core::{ai, Item};
 
-pub const GENERIC_HOSTS: &[&str] = &[
-    "cmd.exe", "powershell.exe", "pwsh.exe", "rundll32.exe", "wscript.exe", "cscript.exe", "svchost.exe",
-    "conhost.exe", "explorer.exe", "msiexec.exe", "mshta.exe", "dllhost.exe", "taskhostw.exe", "sc.exe",
-];
 /// 15 phút gần nhất giữ đủ mọi mẫu; cũ hơn gộp mỗi ô 5 s (giữ giá trị cao nhất). sys.svelte.js gộp y như vậy.
 const FINE_MS: i64 = 15 * 60_000;
 const COARSE_MS: i64 = 5_000;
@@ -34,33 +31,9 @@ fn coarse_cap(keep_ms: i64) -> usize {
     (((keep_ms - FINE_MS).max(0) / COARSE_MS) as usize + 2).min(COARSE_MAX)
 }
 
-pub enum Matcher {
-    Pid(u32),
-    Path(String),
-    Prefix(String),
-}
-
 pub struct Tracked {
     pub id: String,
     pub m: Matcher,
-}
-
-pub fn matcher(it: &Item) -> Option<Matcher> {
-    match it.kind.as_str() {
-        "Service" | "Svc" => (it.pid > 0).then_some(Matcher::Pid(it.pid)),
-        "Packaged" => {
-            let p = it.command.split('_').next().unwrap_or("").to_lowercase();
-            (!p.is_empty()).then(|| Matcher::Prefix(format!("\\windowsapps\\{p}")))
-        }
-        _ => {
-            if it.file_path.is_empty() {
-                return None;
-            }
-            let fp = it.file_path.replace('/', "\\").to_lowercase();
-            let leaf = fp.rsplit('\\').next().unwrap_or("");
-            (!GENERIC_HOSTS.contains(&leaf)).then_some(Matcher::Path(fp))
-        }
-    }
 }
 
 /// Một điểm lịch sử hiệu năng (điểm gộp: giá trị cao nhất của ô 5 s, `t` = mẫu đầu tiên của ô).
@@ -429,7 +402,7 @@ impl AppState {
             t.retain(|x| !ids.contains(&x.id));
             if pid > 0 {
                 for id in ids {
-                    t.push(Tracked { id, m: Matcher::Pid(pid) });
+                    t.push(Tracked { id, m: Matcher::Pid { pid, start: None } });
                 }
             }
         }

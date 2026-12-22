@@ -5,7 +5,7 @@ use crate::tr;
 
 use super::services::{self, SvcInfo};
 use super::util::{cached_ms_paths, cached_publisher, exe_path, is_ms_publisher, publisher};
-use super::trust;
+use super::{track, trust};
 use super::{folders, is_critical, registry, tasks, Item, ScanResult};
 
 fn timed<T>(f: impl FnOnce() -> T) -> (T, u64) {
@@ -125,6 +125,9 @@ pub fn run() -> ScanResult {
             // Task trong \Microsoft\ đã được đánh dấu is_ms từ trước (chỉ Admin tạo được ở đó).
             it.is_ms = it.is_ms || trust::is_ms(it);
         }
+    }
+    for it in &mut startup {
+        it.untracked = !track::is_service(it) && track::matcher(it).is_none();
     }
     super::util::save_publisher_cache();
 

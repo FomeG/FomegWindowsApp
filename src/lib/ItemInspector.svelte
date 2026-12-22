@@ -138,24 +138,28 @@
     }
     return c;
   });
+  // nhiều dịch vụ chung một svchost, hai mục cùng mở một exe: mỗi số RAM chỉ tính / liệt kê một lần
+  function onePerProcess(rows) {
+    const seen = new Set();
+    return rows.filter(([it]) => {
+      const k = it.pid ? `p${it.pid}` : it.kind === 'Packaged' ? `s${it.command.split('_')[0].toLowerCase()}` : it.file_path.toLowerCase();
+      return !k || (!seen.has(k) && seen.add(k));
+    });
+  }
   // tốn RAM nhất: theo ảnh chụp RAM (ổn định, không tính lại mỗi giây); ô RAM vẫn là số sống
   const heavy = $derived.by(() => {
     store.snapVersion;
     const snap = store.ramSnap;
     const pool = selCount > 1 ? all.filter((it) => sel().has(it.id)) : all;
-    return pool
-      .map((it) => [it, snap.get(it.id) || 0])
-      .filter((x) => x[1] >= 1)
-      .sort((a, b) => b[1] - a[1])
+    return onePerProcess(pool.map((it) => [it, snap.get(it.id) || 0]).filter((x) => x[1] >= 1).sort((a, b) => b[1] - a[1]))
       .slice(0, 6)
       .map((x) => x[0]);
   });
   const selRam = $derived.by(() => {
     if (selCount < 2) return 0;
-    let t = 0;
     const s = sel();
-    for (const it of all) if (s.has(it.id)) t += store.ram.get(it.id) ?? 0;
-    return t;
+    const rows = all.filter((it) => s.has(it.id)).map((it) => [it, store.ram.get(it.id) ?? 0]);
+    return onePerProcess(rows).reduce((a, x) => a + x[1], 0);
   });
   function sel() {
     return isSvcList ? store.selServices : store.selStartup;
@@ -213,14 +217,15 @@
         <div><span>{t('startup.insp.memory')}</span><b style="color:rgb({C.mem})"><RamCell id={item.id} shared={item.shared} /></b></div>
         <div>
           <span>{t('startup.col.status')}</span>
-          <b class:ok={running} class:muted={!running}>{running ? STATE_LABELS.running : t('startup.insp.not_running')}</b>
+          {#if item.untracked}<b class="muted" title={t('startup.insp.unknown_tip')}>{t('startup.insp.unknown')}</b>
+          {:else}<b class:ok={running} class:muted={!running}>{running ? STATE_LABELS.running : t('startup.insp.not_running')}</b>{/if}
         </div>
       </div>
       <div class="ic-chart">
         <Chart t={ht} version={hv} range={RANGE} bytes minMax={1048576} series={[{ data: hm, color: C.mem, fill: true, label: 'RAM' }]} fmt={(v) => fmtBytes(v)} showMax label={t('startup.insp.chart_label')} />
       </div>
       <div class="faint small insp-note">
-        {t('startup.insp.ram_only')}
+        {t(item.untracked ? 'startup.insp.unknown_tip' : 'startup.insp.ram_only')}
         {#if item.pid && running}<button type="button" class="link" onclick={showProcess}>{t('startup.insp.show_process', { pid: item.pid })}</button>{/if}
       </div>
     </section>
@@ -295,7 +300,7 @@
       {#if selCount > 1}
         <section class="insp-card res">
           <div class="res-head"><Glyph name="check" size={14} /><b>{t('startup.ov.selected', { count: selCount })}</b><span class="res-val" style="color:rgb({C.mem})">{fmtMB(selRam)}</span></div>
-          <div class="res-sub muted">{t('startup.ov.sel_ram_hint')}</div>
+          <div class="res-sub muted">{t(isSvcList ? 'startup.ov.sel_ram_hint_svc' : 'startup.ov.sel_ram_hint')}</div>
         </section>
       {/if}
 
@@ -311,7 +316,7 @@
         <div class="res-head"><Glyph name="memory" size={14} /><b>{selCount > 1 ? t('startup.ov.heaviest_sel') : t('startup.ov.heaviest')}</b></div>
         {#each heavy as it (it.id)}
           <button type="button" class="res-row link-row" onclick={() => pick(it)} title={t('startup.ov.view_details')}>
-            <span class="ellipsis">{it.name}</span><span class="mono muted"><RamCell id={it.id} /></span>
+            <span class="ellipsis">{it.name}</span><span class="mono muted"><RamCell id={it.id} shared={it.shared} /></span>
           </button>
         {:else}
           <div class="res-sub muted">{t('startup.ov.none_running')}</div>

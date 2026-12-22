@@ -46,7 +46,7 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 
 ## Where things are
 
-- Backend `src-tauri/src/`: `lib.rs` (setup + handler list), `commands.rs` (every Tauri command), `state.rs` (`AppState`, RAM matchers, metrics history 15 min – 6 h), `monitor.rs` (the single sampling thread), `tray.rs`, `update.rs`, and `core/`, one module per feature (`scan`, `actions`, `procs`, `metrics`, `gpu`, `du` + `du/mft`, `cleanup`, `apps`, `leftovers`, `usage`, `env_vars`, `ports`, `ai`, `agent_tools`, `mcp`, `agent_pipe`, `autostart`, `elevate`, `shell`, `i18n`…).
+- Backend `src-tauri/src/`: `lib.rs` (setup + handler list), `commands.rs` (every Tauri command), `state.rs` (`AppState`, metrics history 15 min – 6 h), `monitor.rs` (the single sampling thread), `tray.rs`, `update.rs`, and `core/`, one module per feature (`scan`, `actions`, `procs`, `metrics`, `gpu`, `du` + `du/mft`, `cleanup`, `apps`, `leftovers`, `usage`, `env_vars`, `ports`, `ai`, `agent_tools`, `mcp`, `agent_pipe`, `autostart`, `elevate`, `shell`, `i18n`…).
 - Frontend `src/lib/`: `App.svelte` (lazy `PAGES` map), per page a `*Page.svelte` + `*Inspector.svelte` + `*.svelte.js` store, `api.js` (every backend call), shared components (see `docs/design-system.md`).
 
 ## Rules
@@ -54,7 +54,7 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 ### Backend and contract
 - The JS ⇄ Rust contract is `docs/contract-v2.md`, wrapped by `src/lib/api.js` and mirrored by `src/lib/mock.js` / `mock-v2.js`. A new or changed command updates `commands.rs` (+ the handler list in `lib.rs`), the contract doc, `api.js` and the mocks together. Tauri converts args to camelCase; the AI commands use `rename_all = "snake_case"`.
 - A sync (non-`async`) command runs on the window thread and may only read or write a variable. Anything that touches the disk, spawns a process, sorts or copies bulk data is `async` + `spawn_blocking`.
-- `Item.kind` decides how an entry is toggled (`core/actions.rs::toggle`) and how its RAM is matched (`state.rs::matcher`); the meaning of `key1/key2/key3` per kind is documented on `Item` in `core/mod.rs`. A service appears twice (`Svc` + a startup `Service` copy with the same `key1`): after a change, update both.
+- `Item.kind` decides how an entry is toggled (`core/actions.rs::toggle`) and how its RAM is matched (`core/track.rs`); the meaning of `key1/key2/key3` per kind is documented on `Item` in `core/mod.rs`. A service appears twice (`Svc` + a startup `Service` copy with the same `key1`): after a change, update both.
 - Send codes, not labels: `start_type` auto|delayed|demand|disabled|boot|system, `state` running|stopped|starting|stopping|paused|pending. The UI translates them.
 - `CRITICAL` (`core/mod.rs`) services are never set to Manual/Disabled or stopped; critical system processes are never killed.
 - Caching: cheap change detection + explicit invalidation after our own actions, never a long blind TTL (the Apps cache in `docs/architecture.md` is the model).

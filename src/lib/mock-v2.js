@@ -76,7 +76,8 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       desc: o.desc ?? o.name.replace(/\.exe$/i, ''),
       publisher: o.publisher ?? '',
       cmd: o.cmd ?? (o.exe ? `"${o.exe}"` : ''),
-      start_ms: o.start_ms ?? boot + Math.floor(rand() * 60_000),
+      // con không mở trước mẹ (procview.js bỏ mẹ mở sau con)
+      start_ms: Math.max(o.start_ms ?? boot + Math.floor(rand() * 60_000), procs.get(o.ppid)?.start_ms ?? 0),
       session: o.session ?? 1,
       elevated: o.elevated ?? false,
       user: o.user ?? 'ADMIN',

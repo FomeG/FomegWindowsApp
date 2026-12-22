@@ -128,7 +128,7 @@ struct LiveProc {
     exe_lower: String,
     created: i64,
     cpu_ticks: u64,
-    io_bytes: u64,
+    disk_bytes: u64,
     row: ProcRow,
     seen: bool,
     is_windows: bool,
@@ -137,7 +137,7 @@ struct LiveProc {
 // Bố cục x64 của phần đầu SYSTEM_PROCESS_INFORMATION, trước mảng luồng.
 #[repr(C)]
 struct RawProc {
-    _next: u32,
+    next: u32,
     threads: u32,
     private_ws: i64,
     _reserved1: [u8; 16],
@@ -167,7 +167,7 @@ const _: () = {
     use std::mem::offset_of;
 
     assert!(size_of::<RawProc>() == 256 && size_of::<RawUnicode>() == 16);
-    assert!(offset_of!(RawProc, _next) == 0 && offset_of!(RawProc, threads) == 4);
+    assert!(offset_of!(RawProc, next) == 0 && offset_of!(RawProc, threads) == 4);
     assert!(offset_of!(RawProc, private_ws) == 8 && offset_of!(RawProc, created) == 32);
     assert!(offset_of!(RawProc, user_time) == 40 && offset_of!(RawProc, kernel_time) == 48);
     assert!(offset_of!(RawProc, name) == 56 && offset_of!(RawUnicode, address) == 8);
@@ -248,6 +248,30 @@ fn snapshot_offsets(snapshot: &[u8], offsets: &mut Vec<usize>) -> bool {
         offset += next;
     }
     false
+}
+
+/// Số byte tiến trình đã đọc + ghi trên Ổ ĐĨA. Kernel đặt khối số đo này (PROCESS_DISK_COUNTERS: đọc, ghi, rồi ba bộ đếm lượt) ngay sau
+/// mảng luồng, trước tên tệp. Không thấy khối đó thì dùng bộ đếm đọc / ghi chung như trước: nó tính cả mạng, pipe, dữ liệu có sẵn trong
+/// bộ nhớ đệm và bỏ sót phân trang.
+fn disk_bytes(snapshot: &[u8], offset: usize, raw: &RawProc) -> u64 {
+    let counters = || {
+        const THREAD: usize = 80; // SYSTEM_THREAD_INFORMATION trên x64
+        const BLOCK: usize = 40;
+        let start = offset.checked_add(size_of::<RawProc>())?.checked_add((raw.threads as usize).checked_mul(THREAD)?)?;
+        let end = if raw.next == 0 { snapshot.len() } else { offset.checked_add(raw.next as usize)? };
+        // tên tệp nằm sau khối; nằm ngay tại đó tức là Windows không trả khối này
+        let name = raw.name.address.checked_sub(snapshot.as_ptr() as usize)?;
+        let block = snapshot.get(start..start.checked_add(BLOCK)?)?;
+        if start + BLOCK > end || name < start + BLOCK {
+            return None;
+        }
+        let at = |i: usize| block.get(i..i + 8).and_then(|b| b.try_into().ok()).map(i64::from_ne_bytes);
+        match (at(0)?, at(8)?) {
+            (read, write) if read >= 0 && write >= 0 => (read as u64).checked_add(write as u64),
+            _ => None,
+        }
+    };
+    counters().unwrap_or_else(|| (raw.read_bytes.max(0) as u64).saturating_add(raw.write_bytes.max(0) as u64))
 }
 
 struct Handle(HANDLE);
@@ -721,7 +745,7 @@ impl ProcSampler {
             }
             let pid = raw.pid as u32;
             let cpu_ticks = raw.user_time.max(0) as u64 + raw.kernel_time.max(0) as u64;
-            let io_bytes = raw.read_bytes.max(0) as u64 + raw.write_bytes.max(0) as u64;
+            let disk_bytes = disk_bytes(snapshot, offset, &raw);
             let mut row = ProcRow {
                 pid,
                 cpu: 0.0,
@@ -736,7 +760,7 @@ impl ProcSampler {
                     if elapsed > 0.0 {
                         row.cpu = (cpu_ticks.saturating_sub(old.cpu_ticks) as f64 * cpu_factor)
                             .clamp(0.0, 100.0) as f32;
-                        row.disk = (io_bytes.saturating_sub(old.io_bytes) as f64 / elapsed) as u64;
+                        row.disk = (disk_bytes.saturating_sub(old.disk_bytes) as f64 / elapsed) as u64;
                     }
                     old
                 }
@@ -765,7 +789,7 @@ impl ProcSampler {
                             exe_lower,
                             created: raw.created,
                             cpu_ticks,
-                            io_bytes,
+                            disk_bytes,
                             row,
                             seen: true,
                             is_windows,
@@ -774,7 +798,7 @@ impl ProcSampler {
                 }
             };
             entry.cpu_ticks = cpu_ticks;
-            entry.io_bytes = io_bytes;
+            entry.disk_bytes = disk_bytes;
             entry.row = row;
             entry.seen = true;
             rows.push(row);
@@ -871,18 +895,28 @@ impl ProcSampler {
             .filter(|exe| !exe.is_empty())
     }
 
+    /// Tiến trình mẹ còn chạy. Windows dùng lại PID: số của mẹ đã sang chương trình mở sau thì không phải mẹ nữa.
+    pub fn parent_of(&self, pid: u32) -> Option<&ProcStatic> {
+        let child = self.live.get(&pid)?;
+        let parent = self.live.get(&child.data.ppid)?;
+        is_parent(parent, child).then_some(&parent.data)
+    }
+
     pub fn children_of(&self, pid: u32) -> Vec<u32> {
         let Some(parent) = self.live.get(&pid) else {
             return Vec::new();
         };
         self.live
             .values()
-            .filter_map(|child| {
-                (child.data.ppid == pid && child.data.pid != pid && child.created >= parent.created)
-                    .then_some(child.data.pid)
-            })
+            .filter_map(|child| is_parent(parent, child).then_some(child.data.pid))
             .collect()
     }
+}
+
+/// Mẹ phải mở trước con. PID 4 (System) là ngoại lệ: Registry và Secure System ghi giờ bắt đầu sớm hơn nó. procview.js dùng cùng luật.
+fn is_parent(parent: &LiveProc, child: &LiveProc) -> bool {
+    let (p, c) = (&parent.data, &child.data);
+    c.ppid == p.pid && c.pid != p.pid && (p.pid == 4 || parent.created <= child.created)
 }
 
 impl LiveProc {
@@ -932,6 +966,93 @@ fn make_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Một mục SYSTEM_PROCESS_INFORMATION tự dựng: 2 luồng, khối số đo đĩa (nếu có), tên tệp, rồi `tail` byte đệm.
+    fn entry(block: Option<(i64, i64)>, last: bool) -> Vec<u64> {
+        let threads = 2;
+        let after = size_of::<RawProc>() / 8 + threads * 10;
+        let mut b = vec![0u64; after];
+        b[0] = (threads as u64) << 32;
+        (b[29], b[30]) = (7_000, 900); // bộ đếm đọc / ghi chung
+        if let Some((r, w)) = block {
+            b.extend([r as u64, w as u64, 1, 1, 0, 0]);
+        }
+        let name = b.len();
+        b.extend([0x0061_0061_0061_0061; 4]); // "aaaa…"
+        if !last {
+            b[0] |= b.len() as u64 * 8;
+            b.extend([0; 64]);
+        }
+        // địa chỉ của tên: sau khi mảng không còn dời chỗ nữa
+        b[8] = b.as_ptr() as u64 + name as u64 * 8;
+        b
+    }
+
+    fn disk_of(b: &[u64]) -> u64 {
+        let snapshot = bytes(b, size_of_val(b));
+        let raw = unsafe { snapshot.as_ptr().cast::<RawProc>().read_unaligned() };
+        disk_bytes(snapshot, 0, &raw)
+    }
+
+    #[test]
+    fn disk_figure_comes_from_the_disk_counters() {
+        for last in [false, true] {
+            assert_eq!(disk_of(&entry(Some((300, 20)), last)), 320);
+            // không có khối số đo: không đọc nhầm tên tệp thành số
+            assert_eq!(disk_of(&entry(None, last)), 7_900);
+            assert_eq!(disk_of(&entry(Some((-1, 20)), last)), 7_900);
+        }
+        // số luồng vô lý: không đọc ra ngoài bộ đệm
+        let mut b = entry(Some((300, 20)), true);
+        b[0] = u64::from(u32::MAX) << 32;
+        assert_eq!(disk_of(&b), 7_900);
+    }
+
+    #[test]
+    fn a_reused_parent_pid_is_not_the_parent() {
+        let live = |pid: u32, ppid: u32, created: i64| {
+            let row = ProcRow { pid, cpu: 0.0, mem: 0, disk: 0, threads: 0, handles: 0 };
+            let data = ProcStatic {
+                pid, ppid, name: String::new(), exe: String::new(), odd_place: false, desc: String::new(), publisher: String::new(), cmd: String::new(),
+                start_ms: 0, session: 0, elevated: false, user: String::new(), kind: String::new(), own: false,
+            };
+            (pid, LiveProc { data, exe_lower: String::new(), created, cpu_ticks: 0, disk_bytes: 0, row, seen: true, is_windows: false })
+        };
+        let mut s = ProcSampler::new();
+        // 20 mở 30; mẹ của 20 (PID 30) đã thoát và số 30 sang tiến trình con: không được thành vòng
+        s.live = HashMap::from([live(4, 0, 500), live(8, 4, 400), live(20, 30, 1_000), live(30, 20, 2_000), live(40, 99, 1_500)]);
+        assert_eq!(s.parent_of(30).map(|p| p.pid), Some(20));
+        assert!(s.parent_of(20).is_none() && s.parent_of(40).is_none() && s.parent_of(4).is_none());
+        assert_eq!((s.children_of(20), s.children_of(30)), (vec![30], vec![]));
+        assert_eq!(s.parent_of(8).map(|p| p.pid), Some(4), "Registry / Secure System ghi giờ sớm hơn System");
+    }
+
+    /// Trên máy thật: ghi thẳng xuống đĩa được tính, đọc lại tệp đang nằm trong bộ nhớ đệm thì không.
+    #[test]
+    fn machine_disk_column_counts_the_disk_only() {
+        use std::io::Write;
+        use std::os::windows::fs::OpenOptionsExt;
+        const MB: usize = 1 << 20;
+        let path = std::env::temp_dir().join(format!("fomeg-disk-{}.tmp", std::process::id()));
+        let mut s = ProcSampler::new();
+        let me = std::process::id();
+        let mut disk = || {
+            s.sample();
+            s.live[&me].disk_bytes as usize
+        };
+        let before = disk();
+        // FILE_FLAG_WRITE_THROUGH
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(0x8000_0000).open(&path).unwrap();
+        f.write_all(&vec![7u8; 16 * MB]).unwrap();
+        drop(f);
+        let written = disk();
+        let read = std::fs::read(&path).unwrap().len();
+        let after = disk();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(read, 16 * MB);
+        assert!(written - before >= 16 * MB, "ghi {} byte", written - before);
+        assert!(after - written < 4 * MB, "đọc từ bộ nhớ đệm mà tính {} byte", after - written);
+    }
 
     /// Lấy mẫu thật như luồng monitor: đọc được RAM của tiến trình SYSTEM và đường dẫn exe của chính test.
     #[test]

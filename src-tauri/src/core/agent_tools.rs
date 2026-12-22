@@ -20,7 +20,7 @@ use super::gpu::{GpuMetrics, GpuSampler};
 use super::metrics::{Metrics, MetricsSampler};
 use super::procs::{ProcRow, ProcSampler, ProcStatic};
 use super::util::ellipsis;
-use super::{ports, scan, secrets, Item, ScanResult};
+use super::{ports, scan, secrets, track, Item, ScanResult};
 
 /// Trần độ dài một kết quả (ký tự).
 pub const MAX_OUT: usize = 6000;
@@ -269,6 +269,17 @@ impl<'a> Toolbox<'a> {
         self.procs.as_ref()?.get_static(pid)
     }
 
+    /// Các tiến trình mẹ còn chạy, từ gần tới xa (tối đa 8), và PID mẹ của cái xa nhất.
+    fn ancestors(&self, p: &ProcStatic) -> (Vec<String>, u32) {
+        let (mut chain, mut last) = (Vec::new(), p.clone());
+        while chain.len() < 8 {
+            let Some(x) = self.procs.as_ref().and_then(|ps| ps.parent_of(last.pid)) else { break };
+            chain.push(format!("{} {}", x.name, x.pid));
+            last = x.clone();
+        }
+        (chain, last.ppid)
+    }
+
     fn scan(&mut self) -> &ScanResult {
         if self.scan.as_ref().is_none_or(|(t, _)| t.elapsed() > SCAN_FRESH) {
             self.scan = Some((Instant::now(), scan::run()));
@@ -364,7 +375,8 @@ impl<'a> Toolbox<'a> {
         }
         let _ = writeln!(s, "{} tiến trình{}, sắp theo {sort}. Cột: tên PID (cha) · CPU · RAM · đĩa/s · GPU · loại", ps.len(), if needle.is_some() { " khớp" } else { "" });
         for (p, r) in ps.iter().take(limit) {
-            let _ = writeln!(s, "{} {} (cha {}) · {:.1}% · {} · {}/s · {:.0}% · {}{}", p.name, p.pid, p.ppid, r.cpu, sz(r.mem), sz(r.disk), gpu.get(&p.pid).unwrap_or(&0.0), kind_vi(&p.kind), if p.elevated { " · Admin" } else { "" });
+            let gone = if p.ppid != 0 && self.procs.as_ref().is_some_and(|ps| ps.parent_of(p.pid).is_none()) { " đã thoát" } else { "" };
+            let _ = writeln!(s, "{} {} (cha {}{gone}) · {:.1}% · {} · {}/s · {:.0}% · {}{}", p.name, p.pid, p.ppid, r.cpu, sz(r.mem), sz(r.disk), gpu.get(&p.pid).unwrap_or(&0.0), kind_vi(&p.kind), if p.elevated { " · Admin" } else { "" });
         }
         if ps.len() > limit {
             let _ = writeln!(s, "… và {} tiến trình nữa", ps.len() - limit);
@@ -400,20 +412,9 @@ impl<'a> Toolbox<'a> {
             let _ = writeln!(s, "Dòng lệnh: {}", secrets::redact(&p.cmd));
         }
         // cha
-        let mut chain = Vec::new();
-        let mut cur = p.ppid;
-        let mut seen = HashSet::from([pid]);
-        while cur != 0 && seen.insert(cur) && chain.len() < 8 {
-            match self.info(cur) {
-                Some(x) => {
-                    chain.push(format!("{} {}", x.name, x.pid));
-                    cur = x.ppid;
-                }
-                None => {
-                    chain.push(format!("PID {cur} (đã thoát)"));
-                    break;
-                }
-            }
+        let (mut chain, last) = self.ancestors(&p);
+        if last != 0 && chain.len() < 8 {
+            chain.push(format!("PID {last} (đã thoát)"));
         }
         if !chain.is_empty() {
             let _ = writeln!(s, "Được khởi chạy bởi: {}", chain.join(" ← "));
@@ -429,7 +430,7 @@ impl<'a> Toolbox<'a> {
         if !svcs.is_empty() {
             let _ = writeln!(s, "Chạy dịch vụ: {}", svcs.join(", "));
         }
-        let starts: Vec<String> = scan.startup.iter().filter(|x| !exe.is_empty() && x.file_path.to_lowercase() == exe).map(|x| format!("{} [{}{}]", x.name, x.source, if x.on { "" } else { ", đang tắt" })).collect();
+        let starts: Vec<String> = scan.startup.iter().filter(|x| !exe.is_empty() && track::runs(x, &exe)).map(|x| format!("{} [{}{}]", x.name, x.source, if x.on { "" } else { ", đang tắt" })).collect();
         if !starts.is_empty() {
             let _ = writeln!(s, "Khởi động cùng Windows qua: {}", starts.join("; "));
         }
@@ -446,14 +447,7 @@ impl<'a> Toolbox<'a> {
         self.fresh();
         let p = self.info(pid).cloned().ok_or_else(|| format!("Không có tiến trình PID {pid}."))?;
         let mut s = String::new();
-        let mut chain = Vec::new();
-        let mut cur = p.ppid;
-        let mut seen = HashSet::from([pid]);
-        while cur != 0 && seen.insert(cur) && chain.len() < 8 {
-            let Some(x) = self.info(cur) else { break };
-            chain.push(format!("{} {}", x.name, x.pid));
-            cur = x.ppid;
-        }
+        let (mut chain, _) = self.ancestors(&p);
         if !chain.is_empty() {
             chain.reverse();
             let _ = writeln!(s, "Tổ tiên: {}", chain.join(" → "));

@@ -67,6 +67,10 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **AI assistant suggestions to end an app cover all of its processes.** An app with more than 40 processes used to be ended only in part.
 - **Restart keeps the working folder and environment variables.** A program started with a relative path, such as `node server.js`, used to exit right after the restart while the app reported success. The app now says so with the exit code when a program exits right away, and waits up to 30 seconds when the old copy closes slowly.
 - **The window no longer stays blank when WebView2 fails.** If the part that draws the app exits (out of memory, ended from outside), the page reloads by itself; if WebView2 exits as a whole, the app reopens after its running work is done.
+- **The Disk column on the Processes page measures the drives only.** It used to include network traffic and data read from the cache, so it could point at the wrong program; the numbers are now usually lower and close to the Performance page. The AI assistant and MCP use the same figure.
+- **The Startup page finds Zalo, Discord and other apps that open through a launcher.** RAM and status include the copy running in a version folder instead of saying "Not running". Entries that run through cmd, PowerShell or rundll32 say "Unknown".
+- **RAM of services that share a `svchost` counts once.** The total for several selected services and the "Most RAM" list no longer add it repeatedly, and a PID that now belongs to another program no longer counts for the service.
+- **The Tree view on the Processes page shows the right parent.** When Windows reused a PID, a process could appear under an unrelated program, and sometimes a whole branch was missing.
 
 ### Security
 

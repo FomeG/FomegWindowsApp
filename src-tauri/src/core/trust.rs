@@ -12,7 +12,7 @@ use windows::Win32::Security::Cryptography::{CertGetNameStringW, CERT_CONTEXT, C
 
 use super::util::{self, owner_sid, stamp, wide, windir};
 use super::Item;
-use crate::state::GENERIC_HOSTS;
+use super::track::GENERIC_HOSTS;
 
 pub const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 

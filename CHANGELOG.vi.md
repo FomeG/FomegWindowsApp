@@ -67,6 +67,10 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Đề xuất kết thúc ứng dụng của trợ lý AI xử lý đủ mọi tiến trình.** Trước đây ứng dụng có hơn 40 tiến trình chỉ được kết thúc một phần.
 - **Khởi động lại giữ đúng thư mục làm việc và biến môi trường.** Chương trình mở bằng đường dẫn tương đối như `node server.js` trước đây thoát ngay sau khi mở lại mà app vẫn báo thành công. Giờ app báo rõ khi chương trình thoát ngay kèm mã lỗi, và chờ tới 30 giây nếu bản cũ đóng chậm.
 - **Cửa sổ không còn trắng khi WebView2 gặp sự cố.** Phần hiển thị của app thoát giữa chừng (thiếu bộ nhớ, bị kết thúc từ ngoài) thì trang tự tải lại; cả WebView2 thoát thì app tự mở lại sau khi làm xong việc đang chạy.
+- **Cột Đĩa ở trang Tiến trình đo đúng ổ đĩa.** Trước đây số này tính cả mạng và dữ liệu đọc từ bộ nhớ đệm nên có thể chỉ nhầm chương trình; giờ thường thấp hơn trước và gần với trang Hiệu năng. Trợ lý AI và MCP dùng cùng số này.
+- **Trang Khởi động thấy đúng Zalo, Discord và các app mở qua tệp trung gian.** RAM và trạng thái tính cả bản đang chạy trong thư mục phiên bản, thay vì "Không chạy". Mục chạy qua cmd, PowerShell hay rundll32 ghi "Không rõ".
+- **RAM của dịch vụ dùng chung `svchost` chỉ tính một lần.** Tổng RAM khi chọn nhiều dịch vụ và danh sách "Tốn RAM nhất" không còn cộng lặp; số PID đã sang chương trình khác không còn tính cho dịch vụ.
+- **Chế độ Cây ở trang Tiến trình xếp đúng tiến trình mẹ.** Khi Windows dùng lại PID, tiến trình từng nằm dưới một chương trình không liên quan, có lúc mất cả nhánh.
 
 ### Bảo mật
 

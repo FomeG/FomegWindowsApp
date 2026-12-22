@@ -16,6 +16,16 @@ const SECTIONS = [['app', 'procs.section.app'], ['background', 'procs.section.ba
 
 const NUM = { cpu: 1, mem: 1, disk: 1, gpu: 1, thr: 1, hnd: 1, pid: 1, uptime: 1 };
 
+/**
+ * Tiến trình mẹ còn chạy của `p`, hoặc null. Windows dùng lại PID: số của mẹ đã sang chương trình mở SAU con thì không phải mẹ (không
+ * kiểm thì cây sai, có khi thành vòng và mất cả nhánh). PID 4 là ngoại lệ: Registry / Secure System ghi giờ sớm hơn System.
+ * Cùng luật với `is_parent` trong core/procs.rs.
+ */
+export function parentOf(map, p) {
+  const q = p.ppid !== p.pid ? map.get(p.ppid) : null;
+  return q && (q.pid === 4 || !((q.start_ms || 0) > (p.start_ms || 0))) ? q : null;
+}
+
 function cmpFor(sort) {
   const { key, desc } = sort;
   const dir = desc ? -1 : 1;
@@ -79,11 +89,11 @@ export function buildRows(map, o) {
     const kids = new Map();
     const roots = [];
     for (const p of map.values()) {
-      const par = p.ppid !== p.pid && map.has(p.ppid) ? p.ppid : null;
-      if (par == null) roots.push(p);
+      const par = parentOf(map, p);
+      if (!par) roots.push(p);
       else {
-        let a = kids.get(par);
-        if (!a) kids.set(par, (a = []));
+        let a = kids.get(par.pid);
+        if (!a) kids.set(par.pid, (a = []));
         a.push(p);
       }
     }

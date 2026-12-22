@@ -627,10 +627,6 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
         let mut sampler = crate::core::procs::ProcSampler::new();
         let rows: HashMap<u32, u64> = sampler.sample().rows.into_iter().map(|r| (r.pid, r.mem)).collect();
         let all = sampler.all_static();
-        let mut kids: HashMap<u32, u32> = HashMap::new();
-        for p in &all {
-            *kids.entry(p.ppid).or_default() += 1;
-        }
         let missing = |target: &str, pid: u32, why: String| ProcLookup {
             target: target.to_string(),
             pid,
@@ -671,7 +667,7 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
                     exe: p.exe.clone(),
                     desc: p.desc.clone(),
                     mem: mem(p.pid),
-                    children: kids.get(&p.pid).copied().unwrap_or(0),
+                    children: sampler.children_of(p.pid).len() as u32,
                     started: p.start_ms,
                     blocked,
                 });

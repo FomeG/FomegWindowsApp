@@ -46,7 +46,7 @@ export default {
 
   'procs.total_tip.cpu': 'Tổng CPU của máy',
   'procs.total_tip.mem': 'Bộ nhớ đã dùng / tổng RAM',
-  'procs.total_tip.disk': 'Tổng đọc + ghi của mọi tiến trình',
+  'procs.total_tip.disk': 'Tổng đọc + ghi ổ đĩa của mọi tiến trình (không tính mạng và dữ liệu đọc từ bộ nhớ đệm)',
   'procs.total_tip.gpu': 'GPU bận nhất',
 
   'procs.status.app': 'Ứng dụng',

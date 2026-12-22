@@ -33,6 +33,7 @@ pub mod services;
 pub mod shell;
 pub mod smbios;
 pub mod tasks;
+pub mod track;
 pub mod trust;
 pub mod ui_prefs;
 pub mod usage;
@@ -77,6 +78,8 @@ pub struct Item {
     pub critical: bool,
     /// Số dịch vụ dùng chung tiến trình (svchost)
     pub shared: u32,
+    /// Mục khởi động không gắn được với tiến trình nào (chạy qua cmd, rundll32… hoặc không có tệp): không biết nó có đang chạy không
+    pub untracked: bool,
 }
 
 impl Item {

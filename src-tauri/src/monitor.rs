@@ -13,7 +13,8 @@ use tauri::{AppHandle, Emitter};
 use crate::core::gpu::GpuSampler;
 use crate::core::metrics::{Metrics, MetricsSampler};
 use crate::core::procs::{ProcSampler, ProcStatic};
-use crate::state::{AppState, HistPoint, Matcher, PortProc, PORT_WATCH_MS};
+use crate::core::track::{self, Matcher};
+use crate::state::{AppState, HistPoint, PortProc, PORT_WATCH_MS};
 
 #[derive(Serialize, Clone)]
 struct TopProc {
@@ -113,12 +114,17 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                 // --- RAM theo mục khởi động / dịch vụ ---------------------------------
                 let mut by_pid: HashMap<u32, u64> = HashMap::with_capacity(s.rows.len());
                 let mut by_path: HashMap<&str, u64> = HashMap::new();
+                // app chạy trong thư mục phiên bản, tính cho exe cùng tên ở thư mục ngoài (track::unversioned)
+                let mut by_launcher: HashMap<String, u64> = HashMap::new();
                 let mut groups: HashMap<String, (String, u64, u32, f32)> = HashMap::new();
                 for r in &s.rows {
                     by_pid.insert(r.pid, r.mem);
                     if let Some(exe) = ps.exe_of(r.pid) {
                         if !exe.is_empty() {
                             *by_path.entry(exe).or_insert(0) += r.mem;
+                            if let Some(launcher) = track::unversioned(exe) {
+                                *by_launcher.entry(launcher).or_insert(0) += r.mem;
+                            }
                         }
                     }
                     let name = ps.get_static(r.pid).map(|x| x.name.as_str()).unwrap_or("?");
@@ -153,11 +159,17 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                     last_ram.clear();
                 }
                 let mut items = Vec::new();
-                if let Ok(tr) = st.tracked.lock() {
-                    for x in tr.iter() {
-                        let b = match &x.m {
-                            Matcher::Pid(pid) => by_pid.get(pid).copied().unwrap_or(0),
-                            Matcher::Path(p) => by_path.get(p.as_str()).copied().unwrap_or(0),
+                if let Ok(mut tr) = st.tracked.lock() {
+                    for x in tr.iter_mut() {
+                        let b = match &mut x.m {
+                            Matcher::Pid { pid, start } => match (ps.get_static(*pid).map(|p| p.start_ms), by_pid.get(pid)) {
+                                // PID đã sang chương trình khác thì không phải dịch vụ này nữa
+                                (Some(now), Some(mem)) if *start.get_or_insert(now) == now => *mem,
+                                _ => 0,
+                            },
+                            Matcher::Path(p) => {
+                                by_path.get(p.as_str()).copied().unwrap_or(0) + by_launcher.get(p.as_str()).copied().unwrap_or(0)
+                            }
                             Matcher::Prefix(pre) => {
                                 by_path.iter().filter(|(k, _)| k.contains(pre.as_str())).map(|(_, v)| *v).sum()
                             }

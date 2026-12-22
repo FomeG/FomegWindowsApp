@@ -46,7 +46,7 @@ export default {
 
   'procs.total_tip.cpu': 'Total CPU usage',
   'procs.total_tip.mem': 'Memory in use / total RAM',
-  'procs.total_tip.disk': 'Total read + write of all processes',
+  'procs.total_tip.disk': 'Total disk read + write of all processes (network and cached reads are not counted)',
   'procs.total_tip.gpu': 'Busiest GPU',
 
   'procs.status.app': 'App',

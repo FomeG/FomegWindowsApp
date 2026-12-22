@@ -4,6 +4,7 @@
   // - chọn 1 hàng (tiến trình hoặc nhóm) -> chi tiết + biểu đồ 2 phút + thao tác nhanh.
   // Số liệu đọc theo procs.version / sys.m; lịch sử tiến trình lấy từ vòng đệm trong procs.svelte.js.
   import { procs } from './procs.svelte.js';
+  import { parentOf } from './procview.js';
   import { sys } from './sys.svelte.js';
   import { store } from './store.svelte.js';
   import { ai } from './ai.svelte.js';
@@ -48,13 +49,13 @@
   });
   const parent = $derived.by(() => {
     procs.version;
-    return p ? procs.map.get(p.ppid) || null : null;
+    return p ? parentOf(procs.map, p) : null;
   });
   const children = $derived.by(() => {
     procs.version;
     if (!p) return 0;
     let n = 0;
-    for (const c of procs.map.values()) if (c.ppid === p.pid && c.pid !== p.pid) n++;
+    for (const c of procs.map.values()) if (c.ppid === p.pid && parentOf(procs.map, c)) n++;
     return n;
   });
   // dịch vụ đang chạy trong tiến trình này (svchost chứa nhiều dịch vụ)

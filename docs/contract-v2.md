@@ -113,7 +113,7 @@ write-tested (with the user's normal rights, also when the app is elevated) befo
 
 ## Startup items and services — `core/scan.rs`, `core/actions.rs`
 
-`Item` is documented on the struct in `core/mod.rs` (`kind`, `key1`–`key3`). A service appears twice: `Svc` in `services` and a `Service` copy in `startup`.
+`Item` is documented on the struct in `core/mod.rs` (`kind`, `key1`–`key3`). A service appears twice: `Svc` in `services` and a `Service` copy in `startup`. `untracked: true` = a startup entry the app can't tie to a process (it runs through cmd, PowerShell, rundll32… or names no file): the UI says "unknown", not "not running".
 
 - `scan()` → `{ startup: Item[], services: Item[], took_ms, timings: [[name, ms]], warnings: string[] }`
 - `toggle_items({ items, on })` → `[{ id, ok, item?, error? }]` — `item` = the entry read again after the change. RunOnce / Policy entries (`RegMove`) are refused when their command is no longer the one in `item`, when the original key is not one of the four known keys, or when another command already has that name. `item.user_backup`: a machine-wide entry an older version stored in HKCU; the page shows the command and asks before enabling it.
@@ -187,7 +187,7 @@ true the next `procs` event has `reset: true` with every process in `added`.
   "windows": { "17824": "Claude", "21384": "Brave" }
 }
 ```
-- `rows`: one per live process: `[pid, cpu %, private working set bytes, disk bytes/s (read+write), gpu %, threads, handles]`.
+- `rows`: one per live process: `[pid, cpu %, private working set bytes, disk bytes/s (read+write on the drives only: no network, pipes or cached reads), gpu %, threads, handles]`.
   CPU % is of the whole machine (like Task Manager, 0..100).
 - `kind`: `"app"` (has a visible top-level window, or its ancestor in the same exe group does),
   `"background"`, or `"windows"` (system process: in a part of %windir% only admins can write to, a system process name running
