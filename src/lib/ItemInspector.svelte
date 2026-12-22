@@ -101,14 +101,15 @@
     if (text && (await copyText(text))) toasts.success(t(okKey));
     else toasts.error(t('startup.insp.copy_failed'));
   }
-  function askAi() {
+  async function askAi() {
     const it = item;
+    const command = await ai.safeCommand(it.command);
     const lines = [
       // tên tác vụ của app chứa SID của người dùng: không gửi cho model
       isSvc ? t('startup.ai.svc_q', { name: it.name, key: it.key1 }) : t('startup.ai.item_q', { name: ownTask ? OWN_TASK_MODEL_NAME : it.name }),
       t('startup.ai.source', { v: it.source || KIND_LABELS[it.kind] }),
       t('startup.ai.publisher', { v: it.publisher || t('startup.ai.unknown') }),
-      t('startup.ai.command', { v: it.command || t('startup.ai.unknown') }),
+      t('startup.ai.command', { v: command || t('startup.ai.unknown') }),
     ];
     if (it.description) lines.push(t('startup.ai.description', { v: it.description }));
     if (svc) lines.push(t('startup.ai.mode', { mode: START_LABELS[svc.start_type] || svc.start_type, state: STATE_LABELS[svc.state] || svc.state }));

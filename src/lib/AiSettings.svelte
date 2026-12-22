@@ -1,6 +1,7 @@
 <script>
   // Cài đặt trợ lý AI dùng chung cho trang Cài đặt và panel trợ lý: nhà cung cấp, khoá, Base URL, model, mức suy nghĩ, công cụ.
   import { ai, PROVIDERS, EFFORTS } from './ai.svelte.js';
+  import { store } from './store.svelte.js';
   import OptionRow from './OptionRow.svelte';
   import Glyph from './Glyph.svelte';
   import { t } from './i18n.svelte.js';
@@ -24,6 +25,40 @@
     const typed = input.value;
     const api_key = typed.trim();
     if (api_key && await ai.saveProvider(target, { api_key }) && input.value === typed) input.value = '';
+  }
+  async function deleteKey(target) {
+    if (await store.confirm({ title: t('settings.ai.key_delete_title'), message: t('settings.ai.key_delete_msg'), okLabel: t('settings.ai.key_delete'), danger: true })) {
+      ai.saveProvider(target, { api_key: '' });
+    }
+  }
+  /** Giao thức + máy + cổng của một địa chỉ; '' = trống hoặc sai (backend sẽ báo lỗi). */
+  function originOf(url) {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return '';
+    }
+  }
+  // Khoá đã lưu là của máy chủ cũ: đổi sang máy chủ khác thì app xoá nó, trừ khi người dùng chọn gửi nó tới địa chỉ mới.
+  async function saveBase(target, e) {
+    const input = e.currentTarget;
+    const s = active;
+    const base_url = (input.value = input.value.trim());
+    const from = originOf(s.base_url || s.default_base_url);
+    const to = originOf(base_url || s.default_base_url);
+    const patch = { base_url };
+    if (s.has_key && from && to && from !== to) {
+      const { ok, checked } = await store.confirm({
+        title: t('settings.ai.base_move_title'), message: t('settings.ai.base_move_msg', { from, to }),
+        okLabel: t('settings.ai.base_move_ok'), checkLabel: t('settings.ai.base_move_keep'),
+      });
+      if (!ok) {
+        input.value = s.base_url;
+        return;
+      }
+      patch.keep_key = checked;
+    }
+    ai.saveProvider(target, patch);
   }
   async function setCfg(key, v) {
     saving = key;
@@ -50,12 +85,12 @@
         {/snippet}
         <input id="{uid}-key" type="password" class="inp" aria-label="API key" placeholder={active.has_key ? t('settings.ai.key_replace') : t('settings.ai.key_enter')} autocomplete="off" spellcheck="false" onchange={(e) => saveKey(target, e)} onkeydown={commitOnEnter} />
         {#if active.has_key}
-          <button type="button" class="btn sm danger" onclick={() => ai.saveProvider(target, { api_key: '' })}><Glyph name="delete" size={12} /> {t('settings.ai.key_delete')}</button>
+          <button type="button" class="btn sm danger" onclick={() => deleteKey(target)}><Glyph name="delete" size={12} /> {t('settings.ai.key_delete')}</button>
         {/if}
       </OptionRow>
 
       <OptionRow glyph="network" title={target === 'custom' ? t('settings.ai.base_required') : 'Base URL'} desc={target === 'custom' ? 'LM Studio, Ollama (http://localhost:11434/v1), OpenRouter, proxy…' : t('settings.ai.base_desc')}>
-        <input id="{uid}-base" type="url" class="inp" aria-label="Base URL" value={active.base_url} placeholder={target === 'custom' ? 'http://localhost:1234/v1' : active.default_base_url} required={target === 'custom'} spellcheck="false" onchange={(e) => saveField(target, 'base_url', e)} onkeydown={commitOnEnter} />
+        <input id="{uid}-base" type="url" class="inp" aria-label="Base URL" value={active.base_url} placeholder={target === 'custom' ? 'http://localhost:1234/v1' : active.default_base_url} required={target === 'custom'} spellcheck="false" onchange={(e) => saveBase(target, e)} onkeydown={commitOnEnter} />
       </OptionRow>
 
       <OptionRow glyph="robot" title="Model" desc={t('settings.ai.model_desc')}>

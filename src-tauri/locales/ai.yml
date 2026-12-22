@@ -60,6 +60,9 @@ ai.err.bad_key:
 ai.err.invalid_url:
   vi: 'URL API không hợp lệ. Hãy dùng địa chỉ bắt đầu bằng http:// hoặc https://.'
   en: 'Invalid API URL. Use an address starting with http:// or https://.'
+ai.err.http_public:
+  vi: 'Địa chỉ này không mã hoá (http://). App chỉ dùng http:// cho máy này và mạng nội bộ; hãy đổi sang https://.'
+  en: 'This address is not encrypted (http://). The app uses http:// only for this PC and the local network; use https:// instead.'
 ai.err.no_custom_url:
   vi: 'Chưa nhập URL API cho Custom.'
   en: 'No API URL entered for Custom.'

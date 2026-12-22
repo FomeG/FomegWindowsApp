@@ -724,7 +724,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       return out;
     },
     async ai_get_config() { await sleep(30); return cfgOut(); },
-    async ai_set_config({ provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key }) {
+    async ai_set_config({ provider, include_context, tools, keep_chats, target, model, effort, base_url, api_key, keep_key }) {
       await sleep(120);
       provider ??= ai.provider;
       target ??= provider;
@@ -734,12 +734,15 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       if (base_url !== undefined) {
         base_url = base_url.trim();
         if (base_url) {
+          let publicHttp = false;
           try {
             const url = new URL(base_url);
             if (!['https:', 'http:'].includes(url.protocol)) throw new Error();
+            publicHttp = url.protocol === 'http:' && !/^(localhost|127\.|10\.|192\.168\.)|\.(local|lan)$/.test(url.hostname) && url.hostname.includes('.');
           } catch {
             throw 'Base URL không hợp lệ. Hãy nhập địa chỉ HTTP hoặc HTTPS.';
           }
+          if (publicHttp) throw 'Địa chỉ này không mã hoá (http://). App chỉ dùng http:// cho máy này và mạng nội bộ; hãy đổi sang https://.';
         }
       }
       ai.provider = provider;
@@ -755,7 +758,12 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       }
       if (model !== undefined) settings.model = model.trim();
       if (effort !== undefined && target === 'anthropic') settings.effort = effort;
-      if (base_url !== undefined) settings.base_url = base_url;
+      if (base_url !== undefined) {
+        const originOf = (u) => (u ? new URL(u).origin : '');
+        const had = originOf(settings.base_url || settings.default_base_url);
+        if (had && had !== originOf(base_url || settings.default_base_url) && api_key === undefined && keep_key !== true) settings.has_key = false;
+        settings.base_url = base_url;
+      }
       if (api_key !== undefined) {
         const key = api_key.trim();
         settings.has_key = !!key;
@@ -763,6 +771,9 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
         else badKeys.delete(target);
       }
       return cfgOut();
+    },
+    async mask_secrets({ text }) {
+      return text.replace(/((?:password|token|secret|api[-_]?key)[=: ]+)\S+/gi, '$1[đã ẩn]');
     },
     async ai_list_models({ provider }) {
       await sleep(450);

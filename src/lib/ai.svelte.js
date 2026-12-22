@@ -220,6 +220,16 @@ class Ai {
     else this.ask(q);
   }
 
+  /** Dòng lệnh đã che mật khẩu / token để đưa vào câu hỏi; '' = trống hoặc không che được thì không gửi. */
+  async safeCommand(cmd) {
+    if (!cmd) return '';
+    try {
+      return await api.maskSecrets(cmd);
+    } catch {
+      return '';
+    }
+  }
+
   /** Mở panel và điền sẵn câu hỏi (không tự gửi). */
   ask(text) {
     this.toggle(true);

@@ -1043,6 +1043,12 @@ impl Scan {
     }
 
     /// Số liệu (tổng kích thước, số tệp) của thư mục `path` nếu nằm trong cây.
+    /// `path` là thư mục gốc của lần quét này hoặc nằm trong đó.
+    pub fn covers(&self, path: &str) -> bool {
+        let root = self.root.trim_end_matches('\\').to_lowercase();
+        path.to_lowercase().strip_prefix(&root).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+    }
+
     pub fn dir_stats(&self, path: &str) -> Option<(u64, u64, bool)> {
         let t = lock(&self.tree);
         let id = t.find(&self.root, path)?;
@@ -1891,6 +1897,7 @@ mod tests {
         let id = s.find(&proj.to_uppercase().replace('\\', "/")).unwrap();
         assert_eq!(s.path_of(id).unwrap(), proj);
         assert!(s.find(&format!("{proj}2")).is_none());
+        assert!(s.covers(&proj.to_uppercase()) && s.covers(&s.root) && !s.covers(&format!("{}2", s.root.trim_end_matches('\\'))));
         assert_eq!(s.dir_stats(&proj).unwrap().0, 7100);
         let text = s.ai_summary(Some(&proj));
         assert!(text.contains("đã quét xong") && text.contains("Thư mục đang hỏi") && text.contains("big.iso"), "{text}");

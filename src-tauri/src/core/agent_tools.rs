@@ -20,7 +20,7 @@ use super::gpu::{GpuMetrics, GpuSampler};
 use super::metrics::{Metrics, MetricsSampler};
 use super::procs::{ProcRow, ProcSampler, ProcStatic};
 use super::util::ellipsis;
-use super::{ports, scan, Item, ScanResult};
+use super::{ports, scan, secrets, Item, ScanResult};
 
 /// Trần độ dài một kết quả (ký tự).
 pub const MAX_OUT: usize = 6000;
@@ -147,7 +147,7 @@ impl<'a> Toolbox<'a> {
             })),
             tool("drives", "Every drive with type, file system, size and free space.", none()),
             tool("disk_usage", "Largest folders and likely junk/cache folders from the Disk page's EXISTING scan (whatever drive the user scanned), optionally details of one folder. If the folder is not in that scan, call scan_folder instead of asking the user to scan.", json!({ "type": "object", "properties": { "path": { "type": "string" } } })),
-            tool("scan_folder", "Measure ONE folder right now (any path, e.g. C:\\Users\\A\\.cache or a cache from cleanup_report): total size, file count, and the biggest subfolders as a tree `depth` levels deep with sizes, file counts and last-modified month. Read-only (names, sizes, dates; never file contents), does not follow junctions, stops after ~12 s and then reports minimum sizes. Use it to see what is inside a folder before suggesting to clean or delete it; never ask the user to scan first. Then folder_files for the files of one subfolder.", json!({
+            tool("scan_folder", "Measure ONE folder right now (any path on a drive of this PC, not \\\\server\\share; e.g. C:\\Users\\A\\.cache or a cache from cleanup_report): total size, file count, and the biggest subfolders as a tree `depth` levels deep with sizes, file counts and last-modified month. Read-only (names, sizes, dates; never file contents), does not follow junctions, stops after ~12 s and then reports minimum sizes. Use it to see what is inside a folder before suggesting to clean or delete it; never ask the user to scan first. Then folder_files for the files of one subfolder.", json!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Full path of the folder" },
@@ -170,7 +170,7 @@ impl<'a> Toolbox<'a> {
             })),
             tool("app_folders", "Folders that belong to ONE installed app (install folder + data folders in AppData, ProgramData, Program Files, profile dot-folders found by the app's name / exe / publisher), measured, with folders also used by another installed app marked shared. Use it before advising to uninstall, or to say what stays after uninstalling.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Part of the app name as listed by installed_apps" } }, "required": ["name"] })),
             tool("leftovers", "What uninstalled apps left behind: folders of apps that were removed (the app remembers apps it saw before), data of Store apps that are no longer installed, and WindowsApps folders no longer used by this account (packages of other accounts, old versions, orphans – those are only reported). Measured sizes. Folders can be proposed for deletion in an `xoa` block. Takes up to ~15 s.", none()),
-            tool("environment_variables", "Windows environment variables of the user and of the system, read from the registry like the Environment Variables dialog: raw value (with %VAR% unexpanded) and its expansion, REG_EXPAND_SZ, list variables (Path, PSModulePath, PATHEXT…) split into entries marked missing folder / duplicate / already in the system variable, effective PATH length. Values of variables whose name looks secret (KEY, TOKEN, PASSWORD…) are hidden – never ask for them. Changes are proposed in a `bien_moi_truong` block, never made by you.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Only variables whose name contains this (e.g. path)" } } })),
+            tool("environment_variables", "Windows environment variables of the user and of the system, read from the registry like the Environment Variables dialog: raw value (with %VAR% unexpanded) and its expansion, REG_EXPAND_SZ, list variables (Path, PSModulePath, PATHEXT…) split into entries marked missing folder / duplicate / already in the system variable, effective PATH length. Only values that are clearly harmless (paths, numbers, a few well-known variables) are shown; every other value is hidden as •••• because it may be a secret – hidden does not mean broken, and never ask for it. Changes are proposed in a `bien_moi_truong` block, never made by you.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Only variables whose name contains this (e.g. path)" } } })),
             tool("app_info", "This app: version, running as administrator or not, update interval, performance history length, and whether it starts with Windows (its logon task).", none()),
         ]
     }
@@ -394,7 +394,7 @@ impl<'a> Toolbox<'a> {
             let _ = writeln!(s, "Cửa sổ: {t}");
         }
         if self.command_lines && !p.cmd.is_empty() {
-            let _ = writeln!(s, "Dòng lệnh: {}", redact(&p.cmd));
+            let _ = writeln!(s, "Dòng lệnh: {}", secrets::redact(&p.cmd));
         }
         // cha
         let mut chain = Vec::new();
@@ -507,7 +507,7 @@ impl<'a> Toolbox<'a> {
         for x in list.iter().take(120) {
             // tên tác vụ chạy cùng Windows của app chứa SID của người dùng: không gửi cho model
             let own = if crate::core::autostart::is_own_task(x) { " · tác vụ chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
-            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&crate::core::autostart::model_name(x), 120), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), ellipsis(&if cmd { redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
+            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&crate::core::autostart::model_name(x), 120), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
         }
         Ok(s)
     }
@@ -555,7 +555,7 @@ impl<'a> Toolbox<'a> {
         let _ = writeln!(s, "Trạng thái: {} · kiểu khởi động: {} · tài khoản: {}", x.state, x.start_type, or_dash(&x.account));
         let _ = writeln!(s, "Nhà phát hành: {}{}", or_dash(&x.publisher), if x.is_ms { " (Microsoft)" } else { "" });
         let _ = writeln!(s, "Chạy lần cuối: {}", last_run(&crate::core::usage::get(), &x.file_path));
-        let _ = writeln!(s, "Lệnh: {}", if self.command_lines { redact(&x.command) } else { x.file_path.clone() });
+        let _ = writeln!(s, "Lệnh: {}", if self.command_lines { secrets::redact(&x.command) } else { x.file_path.clone() });
         if x.critical {
             s.push_str("Ứng dụng coi đây là dịch vụ QUAN TRỌNG: không cho đặt Thủ công / Tắt / Dừng.\n");
         }
@@ -788,8 +788,18 @@ fn drives() -> String {
     s
 }
 
-fn folder_files(path: &str, limit: usize) -> Result<String, String> {
+/// Đường dẫn do model chọn: chỉ nhận ổ đĩa của máy này (kể cả ổ mạng người dùng đã gắn). Đường dẫn \\máy\… thì không: mở nó là
+/// Windows đăng nhập vào máy đó bằng tài khoản của người dùng.
+fn local_dir(path: &str) -> Result<String, String> {
     let dir = du::normalize_abs(path).ok_or("Cần đường dẫn đầy đủ, vd. C:\\Users\\A\\Downloads.")?;
+    if dir.starts_with(r"\\") {
+        return Err("Công cụ này không mở đường dẫn mạng (\\\\máy\\…). Hãy bảo người dùng tự chọn thư mục đó ở trang Ổ cứng.".into());
+    }
+    Ok(dir)
+}
+
+fn folder_files(path: &str, limit: usize) -> Result<String, String> {
+    let dir = local_dir(path)?;
     let f = du::list_files(&dir, limit)?;
     let mut s = format!("{dir}: {} tệp nằm trực tiếp, lớn nhất:\n", f.total);
     for it in &f.items {
@@ -805,7 +815,7 @@ const SCAN_BUDGET: Duration = Duration::from_secs(12);
 /// theo junction/symlink, không mở tệp), trả cây thư mục con lớn nhất `depth` tầng. Chỉ đọc tên / cỡ / ngày sửa.
 /// Cây quét bị bỏ ngay sau khi trả lời (không giữ RAM).
 fn scan_folder(path: &str, depth: usize, limit: usize) -> Result<String, String> {
-    let dir = du::normalize_abs(path).ok_or("Cần đường dẫn đầy đủ, vd. C:\\Users\\A\\.cache.")?;
+    let dir = local_dir(path)?;
     let t0 = Instant::now();
     let scan = du::Scan::start(0, &dir)?;
     while !scan.is_done() && t0.elapsed() < SCAN_BUDGET {
@@ -868,58 +878,17 @@ fn fmt_n(n: u64) -> String {
     out
 }
 
-/// Che bí mật trong dòng lệnh (theo hình dạng, không chắc bắt hết): `--password=…`, `token xyz`, `sk-…`, `user:pass@host`.
-pub fn redact(cmd: &str) -> String {
-    const SECRET: [&str; 12] = ["password", "passwd", "pwd", "secret", "token", "apikey", "api-key", "api_key", "accesskey", "privatekey", "credential", "auth"];
-    const PREFIX: [&str; 8] = ["sk-", "sk_live_", "ghp_", "gho_", "xoxb-", "xoxp-", "AKIA", "eyJ"];
-    let mut out = Vec::new();
-    let mut mask_next = false;
-    for word in cmd.split(' ') {
-        if mask_next && !word.is_empty() {
-            out.push("[đã ẩn]".to_owned());
-            mask_next = false;
-            continue;
-        }
-        let lower = word.to_lowercase();
-        let key = lower.trim_start_matches('-').trim_start_matches('/');
-        let is_secret_key = SECRET.iter().any(|k| key.split(['=', ':']).next().is_some_and(|name| name.replace(['-', '_', '.'], "").contains(&k.replace(['-', '_'], ""))));
-        if is_secret_key {
-            if let Some(i) = word.find(['=', ':']) {
-                out.push(format!("{}=[đã ẩn]", &word[..i]));
-            } else {
-                out.push(word.to_owned());
-                mask_next = true;
-            }
-            continue;
-        }
-        let bare = word.trim_matches(['"', '\'']);
-        if PREFIX.iter().any(|p| bare.starts_with(p)) && bare.len() > 16 {
-            out.push("[đã ẩn]".to_owned());
-            continue;
-        }
-        // https://user:pass@host
-        if let (Some(scheme), Some(at)) = (word.find("://"), word.find('@')) {
-            if at > scheme + 3 && word[scheme + 3..at].contains(':') {
-                out.push(format!("{}[đã ẩn]{}", &word[..scheme + 3], &word[at..]));
-                continue;
-            }
-        }
-        out.push(word.to_owned());
-    }
-    out.join(" ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn redact_masks_secrets_by_shape() {
-        assert_eq!(redact("app.exe --password=hunter2 --port 80"), "app.exe --password=[đã ẩn] --port 80");
-        assert_eq!(redact("cli --token abc123 run"), "cli --token [đã ẩn] run");
-        assert_eq!(redact("git clone https://me:pw@host/x"), "git clone https://[đã ẩn]@host/x");
-        assert_eq!(redact("x sk-abcdefghijklmnopqrstu"), "x [đã ẩn]");
-        assert_eq!(redact("node server.js"), "node server.js");
+    fn folder_tools_refuse_network_paths() {
+        for p in [r"\\server\share", "//server/share", r"\\?\C:\Windows", r"\\?\UNC\server\share", r"\\.\C:\"] {
+            assert!(folder_files(p, 5).is_err_and(|e| e.contains("mạng")), "{p}");
+            assert!(scan_folder(p, 1, 5).is_err_and(|e| e.contains("mạng")), "{p}");
+        }
+        assert_eq!(local_dir("C:/Users/").unwrap(), r"C:\Users");
     }
 
     #[test]
