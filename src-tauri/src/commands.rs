@@ -985,11 +985,11 @@ pub struct DuDeleteOut {
 /// được một phần): giao diện chỉ cần làm mới, không quét lại. Mỗi đường dẫn được ghi log.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<DuDeleteOut, String> {
-    if let Some(p) = paths.iter().find(|p| du::protected(p)) {
-        return Err(tr!("du.err.protected_path", p = p));
-    }
     let scan = state.du.lock().ok().and_then(|g| g.clone());
     blocking(move || {
+        if let Some(p) = paths.iter().find(|p| du::delete_blocked(p)) {
+            return Err(tr!("du.err.protected_path", p = p));
+        }
         // kích thước thật TRƯỚC khi xoá (sau đó không còn đọc được)
         let before: Vec<(String, Option<du::EntryInfo>)> = paths.iter().filter_map(|p| du::normalize_abs(p)).map(|p| { let i = du::entry_info(&p); (p, i) }).collect();
         let res = shell::delete(&paths, permanent);
@@ -1003,9 +1003,9 @@ pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Re
         for (p, _) in &before {
             log_delete(permanent, p, shell::exists(p).then(|| error.as_deref().unwrap_or("chưa xoá hết")));
         }
-        DuDeleteOut { done: matches!(res, Ok(true)), error, inexact }
+        Ok(DuDeleteOut { done: matches!(res, Ok(true)), error, inexact })
     })
-    .await
+    .await?
 }
 
 /// Sau một lần xoá (kể cả thất bại một phần): đưa cây quét về đúng với đĩa mà chỉ đụng nhánh bị ảnh hưởng, và bỏ các
@@ -1088,10 +1088,13 @@ pub struct DuLookup {
     /// lý do không cho xoá (đường dẫn hệ thống / không hợp lệ / không tồn tại)
     #[serde(skip_serializing_if = "Option::is_none")]
     blocked: Option<String>,
+    /// xoá được nhưng nên xem kỹ (thư mục cài của chương trình, thư mục cá nhân): giao diện không tích sẵn
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warn: Option<String>,
 }
 
 fn block_reason(path: &str) -> Option<String> {
-    if du::protected(path) {
+    if du::delete_blocked(path) {
         Some(tr!("du.err.protected"))
     } else {
         None
@@ -1108,7 +1111,7 @@ pub async fn du_lookup(state: St<'_>, paths: Vec<String>) -> Result<Vec<DuLookup
             .take(200)
             .map(|raw| {
                 let Some(path) = du::normalize_abs(&raw) else {
-                    return DuLookup { path: raw, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.not_absolute")) };
+                    return DuLookup { path: raw, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.not_absolute")), warn: None };
                 };
                 let meta = std::fs::symlink_metadata(&path).ok();
                 let exists = meta.is_some();
@@ -1119,7 +1122,8 @@ pub async fn du_lookup(state: St<'_>, paths: Vec<String>) -> Result<Vec<DuLookup
                     (meta.as_ref().map(|m| m.len()), None)
                 };
                 let blocked = if exists { block_reason(&path) } else { Some(tr!("du.err.gone")) };
-                DuLookup { path, exists, is_dir, size, files, blocked }
+                let warn = if blocked.is_none() { du::delete_warning(&path).map(|k| tr!(k)) } else { None };
+                DuLookup { path, exists, is_dir, size, files, blocked, warn }
             })
             .collect()
     })
@@ -1234,9 +1238,13 @@ async fn on_ui<T: Send + 'static>(window: tauri::WebviewWindow, f: impl FnOnce(w
     blocking(move || rx.recv().map_err(|_| tr!("du.err.menu_cancelled"))).await??
 }
 
-/// Menu chuột phải gốc của Windows cho `path` (kèm "Quét thư mục này" nếu là thư mục).
+/// Menu chuột phải gốc của Windows cho `path` (kèm "Quét thư mục này" nếu là thư mục). Chỉ khi app chạy quyền thường: lệnh
+/// trong menu chạy bằng quyền của app, và chương trình khác thêm được lệnh của nó vào menu. Err -> giao diện mở menu riêng.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_menu(window: tauri::WebviewWindow, path: String, is_dir: bool, shift: bool) -> Result<shell::MenuPick, String> {
+    if crate::is_elevated() {
+        return Err(tr!("du.err.menu_admin"));
+    }
     on_ui(window, move |hwnd| {
         let ids: &[(&str, &str)] = if is_dir { &[("scan", "du.menu.scan"), ("ask_ai", "du.menu.ask_ai"), ("copy_path", "du.menu.copy_path")] } else { &[("copy_path", "du.menu.copy_path")] };
         let labels: Vec<String> = ids.iter().map(|&(_, k)| tr!(k)).collect();

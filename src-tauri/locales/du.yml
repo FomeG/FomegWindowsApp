@@ -12,6 +12,12 @@ du.err.protected_path:
 du.err.protected:
   vi: 'Thư mục hệ thống / gốc ổ – không cho phép xoá'
   en: 'System folder / drive root – deleting is not allowed'
+du.warn.program:
+  vi: 'Thư mục cài của một chương trình: nên gỡ ở trang Ứng dụng'
+  en: 'A program’s own folder: better to uninstall it on the Apps page'
+du.warn.personal:
+  vi: 'Nằm trong thư mục cá nhân: hãy xem kỹ trước khi xoá'
+  en: 'Inside a personal folder: check it before deleting'
 du.err.not_absolute:
   vi: 'Không phải đường dẫn đầy đủ'
   en: 'Not a full path'
@@ -27,6 +33,9 @@ du.err.cancelled:
 du.err.open_explorer:
   vi: 'Không mở được Explorer: %{e}'
   en: 'Could not open Explorer: %{e}'
+du.err.menu_admin:
+  vi: 'Menu của Windows không dùng được khi app chạy quyền Admin.'
+  en: 'The Windows menu is not available while the app runs as administrator.'
 du.err.menu_cancelled:
   vi: 'Menu bị huỷ.'
   en: 'Menu cancelled.'

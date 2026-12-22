@@ -136,9 +136,9 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
   - App đọc thẳng bảng tệp (MFT), có thanh tiến độ.
   - Tệp có nhiều tên (hard link) chỉ tính một lần, nên tổng khớp với dung lượng đã dùng của ổ.
 - Ổ không phải NTFS, hoặc khi chỉ quét một thư mục, thì app liệt kê từng thư mục bằng nhiều luồng.
-- Chuột phải mở menu chuột phải thật của Windows, giống trong Explorer. Menu có thêm mục của app: **Quét thư mục này**, **Hỏi trợ lý AI về thư mục này**, sao chép đường dẫn.
+- Chuột phải mở menu của app: mở trong Explorer, **Quét thư mục này**, **Hỏi trợ lý AI về thư mục này**, sao chép đường dẫn, xoá, thuộc tính. Muốn dùng menu đầy đủ của Windows thì mở mục đó trong Explorer.
 - Phím Delete xoá vào Thùng rác, Shift+Delete xoá vĩnh viễn. Cả hai đều hỏi lại trước khi xoá.
-- Xoá xong (kể cả xoá từ menu của Windows), dung lượng và dung lượng trống cập nhật ngay, không cần quét lại.
+- Xoá xong, dung lượng và dung lượng trống cập nhật ngay, không cần quét lại.
 - App không đi theo junction / symlink (tránh đếm trùng), không cho xoá gốc ổ hay thư mục hệ thống, và không đụng tới ổ mạng khi liệt kê ổ.
 
 <!-- ảnh: screenshots/o-cung.png – trang Ổ cứng sau khi quét ổ C: cây thư mục, dòng trạng thái "Quét xong trong …" -->
@@ -264,7 +264,7 @@ Mọi thay đổi trên máy đều phải qua một bước xác nhận: hộp 
   - Khởi động lại chỉ kết thúc tiến trình cũ khi tiến trình mới đã sẵn sàng. Tiến trình chạy trong sandbox bị từ chối, thay vì được chạy lại với quyền cao hơn.
   - Độ ưu tiên "Thời gian thực" luôn hỏi lại.
 - **Xoá tệp:**
-  - Gốc ổ và thư mục hệ thống không xoá được.
+  - Gốc ổ, thư mục hệ thống (cả bên trong Windows, trừ các chỗ chứa tệp tạm và báo cáo lỗi), hồ sơ của mọi tài khoản và chính các thư mục Documents, Desktop, AppData… không xoá được, kể cả khi viết theo cách khác.
   - Junction / symlink không bao giờ bị đi theo.
   - Trang Dọn dẹp chỉ xoá bên trong các thư mục nó đã quét và giữ lại thư mục gốc. Trang chỉ nhận mục từ lần quét mới nhất, không nhận đường dẫn tuỳ ý.
 - **Gỡ ứng dụng:**

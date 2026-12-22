@@ -168,11 +168,16 @@ fn build_menu(hwnd: HWND, path: &str, app_items: &[(&str, &str)], shift: bool) -
         }
         cm.QueryContextMenu(menu.0, 0, SHELL_FIRST, SHELL_LAST, flags).ok().map_err(|e| win_err(&e))?;
 
-        // bỏ "Đổi tên": không có ô sửa tên tại chỗ như Explorer
+        // bỏ "Đổi tên": không có ô sửa tên tại chỗ như Explorer; thư mục hệ thống: bỏ cả "Xoá" và "Cắt"
+        let blocked = super::du::delete_blocked(path);
         let n = GetMenuItemCount(Some(menu.0));
         for pos in (0..n).rev() {
             let id = GetMenuItemID(menu.0, pos);
-            if (SHELL_FIRST..=SHELL_LAST).contains(&id) && verb_of(&cm, id - SHELL_FIRST) == "rename" {
+            if !(SHELL_FIRST..=SHELL_LAST).contains(&id) {
+                continue;
+            }
+            let verb = verb_of(&cm, id - SHELL_FIRST);
+            if verb == "rename" || (blocked && matches!(verb.as_str(), "delete" | "cut")) {
                 let _ = DeleteMenu(menu.0, id, MF_BYCOMMAND);
             }
         }

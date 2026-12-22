@@ -28,7 +28,10 @@ const C_TOP = [
 const NAMES = ['AppData', 'Local', 'Roaming', 'Microsoft', 'Google', 'Chrome', 'User Data', 'Default', 'Cache', 'Code', 'Temp', 'Packages', 'node_modules', 'cache', 'Python312', 'Lib', 'site-packages', 'assets', 'data', 'logs', 'bin', 'lib', 'share', 'resources', 'Downloads', 'Documents', 'Videos', 'Pictures', 'Steam', 'workDir', 'uv', 'archive-v0', '.cargo', 'registry', 'target', 'release', 'build', 'deps'];
 const EXT = ['.dll', '.exe', '.json', '.log', '.bin', '.dat', '.png', '.mp4', '.zip', '.pak', '.db', '.js'];
 
-const PROTECTED = /^[a-z]:\\?$|^[a-z]:\\(windows|program files( \(x86\))?|programdata|users)$|^[a-z]:\\windows\\system32/i;
+// như du::delete_blocked / delete_warning (rút gọn)
+const PROTECTED = /^[a-z]:\\?$|^[a-z]:\\(program files( \(x86\))?|programdata|users)$|^[a-z]:\\windows(\\(?!temp|softwaredistribution\\download|minidump|livekernelreports|logs|memory\.dmp)|$)|^[a-z]:\\users\\[^\\]+(\\(appdata(\\(local|locallow|roaming))?|documents|desktop|downloads|pictures|music|videos))?$/i;
+const WARN_PROGRAM = /^[a-z]:\\(program files( \(x86\))?|programdata|users\\[^\\]+\\appdata\\local\\programs)\\[^\\]+$/i;
+const WARN_PERSONAL = /^[a-z]:\\users\\[^\\]+\\(documents|desktop|downloads|pictures|music|videos|onedrive[^\\]*)\\/i;
 
 export function createDuMock(emit) {
   let seq = 0;
@@ -239,7 +242,7 @@ export function createDuMock(emit) {
     async du_sync_paths() { await sleep(20); return { inexact: [] }; },
     async du_delete({ paths, permanent }) {
       await sleep(300);
-      if (paths.some((p) => /^[a-z]:\\?$/i.test(p) || /\\windows$/i.test(p))) throw 'Không cho phép xoá thư mục hệ thống / gốc ổ.';
+      if (paths.some((p) => PROTECTED.test(p))) throw 'Không cho phép xoá thư mục hệ thống / gốc ổ.';
       console.info('[mock] du_delete', paths, permanent);
       for (const p of paths) await applyDelete(p, permanent);
       deleted.push(...paths);
@@ -255,7 +258,8 @@ export function createDuMock(emit) {
         const h = hash(path.toLowerCase());
         const size = isDir ? (0.3 + (h % 90) / 10) * GB : (h % 900) * MB;
         const blocked = gone ? 'Không còn tồn tại' : PROTECTED.test(path) ? 'Thư mục hệ thống / gốc ổ – không cho phép xoá' : undefined;
-        return { path, exists: !gone, is_dir: isDir, size: gone ? null : Math.round(size), files: isDir && !gone ? 2000 + (h % 90000) : null, ...(blocked ? { blocked } : {}) };
+        const warn = WARN_PROGRAM.test(path) ? 'Thư mục cài của một chương trình: nên gỡ ở trang Ứng dụng' : WARN_PERSONAL.test(path) ? 'Nằm trong thư mục cá nhân: hãy xem kỹ trước khi xoá' : '';
+        return { path, exists: !gone, is_dir: isDir, size: gone ? null : Math.round(size), files: isDir && !gone ? 2000 + (h % 90000) : null, ...(blocked ? { blocked } : warn ? { warn } : {}) };
       });
     },
     async du_delete_paths({ paths, permanent }) {
