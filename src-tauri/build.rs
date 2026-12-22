@@ -25,6 +25,8 @@ fn main() {
             println!("cargo:rustc-env=FOMEG_MCP_EXE={}", mcp.display());
         }
     }
+    // DLL liên kết thẳng chỉ nạp từ System32, không tìm trong thư mục của exe
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     let admin = release && std::env::var_os("FOMEG_NO_ADMIN").is_none();
     let manifest = if admin { include_str!("app.manifest") } else { include_str!("app-dev.manifest") };
     let attrs = tauri_build::Attributes::new()

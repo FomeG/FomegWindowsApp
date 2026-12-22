@@ -942,6 +942,26 @@ fn split_command(cmd: &str) -> (String, String) {
     }
 }
 
+/// Lệnh gọi chương trình của Windows bằng tên trần (`MsiExec.exe /X{…}`, `rundll32 …`): thay bằng đường dẫn đầy đủ trong System32, vì với tên
+/// trần Windows tìm trong thư mục của app và thư mục đang đứng trước.
+fn with_system_path(cmd: &str) -> String {
+    let c = cmd.trim();
+    let (exe, rest) = match c.strip_prefix('"').and_then(|r| r.split_once('"')) {
+        Some(p) => p,
+        None => c.split_at(c.find(char::is_whitespace).unwrap_or(c.len())),
+    };
+    if exe.is_empty() || exe.contains(['\\', '/', ':']) {
+        return cmd.to_owned();
+    }
+    let name = if exe.to_ascii_lowercase().ends_with(".exe") { exe.to_owned() } else { format!("{exe}.exe") };
+    let full = util::system_dir().join(name);
+    if full.is_file() {
+        format!("\"{}\"{rest}", full.display())
+    } else {
+        cmd.to_owned()
+    }
+}
+
 /// Chạy một dòng lệnh như Windows (CreateProcess), trong một job để theo dõi cả tiến trình con.
 /// Bản dev không có quyền Admin mà trình gỡ cần quyền -> hỏi UAC (ShellExecute "runas"), chỉ theo dõi tiến trình đó.
 fn launch(cmd: &str) -> Result<Tracked, String> {
@@ -952,7 +972,7 @@ fn launch(cmd: &str) -> Result<Tracked, String> {
         JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     };
     use windows::Win32::System::Threading::{CreateProcessW, ResumeThread, TerminateProcess, CREATE_SUSPENDED, PROCESS_INFORMATION, STARTUPINFOW};
-    let cmd = util::expand_env(cmd.trim());
+    let cmd = with_system_path(&util::expand_env(cmd.trim()));
     if cmd.is_empty() {
         return Err(tr!("apps.err.no_uninstall_cmd"));
     }
@@ -1110,6 +1130,14 @@ mod tests {
         assert!(parse_date("20240131") > 0);
         assert_eq!(parse_date("2024-1-31"), 0);
         assert_eq!(split_command(r#""C:\a b\u.exe" /S"#), (r"C:\a b\u.exe".to_owned(), "/S".to_owned()));
+        // chương trình của Windows gọi bằng tên trần: thành đường dẫn đầy đủ; đường dẫn sẵn có và tên lạ giữ nguyên
+        let sys = util::system_dir().display().to_string();
+        assert_eq!(with_system_path("MsiExec.exe /X{A-1}"), format!("\"{sys}\\MsiExec.exe\" /X{{A-1}}"));
+        assert_eq!(with_system_path("msiexec /I{A-1}"), format!("\"{sys}\\msiexec.exe\" /I{{A-1}}"));
+        assert_eq!(with_system_path("\"rundll32.exe\" a.dll,X"), format!("\"{sys}\\rundll32.exe\" a.dll,X"));
+        for keep in [r#""C:\a b\u.exe" /S"#, r"C:\a b\u.exe /S", r"C:\Windows\SysWOW64\msiexec.exe /X{A}", "khong-co-that.exe /S", ""] {
+            assert_eq!(with_system_path(keep), keep);
+        }
         assert_eq!(split_command(r"C:\a b\u.exe /S"), (r"C:\a b\u.exe".to_owned(), "/S".to_owned()));
         assert_eq!(percent_decode("C:/Program%20Files/x"), "C:/Program Files/x");
         // İ dài thêm một byte khi viết thường: vị trí tìm được phải đúng trên chuỗi gốc

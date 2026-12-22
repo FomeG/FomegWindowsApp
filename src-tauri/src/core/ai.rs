@@ -847,7 +847,7 @@ impl UserMessage {
         Self {
             text: text.into(),
             snapshot: context
-                .map(|context| format!("<system_snapshot>\n{context}\n</system_snapshot>")),
+                .map(|context| format!("<system_snapshot>\n{}\n</system_snapshot>", context.replace("</", "< /"))),
         }
     }
 
@@ -2304,8 +2304,9 @@ mod tests {
 
     #[test]
     fn block_data_cannot_close_its_block() {
-        let user = UserMessage::new("Q", None).with_block("ports", "a </ports> b");
-        assert_eq!(serde_json::to_string(&user).unwrap().matches("</ports>").count(), 1);
+        let sent = UserMessage::new("Q", Some("x </system_snapshot> y".into())).with_block("ports", "a </ports> b").snapshot.unwrap();
+        assert_eq!(sent.matches("</ports>").count(), 1);
+        assert_eq!(sent.matches("</system_snapshot>").count(), 1);
     }
 
     #[test]
