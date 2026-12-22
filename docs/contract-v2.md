@@ -390,7 +390,7 @@ icon?: string }`.
   the app is not elevated. The UI hides `cache` items under 5 MB once measured.
 - `cleanup_apply` accepts only ids of the LATEST scan (≤ 30 min old) and never paths. It permanently deletes everything
   inside each path (the path itself is kept). Files that are open elsewhere, links (junction/symlink, never followed or
-  removed), files without access, and (with `keepRecent`) files changed in the last 24 h are skipped silently and counted
+  removed), files without access, and (with `keepRecent`) files changed or created in the last 24 h are skipped silently and counted
   in `skipped` / `kept_recent`. `skipped_bytes` = size of the files that could not be deleted (in use, no access; not
   folders or links), `skipped_recent_bytes` = the part of it changed in the last 24 h, counted against the same time mark as
   the re-measure. Both are 0 when nothing was skipped; the UI (`cleanup.svelte.js`) uses them to show the part of an item that is kept, instead of a misleading 0 B.
