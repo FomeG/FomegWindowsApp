@@ -166,6 +166,8 @@ export const cleanupApply = (id, items, keepRecent, parts = {}) => call('cleanup
 // ---------- Biến môi trường (docs/contract-v2.md "Env") ----------
 /** { vars: [Var], can_system, took_ms, history: [Change], errors: { user, system, history } } */
 export const envList = () => call('env_list');
+/** các mục vừa gõ, chưa lưu -> [{ raw, expanded, exists, note, … }] cùng thứ tự */
+export const envCheck = (entries) => call('env_check', { entries });
 /** Đặt (`value` chuỗi) hoặc xoá (`value` null) biến. `base` = giá trị gốc đang hiện (null = chưa có). Trả { change, conflict }: conflict =
  *  { current } khi giá trị trong Windows đã khác base (chưa ghi gì); cả hai null = không đổi gì. */
 export const envSet = (scope, name, value, base) => call('env_set', { scope, name, value, base });

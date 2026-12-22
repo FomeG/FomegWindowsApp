@@ -3,8 +3,8 @@
 // - Đọc thẳng registry (~1 ms): người dùng = HKCU\Environment, hệ thống = HKLM\…\Session Manager\Environment.
 //   Giữ nguyên kiểu REG_SZ / REG_EXPAND_SZ và giá trị CHƯA mở rộng (%USERPROFILE%\…); bản mở rộng chỉ để hiển thị.
 // - Biến dạng danh sách (Path, PSModulePath, PATHEXT…) được tách từng mục: mục là đường dẫn thì kiểm tra còn tồn tại
-//   không (GetFileAttributesW, một lần gọi; đường dẫn mạng \\máy\… không đụng tới để không treo), trùng trong cùng biến,
-//   hay đã có ở biến cùng tên của hệ thống (Path hiệu lực = hệ thống rồi người dùng, nên mục đó ở người dùng là thừa).
+//   không (GetFileAttributesW, một lần gọi; đường dẫn mạng, ổ mạng không đụng tới để không treo; ổ chưa kết nối KHÔNG tính là đã
+//   xoá), trùng trong cùng biến, hay đã có ở biến cùng tên của hệ thống (Path hiệu lực = hệ thống rồi người dùng, nên mục đó ở người dùng là thừa).
 // - Ghi: kiểm tra tên / độ dài, không cho xoá biến Windows cần (Path, ComSpec, windir…) và không cho để trống Path;
 //   giá trị cũ vào lịch sử (`env_history.dat`, mã hoá DPAPI, 100 lần gần nhất) TRƯỚC khi ghi registry, để hoàn tác; rồi báo Windows
 //   (WM_SETTINGCHANGE "Environment") để Explorer và các chương trình mở SAU đó thấy giá trị mới (chương trình đang chạy thì không).
@@ -30,6 +30,7 @@ use crate::tr;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetFileAttributesW(name: *const u16) -> u32;
+    fn GetLastError() -> u32;
     fn SetThreadErrorMode(mode: u32, old: *mut u32) -> i32;
 }
 #[link(name = "user32")]
@@ -70,8 +71,11 @@ pub struct Val {
 pub struct Entry {
     pub raw: String,
     pub expanded: String,
-    /// None = không phải đường dẫn cục bộ (vd. ".EXE" của PATHEXT, đường dẫn mạng) nên không kiểm tra
+    /// None = không kiểm tra được, xem `note`; không có `note` = không phải đường dẫn (vd. ".EXE" của PATHEXT)
     pub exists: Option<bool>,
+    /// net = ổ mạng / đường dẫn mạng · drive = ổ chưa kết nối hoặc chưa sẵn sàng · literal = có %TÊN% nhưng biến kiểu REG_SZ nên Windows
+    /// để nguyên chữ đó
+    pub note: Option<&'static str>,
     /// trùng một mục đứng trước trong cùng biến
     pub dup: bool,
     /// đã có trong biến cùng tên của hệ thống (chỉ đánh dấu ở biến người dùng)
@@ -89,7 +93,7 @@ pub struct Var {
     pub entries: Vec<Entry>,
     pub secret: bool,
     pub protected: bool,
-    /// số mục có vấn đề (không tồn tại + trùng + thừa)
+    /// số mục có vấn đề (không tồn tại + trùng + thừa + %TÊN% không được thay)
     pub issues: u32,
 }
 
@@ -217,9 +221,10 @@ fn expand(s: &str, map: &HashMap<String, String>) -> String {
     out
 }
 
-/// Bảng để mở rộng: môi trường của app, rồi biến hệ thống, rồi biến người dùng (như Windows dựng cho phiên mới).
+/// Bảng để mở rộng: môi trường Windows dựng cho phiên mới, rồi biến hệ thống, rồi biến người dùng.
 fn expand_map(user: &[(String, Val)], system: &[(String, Val)]) -> HashMap<String, String> {
-    let mut map: HashMap<String, String> = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().to_uppercase(), v.to_string_lossy().into_owned())).collect();
+    let mut map = util::session_env()
+        .unwrap_or_else(|| std::env::vars_os().map(|(k, v)| (k.to_string_lossy().to_uppercase(), v.to_string_lossy().into_owned())).collect());
     for (n, v) in system.iter().chain(user) {
         let e = if v.expand { expand(&v.value, &map) } else { v.value.clone() };
         map.insert(n.to_uppercase(), e);
@@ -264,36 +269,71 @@ fn entry_key(expanded: &str) -> String {
     expanded.trim().trim_end_matches(['\\', '/']).to_lowercase()
 }
 
-fn exists(path: &str) -> Option<bool> {
-    if !looks_path(path) || path.starts_with(r"\\") {
-        return None;
-    }
-    let w: Vec<u16> = path.encode_utf16().chain([0]).collect();
-    Some(unsafe { GetFileAttributesW(w.as_ptr()) } != u32::MAX)
+/// Ổ mạng tài khoản này đặt kết nối lại mỗi lần đăng nhập. App mở bằng quyền Admin không thấy chữ cái của chúng.
+fn saved_network_letters() -> HashSet<char> {
+    let k = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Network", KEY_READ);
+    k.map(|k| k.enum_keys().filter_map(Result::ok).filter(|n| n.len() == 1).filter_map(|n| n.chars().next()).map(|c| c.to_ascii_uppercase()).collect()).unwrap_or_default()
 }
 
-fn entries(value: &str, map: &HashMap<String, String>, other: Option<&HashSet<String>>) -> Vec<Entry> {
+/// Kiểm một mục: (còn tồn tại, vì sao không kiểm được). Chỉ nói "không còn" khi Windows trả lời đúng là không thấy.
+fn exists(path: &str, saved: &HashSet<char>) -> (Option<bool>, Option<&'static str>) {
+    if !looks_path(path) {
+        return (None, None);
+    }
+    let letter = path.chars().next().unwrap_or_default().to_ascii_uppercase();
+    match (path.starts_with(r"\\"), util::drive_is_network(letter)) {
+        (true, _) | (_, Some(true)) => return (None, Some("net")),
+        (_, None) => return (None, Some(if saved.contains(&letter) { "net" } else { "drive" })),
+        _ => {}
+    }
+    let w: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    if unsafe { GetFileAttributesW(w.as_ptr()) } != u32::MAX {
+        return (Some(true), None);
+    }
+    match unsafe { GetLastError() } {
+        // không thấy tệp / thư mục cha, tên không hợp lệ
+        2 | 3 | 123 | 161 => (Some(false), None),
+        // có đó nhưng không cho xem / đang bị giữ
+        5 | 32 => (Some(true), None),
+        _ => (None, Some("drive")),
+    }
+}
+
+/// `expands`: biến kiểu REG_EXPAND_SZ, Windows thay %TÊN% khi dùng.
+fn entries(value: &str, expands: bool, map: &HashMap<String, String>, other: Option<&HashSet<String>>, saved: &HashSet<char>) -> Vec<Entry> {
     let mut seen = HashSet::new();
     value
         .split(';')
         .map(str::trim)
         .filter(|x| !x.is_empty())
         .map(|raw| {
-            let expanded = expand(raw, map);
+            let mut expanded = expand(raw, map);
+            let literal = !expands && expanded != raw;
+            if literal {
+                expanded = raw.to_string();
+            }
+            let (exists, note) = if literal { (None, Some("literal")) } else { exists(&expanded, saved) };
             let key = entry_key(&expanded);
-            Entry { exists: exists(&expanded), dup: !seen.insert(key.clone()), other: other.is_some_and(|o| o.contains(&key)), raw: raw.to_string(), expanded }
+            Entry { exists, note, dup: !seen.insert(key.clone()), other: other.is_some_and(|o| o.contains(&key)), raw: raw.to_string(), expanded }
         })
         .collect()
 }
 
-fn build(scope: &'static str, name: String, v: Val, map: &HashMap<String, String>, sys_lists: &HashMap<String, HashSet<String>>) -> Var {
+/// Kiểm các mục người dùng vừa gõ, chưa lưu (khi lưu, giá trị có %TÊN% luôn thành REG_EXPAND_SZ).
+pub fn check(raws: &[String]) -> Vec<Entry> {
+    let map = expand_map(&read_scope("user").unwrap_or_default(), &read_scope("system").unwrap_or_default());
+    let saved = saved_network_letters();
+    raws.iter().flat_map(|r| entries(r, true, &map, None, &saved)).collect()
+}
+
+fn build(scope: &'static str, name: String, v: Val, map: &HashMap<String, String>, sys_lists: &HashMap<String, HashSet<String>>, saved: &HashSet<char>) -> Var {
     let expanded = if v.expand { expand(&v.value, map) } else { v.value.clone() };
     let list = is_list(&name, &v.value);
     let up = name.to_uppercase();
     // PATHEXT: mục không phải đường dẫn; trùng với hệ thống chỉ tính cho biến danh sách đường dẫn
     let other = if scope == "user" { sys_lists.get(&up) } else { None };
-    let entries = if list { entries(&v.value, map, other) } else { Vec::new() };
-    let issues = entries.iter().filter(|e| e.exists == Some(false) || e.dup || e.other).count() as u32;
+    let entries = if list { entries(&v.value, v.expand, map, other, saved) } else { Vec::new() };
+    let issues = entries.iter().filter(|e| e.exists == Some(false) || e.dup || e.other || e.note == Some("literal")).count() as u32;
     Var { secret: is_secret(&name, &v.value), protected: is_protected(&name), scope, value: v.value, expand: v.expand, expanded, list, entries, issues, name }
 }
 
@@ -313,11 +353,12 @@ pub fn list() -> ListOut {
         .filter(|(n, v)| is_list(n, &v.value))
         .map(|(n, v)| {
             let e = if v.expand { expand(&v.value, &map) } else { v.value.clone() };
-            (n.to_uppercase(), e.split(';').filter(|x| !x.trim().is_empty()).map(|x| entry_key(&expand(x, &map))).collect())
+            (n.to_uppercase(), e.split(';').filter(|x| !x.trim().is_empty()).map(entry_key).collect())
         })
         .collect();
-    let mut vars: Vec<Var> = user.into_iter().map(|(n, v)| build("user", n, v, &map, &sys_lists)).collect();
-    vars.extend(system.into_iter().map(|(n, v)| build("system", n, v, &map, &sys_lists)));
+    let saved = saved_network_letters();
+    let mut vars: Vec<Var> = user.into_iter().map(|(n, v)| build("user", n, v, &map, &sys_lists, &saved)).collect();
+    vars.extend(system.into_iter().map(|(n, v)| build("system", n, v, &map, &sys_lists, &saved)));
     ListOut { vars, can_system: crate::is_elevated(), took_ms: t0.elapsed().as_millis() as u64, history, errors }
 }
 
@@ -532,6 +573,8 @@ fn report(l: &ListOut, filter: Option<&str>) -> String {
     };
     let mut s = String::from("Biến môi trường (registry). Chương trình đang chạy chỉ thấy giá trị mới sau khi mở lại. \
 [trùng] = trùng mục phía trên, [có ở system] = mục Path người dùng đã có trong Path hệ thống (thừa). \
+[ổ chưa kết nối] / [mạng, chưa kiểm tra] = không biết thư mục còn hay không, KHÔNG phải đã xoá: đừng đề xuất bỏ. \
+[%…% không được thay] = biến kiểu REG_SZ nên Windows để nguyên chữ %TÊN%, mục này không có tác dụng: trang Biến môi trường có nút sửa kiểu. \
 •••• = app che vì có thể là bí mật, KHÔNG có nghĩa là giá trị hỏng: đừng đề xuất xoá hay sửa chỉ vì nó bị che.\n");
     for (scope, e) in [("user", &l.errors.user), ("system", &l.errors.system)] {
         if e.is_some() {
@@ -560,7 +603,12 @@ fn report(l: &ListOut, filter: Option<&str>) -> String {
                         (_, true, _) => " [trùng]",
                         (_, _, true) => " [có ở system]",
                         (Some(false), _, _) => " [KHÔNG TỒN TẠI]",
-                        _ => "",
+                        _ => match e.note {
+                            Some("net") => " [mạng, chưa kiểm tra]",
+                            Some("drive") => " [ổ chưa kết nối]",
+                            Some("literal") => " [%…% không được thay]",
+                            _ => "",
+                        },
                     };
                     let exp = if e.expanded != e.raw && expandable(&e.raw) { format!(" → {}", e.expanded) } else { String::new() };
                     // mục không phải đường dẫn (trừ PATHEXT): không biết là gì thì che
@@ -613,12 +661,25 @@ mod tests {
     fn splits_lists_and_marks_problems() {
         let map: HashMap<String, String> = [("SYSTEMROOT".to_string(), std::env::var("SystemRoot").unwrap())].into();
         let other: HashSet<String> = [entry_key(&std::env::var("SystemRoot").unwrap())].into();
-        let e = entries(r"%SystemRoot%;C:\definitely\missing\dir;;c:\definitely\missing\dir\;.EXE", &map, Some(&other));
+        let none = HashSet::new();
+        let e = entries(r"%SystemRoot%;C:\definitely\missing\dir;;c:\definitely\missing\dir\;.EXE", true, &map, Some(&other), &none);
         assert_eq!(e.len(), 4, "mục trống bị bỏ");
         assert_eq!((e[0].exists, e[0].other), (Some(true), true));
         assert_eq!((e[1].exists, e[1].dup), (Some(false), false));
         assert!(e[2].dup, "trùng khi khác hoa thường và có \\ cuối");
-        assert_eq!(e[3].exists, None, "PATHEXT không phải đường dẫn");
+        assert_eq!((e[3].exists, e[3].note), (None, None), "PATHEXT không phải đường dẫn");
+        // biến REG_SZ: Windows không thay %TÊN%, nên không được ghi "còn tồn tại"
+        let e = entries(r"%SystemRoot%\System32;100%;%KHONG_CO%\x", false, &map, None, &none);
+        assert_eq!((e[0].exists, e[0].note, e[0].expanded.as_str()), (None, Some("literal"), r"%SystemRoot%\System32"));
+        assert_eq!((e[1].note, e[2].note), (None, None));
+        // ổ không có trên máy, ổ mạng: không biết còn hay không, không phải "đã xoá"
+        let free = ('D'..='Z').rev().find(|&l| util::drive_is_network(l).is_none()).unwrap();
+        let v = format!(r"{free}:\tools\bin;\\may-khong-co\chia-se\bin");
+        let e = entries(&v, true, &map, None, &none);
+        assert_eq!((e[0].exists, e[0].note, e[1].exists, e[1].note), (None, Some("drive"), None, Some("net")));
+        assert_eq!(entries(&v, true, &map, None, &HashSet::from([free]))[0].note, Some("net"), "ổ mạng đã lưu mà app quyền Admin không thấy");
+        let var = build("user", "Path".into(), Val { value: format!(r"{v};%SystemRoot%"), expand: false }, &map, &HashMap::new(), &none);
+        assert_eq!(var.issues, 1, "chỉ mục %…% không được thay");
         assert!(is_list("Path", r"C:\a"));
         assert!(is_list("MY_DIRS", r"C:\a;D:\b"));
         assert!(!is_list("PROMPT", "$P$G"));
@@ -633,7 +694,7 @@ mod tests {
             ("JAVA_HOME", r"C:\jdk"), ("GOROOT", r"%SystemRoot%\go"), ("JOBS", "8"), ("PATHEXT", ".COM;.EXE"), ("OS", "Windows_NT"),
         ];
         let map: HashMap<String, String> = vars.iter().map(|(n, v)| (n.to_string(), v.to_string())).chain([("SYSTEMROOT".into(), r"C:\Windows".into())]).collect();
-        let vars = vars.map(|(n, v)| build("user", n.into(), Val { value: v.into(), expand: true }, &map, &HashMap::new())).into();
+        let vars = vars.map(|(n, v)| build("user", n.into(), Val { value: v.into(), expand: true }, &map, &HashMap::new(), &HashSet::new())).into();
         let s = report(&ListOut { errors: ReadErrors::default(), vars, can_system: true, took_ms: 0, history: Vec::new() }, None);
         assert!(!s.contains("hunter2"), "{s}");
         for shown in [r"JAVA_HOME = C:\jdk", r"GOROOT = %SystemRoot%\go → C:\Windows\go", "JOBS = 8", "· .EXE", "OS = Windows_NT", r"WRAP = %NOTE%\a", "NOTE = ••••"] {
@@ -666,6 +727,19 @@ mod tests {
         assert!(keeps_system32("system", "Path", Some(&short), Some(&v("C:\\x"))), "vốn đã thiếu thì vẫn sửa được");
         assert!(keeps_system32("user", "Path", Some(&full), Some(&short)));
         assert!(hive("other").is_err());
+    }
+
+    /// Bảng mở rộng lấy từ registry, không từ môi trường của app (dừng ở lúc mở app).
+    #[test]
+    fn expansion_uses_a_fresh_session() {
+        let key = format!("FOMEG_ONLY_HERE_{}", std::process::id());
+        unsafe { std::env::set_var(&key, "x") };
+        let map = expand_map(&[], &[]);
+        unsafe { std::env::remove_var(&key) };
+        assert!(!map.contains_key(&key));
+        assert!(["SYSTEMROOT", "USERPROFILE", "PATH"].iter().all(|k| map.contains_key(*k)), "{:?}", map.keys());
+        let e = check(&[r"%SystemRoot%\System32".into(), r"C:\khong\co\dau".into(), ".EXE".into()]);
+        assert_eq!(e.iter().map(|e| e.exists).collect::<Vec<_>>(), [Some(true), Some(false), None]);
     }
 
     #[test]

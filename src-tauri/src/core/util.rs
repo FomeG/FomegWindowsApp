@@ -11,9 +11,9 @@ use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_INVALID_DRIVE, ER
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 use windows::Win32::Security::{GetTokenInformation, IsValidSid, TokenUser, PSID, TOKEN_QUERY, TOKEN_USER};
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
+use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, QueryDosDeviceW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock, ExpandEnvironmentStringsW};
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -650,6 +650,57 @@ pub fn process_user_sid(pid: u32) -> Option<String> {
     let s = token_user_sid(token).ok();
     let _ = unsafe { CloseHandle(token) };
     s
+}
+
+/// Khối môi trường Windows dựng cho phiên mới của tài khoản `token` (đọc lại từ registry, kết thúc bằng hai NUL).
+pub fn environment_block(token: HANDLE) -> windows::core::Result<Vec<u16>> {
+    let mut block = std::ptr::null_mut();
+    unsafe { CreateEnvironmentBlock(&mut block, Some(token), false) }?;
+    let text = block.cast_const().cast::<u16>();
+    let mut len = 0;
+    // Windows luôn kết thúc khối bằng hai NUL liền nhau.
+    let env = unsafe {
+        while *text.add(len) != 0 || *text.add(len + 1) != 0 {
+            len += 1;
+        }
+        std::slice::from_raw_parts(text, len + 2).to_vec()
+    };
+    let _ = unsafe { DestroyEnvironmentBlock(block) };
+    Ok(env)
+}
+
+/// Biến môi trường một chương trình mở LÚC NÀY sẽ có: (TÊN viết hoa, giá trị). Không lấy môi trường của chính app: nó dừng ở lúc mở app,
+/// biến đã xoá vẫn còn trong đó.
+pub fn session_env() -> Option<HashMap<String, String>> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | windows::Win32::Security::TOKEN_DUPLICATE, &mut token) }.ok()?;
+    let block = environment_block(token);
+    let _ = unsafe { CloseHandle(token) };
+    Some(
+        block
+            .ok()?
+            .split(|&c| c == 0)
+            .filter_map(|s| {
+                let s = String::from_utf16_lossy(s);
+                // bỏ các mục ẩn "=C:=C:\…"
+                let i = s.find('=').filter(|&i| i > 0)?;
+                Some((s[..i].to_uppercase(), s[i + 1..].to_owned()))
+            })
+            .collect(),
+    )
+}
+
+/// Chữ cái ổ đĩa trỏ tới đâu, chỉ hỏi bảng tên thiết bị trên máy (không chạm mạng: hỏi loại ổ của một ổ mạng mất kết nối có thể treo
+/// hàng chục giây). None = lúc này không có ổ mang chữ cái đó.
+pub fn drive_is_network(letter: char) -> Option<bool> {
+    let name = wide(&format!("{letter}:"));
+    let mut buf = [0u16; 512];
+    if unsafe { QueryDosDeviceW(PCWSTR(name.as_ptr()), Some(&mut buf)) } == 0 {
+        return None;
+    }
+    let t = from_wide_buf(&buf).to_ascii_lowercase();
+    // subst trỏ vào thư mục mạng: "\??\UNC\máy\…"
+    Some(["lanmanredirector", r"\device\mup", "webdavredirector", "rdpdr", r"\??\unc\"].iter().any(|k| t.contains(k)))
 }
 
 /// Tên tài khoản của một SID dạng chuỗi; không tra được thì trả chính SID.

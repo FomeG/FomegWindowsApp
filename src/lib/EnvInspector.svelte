@@ -5,7 +5,7 @@
   // - Biến thường: ô văn bản + bản mở rộng (%…%). Biến bí mật (KEY, TOKEN…) bị che cho tới khi bấm Hiện.
   // - Thêm biến mới (adding). Không có gì -> tổng quan: số biến, sức khoẻ Path, biến cần xem, thay đổi gần đây (Hoàn tác).
   import { untrack } from 'svelte';
-  import { env, SCOPE_LABELS, badEntry, entryKey, splitEntries, varId } from './env.svelte.js';
+  import { env, SCOPE_LABELS, badEntry, isLiteral, entryKey, splitEntries, varId } from './env.svelte.js';
   import { ai } from './ai.svelte.js';
   import * as api from './api.js';
   import { fmtInt, copyText } from './format.js';
@@ -29,7 +29,7 @@
   let reveal = $state(false);
   let editText = $state('');
   let addText = $state('');
-  let fresh = $state.raw(new Map()); // mục mới thêm: đường dẫn (thường) -> còn tồn tại
+  let fresh = $state.raw(new Map()); // mục mới thêm: chữ đã gõ (thường) -> kết quả backend kiểm
 
   // đổi biến: che lại giá trị bí mật, bỏ ô đang gõ
   const itemId = $derived(item?.id || '');
@@ -46,15 +46,17 @@
   const rows = $derived.by(() => {
     const seen = new Set();
     return draft.map((d) => {
-      const e = info.get(d.raw.toLowerCase());
+      const old = info.get(d.raw.toLowerCase());
+      const e = old || fresh.get(d.raw.toLowerCase());
       const expanded = e?.expanded ?? d.raw;
       const k = entryKey(expanded);
       const dup = seen.has(k);
       seen.add(k);
-      return { ...d, expanded, exists: e ? e.exists : fresh.get(d.raw.toLowerCase()), other: !!e?.other, dup, isNew: !e, outside: !!pending?.outside?.has?.(k) };
+      return { ...d, expanded, exists: e?.exists, note: e?.note, other: !!e?.other, dup, isNew: !old, outside: !!pending?.outside?.has?.(k) };
     });
   });
   const badRows = $derived(rows.filter(badEntry));
+  const literals = $derived(rows.filter(isLiteral).length);
   const joined = $derived(draft.map((d) => d.raw).join(';'));
   const dirty = $derived(!!pending);
   const isEmpty = $derived(!!item && !(item.list ? joined : text).replace(/;/g, '').trim());
@@ -86,7 +88,7 @@
     const next = draft.slice();
     next.splice(i, 1, { ...next[i], raw: parts[0] }, ...parts.slice(1).map((raw) => env.newRow(raw)));
     setRows(next);
-    parts.forEach(check);
+    check(parts);
   }
   function editKey(e) {
     if (e.key === 'Enter') {
@@ -108,20 +110,25 @@
     el.setRangeText(splitEntries(s).join(';'), el.selectionStart, el.selectionEnd, 'end');
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  /** Mục mới: đường dẫn thường (không %…%) thì hỏi backend còn tồn tại không. */
-  async function check(raw) {
-    if (info.has(raw.toLowerCase()) || raw.includes('%') || !/^[a-z]:[\\/]/i.test(raw)) return;
+  /** Mục mới: hỏi backend mở rộng ra gì, còn tồn tại không. */
+  async function check(parts) {
+    const raws = parts.filter((x) => !info.has(x.toLowerCase()));
+    if (!raws.length) return;
     try {
-      const ok = await api.duExists(raw);
-      fresh = new Map(fresh).set(raw.toLowerCase(), !!ok);
+      const got = (await api.envCheck(raws)) || [];
+      fresh = new Map([...fresh, ...got.map((e) => [e.raw.toLowerCase(), e])]);
     } catch {}
+  }
+  /** Ghi lại đúng giá trị đang có: giá trị có %…% luôn được ghi thành REG_EXPAND_SZ. */
+  async function fixType() {
+    try { await env.set(item.scope, item.name, item.value); } catch {}
   }
   function addEntry(raw = addText) {
     const parts = splitEntries(raw);
     if (!parts.length) return;
     setRows([...draft, ...parts.map((x) => env.newRow(x))]);
     addText = '';
-    parts.forEach(check);
+    check(parts);
   }
   async function pickFolder() {
     try {
@@ -149,7 +156,9 @@
     r.outside ? ['new', 'info', t('env.entry.outside')]
     : r.dup ? ['dup', 'copy', t('env.entry.dup')]
     : r.other ? ['dup', 'copy', t('env.entry.other')]
+    : isLiteral(r) ? ['lit', 'warning', t('env.entry.literal')]
     : r.exists === false ? ['bad', 'warning', t('env.entry.missing')]
+    : r.note ? ['na', 'info', t(r.note === 'net' ? 'env.entry.net' : 'env.entry.drive')]
     : r.exists === true ? ['ok', 'check', t('env.entry.ok')]
     : r.isNew ? ['new', 'add', t('env.entry.new')]
     : ['na', 'info', t('env.entry.na')];
@@ -251,11 +260,18 @@
       <section class="insp-card">
         <div class="ic-stats two">
           <div><span>{t('env.insp.entries')}</span><b>{fmtInt(rows.length)}</b></div>
-          <div><span>{t('env.insp.problems')}</span><b class:warn-text={badRows.length > 0}>{fmtInt(badRows.length)}</b></div>
+          <div><span>{t('env.insp.problems')}</span><b class:warn-text={badRows.length + literals > 0}>{fmtInt(badRows.length + literals)}</b></div>
         </div>
         <div class="res-sub muted">{t('env.insp.length', { n: fmtInt(length), max: fmtInt(MAX) })}</div>
       </section>
 
+      {#if literals}
+        <p class="note warn env-bad">
+          <Glyph name="warning" size={13} />
+          <span class="grow">{t(dirty ? 'env.insp.literal_save' : 'env.insp.literal_hint', { count: literals, n: fmtInt(literals) })}</span>
+          {#if !dirty}<button type="button" class="btn xs" disabled={!writable || env.saving} onclick={fixType}>{t('env.insp.literal_fix')}</button>{/if}
+        </p>
+      {/if}
       {#if badRows.length}
         <p class="note warn env-bad">
           <Glyph name="warning" size={13} />

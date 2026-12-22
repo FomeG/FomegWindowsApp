@@ -464,12 +464,13 @@ block in `SYSTEM` (`core/ai.rs`).
 | Command | Args | Returns |
 | --- | --- | --- |
 | `env_list` | – | `{ vars: [Var], can_system: bool, took_ms, history: [Change], errors: { user, system, history } }` (history oldest first). `errors.*` = translated text when that scope or the undo history could not be read, else `null`; the rest is still returned |
+| `env_check` | `entries: string[]` (typed, not saved yet; no `;` inside) | `[Entry]` in the same order, `dup` / `other` not filled in |
 | `env_set` | `scope: "user"\|"system"`, `name`, `value: string \| null` (null = delete), `base: string \| null` (the raw value the page shows, null = no such variable) | `Outcome` |
 | `env_restore` | `id`, `old: string \| null` (the value the page shows for that change, null = delete the variable) | `Outcome` – puts back `old` of change `id` (recorded with `undo_of`), only while the variable still has that change’s `new`; an error when the stored `old` is not the one shown |
 | `env_history_clear` | – | deletes the undo history |
 
 `Var = { name, scope, value (raw, %VAR% unexpanded), expand (REG_EXPAND_SZ), expanded, list, entries: [Entry], secret, protected, issues }`,
-`Entry = { raw, expanded, exists: bool | null (null = not a local path), dup, other (user entry already in the system variable) }`,
+`Entry = { raw, expanded, exists: bool | null (null = not known, see note), note: null | "net" (network drive or path, never touched) | "drive" (drive not connected or not ready) | "literal" (%NAME% in a REG_SZ variable: Windows keeps the text), dup, other (user entry already in the system variable) }`,
 `Change = { id, at (ms), scope, name, old: Val | null, new: Val | null, undo_of? }`, `Val = { value, expand }`.
 `Outcome = { change: Change | null, conflict: { current: Val | null } | null }`; both null = nothing changed. **`conflict` = nothing was written**
 because the value in the registry is no longer `base` (an installer added a Path entry while the page was open). The page then reloads and

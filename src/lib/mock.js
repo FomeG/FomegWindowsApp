@@ -903,7 +903,8 @@ export function createMockBackend() {
   // ---------- Biến môi trường (giống core/env_vars.rs) ----------
   const envVars = {
     user: [
-      ['Path', String.raw`%USERPROFILE%\AppData\Local\Microsoft\WindowsApps;C:\Users\An\AppData\Local\Programs\Microsoft VS Code\bin;C:\Users\An\.cargo\bin;C:\old\tools\bin;C:\WINDOWS\system32;%USERPROFILE%\go\bin`, true],
+      ['Path', String.raw`%USERPROFILE%\AppData\Local\Microsoft\WindowsApps;C:\Users\An\AppData\Local\Programs\Microsoft VS Code\bin;C:\Users\An\.cargo\bin;C:\old\tools\bin;C:\WINDOWS\system32;%USERPROFILE%\go\bin;Z:\tools;E:\portable\bin`, true],
+      ['PYTHONPATH', String.raw`%USERPROFILE%\py\lib;C:\Users\An\py\extra`, false],
       ['GOPATH', String.raw`%USERPROFILE%\go`, true],
       ['OPENAI_API_KEY', 'sk-mock-1234567890abcdef', false],
       ['TEMP', String.raw`%USERPROFILE%\AppData\Local\Temp`, true],
@@ -927,6 +928,11 @@ export function createMockBackend() {
   const envMissing = [String.raw`c:\old\tools\bin`, String.raw`c:\python27\scripts`, String.raw`c:\program files\java\jdk-17`];
   const envExpand = (s) => s.replace(/%([^%]+)%/g, (m, n) => envExpandMap[n.toUpperCase()] ?? m);
   const envKey = (s) => envExpand(s).trim().replace(/[\\/]+$/, '').toLowerCase();
+  const envEntry = (raw, expands = true) => {
+    const full = envExpand(raw);
+    const note = !expands && full !== raw ? 'literal' : /^z:|^\\\\/i.test(full) ? 'net' : /^[d-y]:/i.test(full) ? 'drive' : null;
+    return { raw, expanded: note === 'literal' ? raw : full, exists: note || !envLooksPath(full) ? null : !envMissing.includes(envKey(raw)), note, dup: false, other: false };
+  };
   const envLooksPath = (s) => /^[a-z]:[\\/]/i.test(s) || s.startsWith('\\\\');
   const envList = /^(path|psmodulepath|pathext|classpath|pythonpath|include|lib|libpath|node_path)$/i;
   const envProtected = /^(path|pathext|comspec|windir|systemroot|os|psmodulepath|temp|tmp|username|driverdata|number_of_processors|processor_\w+)$/i;
@@ -942,9 +948,8 @@ export function createMockBackend() {
         const other = scope === 'user' ? sysLists.get(name.toUpperCase()) : null;
         const entries = list
           ? value.split(';').map((x) => x.trim()).filter(Boolean).map((raw) => {
-              const expanded = envExpand(raw);
               const key = envKey(raw);
-              const e = { raw, expanded, exists: envLooksPath(expanded) ? !envMissing.includes(key) : null, dup: seen.has(key), other: !!other?.has(key) };
+              const e = { ...envEntry(raw, expand), dup: seen.has(key), other: !!other?.has(key) };
               seen.add(key);
               return e;
             })
@@ -953,12 +958,13 @@ export function createMockBackend() {
           name, scope, value, expand, expanded: expand ? envExpand(value) : value, list, entries,
           secret: /KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIAL|AUTH|PRIVATE|COOKIE|SESSION/i.test(name),
           protected: envProtected.test(name),
-          issues: entries.filter((e) => e.exists === false || e.dup || e.other).length,
+          issues: entries.filter((e) => e.exists === false || e.dup || e.other || e.note === 'literal').length,
         });
       }
     }
     return out;
   }
+  handlers.env_check = async ({ entries }) => { await sleep(20); return entries.map((x) => envEntry(x)); };
   handlers.env_list = async () => { await sleep(40); return { vars: envBuild(), can_system: settings.is_admin, took_ms: 3, history: clone(envHistory), errors: { user: null, system: null, history: null } }; };
   function envApply(scope, name, value, base, undoOf) {
     const list = envVars[scope];

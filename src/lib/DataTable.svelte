@@ -257,6 +257,12 @@
     scrollTop = scroller.scrollTop;
   }
 
+  /** Bỏ con trỏ khỏi hàng đang sáng (báo onfocus(null)); lần bấm sau vào chính hàng đó lại được tính là đổi hàng. */
+  export function clearFocus() {
+    focusId = null;
+    anchor = -1;
+  }
+
   /** Cuộn tới hàng `id`, đặt con trỏ bàn phím vào đó (dùng khi mở trang để xem một mục). */
   export function reveal(id) {
     const i = indexOf(id);

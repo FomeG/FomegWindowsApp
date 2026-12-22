@@ -46,6 +46,16 @@ test('biến môi trường: mục cần xem kỹ không được tích sẵn', 
   assert.deepEqual(flags(await row('remove', 'C:\\Live')), [false, true, false]);
   assert.deepEqual(flags(await row('set', 'C:\\X')), [false, true, false]);
   assert.deepEqual(flags(await row('remove', 'C:\\None')), [false, false, true]);
+  // chưa biết còn hay không (ổ mạng, ổ đang rút, %TÊN% không được thay): nói lý do, không tích sẵn
+  const u = path(...['net', 'drive', 'literal'].map((note, i) => entry('C:\\U' + i, { exists: null, note })));
+  env.find = () => u;
+  const subs = [];
+  for (const e of u.entries) {
+    const r = await row('remove', e.raw);
+    assert.deepEqual(flags(r), [false, true, false]);
+    subs.push(r.sub);
+  }
+  assert.equal(new Set(subs.filter(Boolean)).size, 3);
 });
 
 test('xoá: hai cách viết của một thư mục thành một hàng, mục nên xem kỹ không tích sẵn', async () => {

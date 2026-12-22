@@ -214,6 +214,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::du_menu,
             commands::du_pick_folder,
             commands::env_list,
+            commands::env_check,
             commands::env_set,
             commands::env_history_clear,
             commands::env_restore

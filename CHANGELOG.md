@@ -82,6 +82,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The startup and service lists no longer go stale.** The app reads them again when you open Overview, Startup or Services or bring the window back after more than 90 seconds, and after an app is uninstalled. AI assistant proposals are always checked against the current state; Cleanup sizes older than 25 minutes are scanned again so you can check them before anything is deleted.
 - **Overview cards open the right list.** "Running services", "Automatic third-party services" and "Third-party startup items using the most RAM" open the page already filtered, and an old search text no longer hides the item.
 - **The Startup page is more complete and accurate.** It now lists 32-bit RunOnce entries; tasks whose "at logon" trigger is switched off no longer count as starting at sign-in.
+- **The Environment variables page no longer says "missing" when it can't know.** Entries on a network drive or on an unplugged drive are labelled as such and are left out of the button that removes broken entries. Entries with %NAME% in a REG_SZ variable are reported as having no effect, with a "Fix the type" button. A variable you just created is used right away when %NAME% is expanded, without reopening the app.
+- **You can click the variable you just left.** On the Environment variables page, after adding a new variable or deleting one, clicking the highlighted row opens its details again instead of doing nothing.
 
 ### Security
 

@@ -31,7 +31,6 @@ use windows::Win32::Security::{
     TOKEN_PRIVILEGES_ATTRIBUTES, TOKEN_QUERY,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
@@ -954,24 +953,6 @@ struct LaunchCommand {
     env: Vec<u16>,
 }
 
-/// Môi trường mặc định của người dùng, đọc lại từ registry.
-fn user_environment(token: HANDLE) -> Result<Vec<u16>, String> {
-    let mut block = std::ptr::null_mut();
-    unsafe { CreateEnvironmentBlock(&mut block, Some(token), false) }
-        .map_err(|err| action_error("procs.act.prepare_restart", &err))?;
-    let text = block.cast_const().cast::<u16>();
-    let mut len = 0;
-    // Windows luôn kết thúc khối bằng hai NUL liền nhau.
-    let env = unsafe {
-        while *text.add(len) != 0 || *text.add(len + 1) != 0 {
-            len += 1;
-        }
-        std::slice::from_raw_parts(text, len + 2).to_vec()
-    };
-    let _ = unsafe { DestroyEnvironmentBlock(block) };
-    Ok(env)
-}
-
 impl LaunchCommand {
     /// `desktop` = token của Explorer khi chính nó được khởi động lại: dùng môi trường mới đọc từ registry, như khi Windows
     /// tự mở lại Explorer. Còn lại giữ đúng thư mục làm việc và môi trường của tiến trình cũ; không đọc được hoặc thư mục
@@ -982,7 +963,7 @@ impl LaunchCommand {
             let exe = PathBuf::from(OsString::from_wide(&target.image));
             let parent = exe.parent().ok_or_else(|| tr!("procs.err.no_parent"))?;
             let dir = std::os::windows::ffi::OsStrExt::encode_wide(parent.as_os_str()).collect();
-            (dir, user_environment(token)?)
+            (dir, super::util::environment_block(token).map_err(|err| action_error("procs.act.prepare_restart", &err))?)
         } else {
             // Handle của `target` còn mở nên PID này vẫn là tiến trình đó.
             let params = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)

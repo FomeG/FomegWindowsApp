@@ -31,7 +31,6 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
     fn SetThreadErrorMode(mode: u32, old: *mut u32) -> i32;
     fn GetLogicalDrives() -> u32;
-    fn QueryDosDeviceW(name: *const u16, target: *mut u16, max: u32) -> u32;
     fn GetDriveTypeW(root: *const u16) -> u32;
     fn GetVolumeInformationW(root: *const u16, name: *mut u16, name_len: u32, serial: *mut u32, max_comp: *mut u32, flags: *mut u32, fs: *mut u16, fs_len: u32) -> i32;
     fn GetDiskFreeSpaceExW(root: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
@@ -1428,7 +1427,7 @@ pub fn drives() -> Vec<Drive> {
         pending.push(Drive { root: root.clone(), letter: format!("{letter}:"), label: String::new(), fs: String::new(), kind: "fixed", total: 0, free: 0, ready: false });
         // ổ mạng: nhận ra qua bảng tên thiết bị cục bộ (không chạm mạng) rồi bỏ qua, vì chỉ cần
         // hỏi loại ổ của một ổ mạng mất kết nối cũng có thể treo hàng chục giây.
-        if is_network_letter(letter) {
+        if super::util::drive_is_network(letter) == Some(true) {
             pending.last_mut().unwrap().kind = "network";
             got_network.push(i);
             continue;
@@ -1460,17 +1459,6 @@ pub fn drives() -> Vec<Drive> {
             }
         })
         .collect()
-}
-
-fn is_network_letter(letter: char) -> bool {
-    let name: Vec<u16> = format!("{letter}:").encode_utf16().chain(std::iter::once(0)).collect();
-    let mut buf = [0u16; 512];
-    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
-    if n == 0 {
-        return false;
-    }
-    let t = super::util::from_wide_buf(&buf).to_ascii_lowercase();
-    t.contains("lanmanredirector") || t.contains(r"\device\mup") || t.contains("webdavredirector") || t.contains("rdpdr")
 }
 
 fn query_drive(root: &str) -> Option<Drive> {

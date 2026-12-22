@@ -6,7 +6,7 @@
   import { onMount, tick } from 'svelte';
   import { store } from './store.svelte.js';
   import { ai } from './ai.svelte.js';
-  import { env, SCOPE_LABELS } from './env.svelte.js';
+  import { env, SCOPE_LABELS, isLiteral } from './env.svelte.js';
   import { collator, fmtInt, copyText } from './format.js';
   import { t } from './i18n.svelte.js';
   import { loadPref, savePref } from './prefs.svelte.js';
@@ -98,6 +98,7 @@
   }
   function addNew() {
     focusId = null;
+    table?.clearFocus();
     env.adding = true;
     insp.open();
   }
@@ -108,7 +109,8 @@
   const statusParts = (v) => {
     const miss = v.entries.filter((e) => e.exists === false).length;
     const dup = v.entries.filter((e) => e.dup || e.other).length;
-    return [miss ? t('env.status.missing', { count: miss, n: fmtInt(miss) }) : '', dup ? t('env.status.dup', { count: dup, n: fmtInt(dup) }) : ''].filter(Boolean);
+    const lit = v.entries.filter(isLiteral).length;
+    return [lit ? t('env.status.literal', { count: lit, n: fmtInt(lit) }) : '', miss ? t('env.status.missing', { count: miss, n: fmtInt(miss) }) : '', dup ? t('env.status.dup', { count: dup, n: fmtInt(dup) }) : ''].filter(Boolean);
   };
 
   function rowMenu(e, v) {
@@ -152,7 +154,10 @@
     if (!ok) return;
     try {
       await env.set(v.scope, v.name, null);
-      if (focusId === v.id) focusId = null;
+      if (focusId === v.id) {
+        focusId = null;
+        table?.clearFocus(); // hoàn tác đưa biến về đúng hàng cũ: bấm lại phải mở được
+      }
     } catch {}
   }
 </script>

@@ -1403,6 +1403,12 @@ pub async fn env_list() -> Result<crate::core::env_vars::ListOut, String> {
     blocking(crate::core::env_vars::list).await
 }
 
+/// Kiểm các mục vừa gõ trong ngăn sửa (chưa lưu): mở rộng %TÊN%, còn tồn tại không.
+#[tauri::command]
+pub async fn env_check(entries: Vec<String>) -> Result<Vec<crate::core::env_vars::Entry>, String> {
+    blocking(move || crate::core::env_vars::check(&entries)).await
+}
+
 /// Đặt (`value`) hoặc xoá (`value: null`) biến `name` của `scope` (user|system). `base` = giá trị gốc giao diện đang giữ (null =
 /// chưa có biến); trong Windows đã khác -> không ghi, trả `conflict`.
 #[tauri::command]

@@ -305,8 +305,9 @@ const envVars = {
         else if (!e) blocked = t('ai.review.env.no_entry');
         else if (keepsFirst(same)) sub = t('ai.review.env.dup_keep', cnt(same.length - 1));
         else {
-          sub = e.exists === false ? t('env.entry.missing') : e.other ? t('env.entry.other') : e.exists ? t('env.entry.ok') : '';
-          warn = !!e.exists && !e.other; // thư mục vẫn dùng được, chỉ có một bản
+          const note = { net: 'env.entry.net', drive: 'env.entry.drive', literal: 'env.entry.literal' }[e.note];
+          sub = e.exists === false ? t('env.entry.missing') : e.other ? t('env.entry.other') : note ? t(note) : e.exists ? t('env.entry.ok') : '';
+          warn = e.exists !== false && !e.other; // còn dùng được, hoặc không biết còn hay không: chỉ có một bản nên để người dùng tự tích
         }
       } else if (x.op === 'add') {
         if (v && !v.list && v.value.trim()) blocked = t('ai.review.env.not_list');

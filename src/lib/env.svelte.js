@@ -12,6 +12,8 @@ export const varId = (scope, name) => `${scope}:${name.toLowerCase()}`;
 export const entryKey = (s) => (s || '').trim().replace(/[\\/]+$/, '').toLowerCase();
 /** Mục có vấn đề: thư mục không còn, trùng mục trước, hay đã có trong biến hệ thống. */
 export const badEntry = (e) => e.exists === false || e.dup || e.other;
+/** %TÊN% trong biến kiểu REG_SZ: Windows để nguyên chữ nên mục không có tác dụng. Sửa kiểu biến, không bỏ mục. */
+export const isLiteral = (e) => e.note === 'literal';
 /** Các mục của biến danh sách trỏ tới cùng thư mục với `value` (so cả bản gốc lẫn bản mở rộng). */
 export const sameEntries = (v, value) => {
   const k = entryKey(value);

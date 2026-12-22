@@ -82,6 +82,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Danh sách khởi động và dịch vụ không còn cũ.** App đọc lại khi bạn mở Tổng quan, Khởi động, Dịch vụ hoặc hiện lại cửa sổ sau hơn 90 giây, và sau khi gỡ ứng dụng. Popup đề xuất của trợ lý AI luôn đối chiếu với trạng thái lúc đó; số liệu Dọn dẹp quá 25 phút được quét lại để bạn xem trước khi xoá.
 - **Thẻ ở Tổng quan mở đúng danh sách.** "Dịch vụ đang chạy", "Dịch vụ tự động bên thứ ba" và "Mục khởi động bên thứ ba tốn RAM nhất" mở trang đã lọc sẵn, chữ tìm kiếm cũ không còn che mất mục.
 - **Trang Khởi động liệt kê đủ và đúng hơn.** Có thêm mục RunOnce 32-bit; tác vụ có lịch "khi đăng nhập" đang tắt không còn được tính là chạy lúc đăng nhập.
+- **Trang Biến môi trường không báo "không tồn tại" khi chưa chắc.** Mục nằm trên ổ mạng hoặc ổ rời đang rút ra được ghi đúng như vậy và không bị gom vào nút bỏ mục hỏng. Mục có %TÊN% trong biến kiểu REG_SZ được báo là không có tác dụng, kèm nút "Sửa kiểu biến". Biến vừa tạo được dùng ngay khi mở rộng %TÊN%, không cần mở lại app.
+- **Bấm lại được đúng biến vừa rời đi.** Trên trang Biến môi trường, sau khi bấm thêm biến mới hoặc xoá một biến, bấm vào hàng đang sáng sẽ mở lại chi tiết thay vì không có gì xảy ra.
 
 ### Bảo mật
 
