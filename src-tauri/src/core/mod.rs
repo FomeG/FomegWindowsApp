@@ -12,6 +12,7 @@ pub mod gpu;
 pub mod i18n;
 pub mod icons;
 pub mod installer;
+pub mod jobs;
 pub mod metrics;
 pub mod ports;
 pub mod proc_actions;

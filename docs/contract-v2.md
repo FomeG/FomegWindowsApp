@@ -87,6 +87,9 @@ The app runs with normal rights (`asInvoker`). This starts its own exe with `She
 ### Command `set_close_to_tray({ on })` + event `tray`
 `on = true`: the window's close button hides the window to the system tray instead of exiting (only while the tray icon exists). The UI calls it at startup with `prefs.trayOnClose` and when the option changes; the backend default is off. Event `tray` → `{ hidden: bool }` whenever the window is hidden to / shown from the tray (also when a second start of the app shows the running one).
 
+### Event `quit_asked` + command `quit_app()`
+Quit in the tray menu (or the close button when it exits the app) while work is running (`core/jobs.rs`: deleting files, cleanup, removing packages, changing services, waiting for an uninstaller) shows the window and sends `quit_asked` → `{ jobs: string, cut: bool, uninstall: bool }` (translated list; some work would stop halfway; an uninstaller is running) instead of exiting. The UI asks and calls `quit_app` to exit anyway. Quitting again within 30 s exits without asking. `update_install` and `relaunch_admin` return an error (`app.err.busy`) while such work runs.
+
 ### Command `launch_info()` → `{ autostart, hidden, page, private }`
 - `autostart`: Windows started the app at sign-in (`fomeg-windows-app.exe --autostart`, see Autostart).
 - `page`: page to open first when the app was just restarted as administrator, else `null`.

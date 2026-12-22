@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, metrics, proc_actions, registry, scan, ui_prefs, util, Item, ScanResult};
+use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, jobs, metrics, proc_actions, registry, scan, ui_prefs, util, Item, ScanResult};
 use crate::state::{AppState, MetricsHistory};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -32,6 +32,7 @@ pub async fn cleanup_scan(app: AppHandle, state: St<'_>) -> Result<cleanup::Scan
 pub async fn cleanup_apply(app: AppHandle, state: St<'_>, id: u64, items: Vec<String>, keep_recent: bool, parts: Option<std::collections::HashMap<String, Vec<usize>>>) -> Result<cleanup::ApplyOut, String> {
     let state = state.inner().clone();
     blocking(move || {
+        let _job = jobs::start(jobs::Kind::Cleanup);
         let st = state.clone();
         let out = state.cleanup.apply(id, &items, &parts.unwrap_or_default(), keep_recent, move |p| {
             if p.stage != "delete" || st.shown() {
@@ -90,6 +91,7 @@ pub async fn leftovers_scan() -> Result<crate::core::leftovers::ScanOut, String>
 pub async fn leftovers_delete(state: St<'_>, items: Vec<crate::core::leftovers::Pick>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
     let scan = state.du.lock().ok().and_then(|g| g.clone());
     blocking(move || {
+        let _job = jobs::start(jobs::Kind::Delete);
         let (mut out, mut todo) = (Vec::new(), Vec::new());
         for (p, no) in items.iter().zip(crate::core::leftovers::recheck(&items)) {
             match no {
@@ -110,6 +112,7 @@ pub async fn leftovers_delete(state: St<'_>, items: Vec<crate::core::leftovers::
 #[tauri::command]
 pub async fn leftovers_remove_packages(names: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
     blocking(move || {
+        let _job = jobs::start(jobs::Kind::Packages);
         crate::core::leftovers::remove_packages(&names)
             .into_iter()
             .map(|(n, r)| serde_json::json!({ "name": n, "ok": r.is_ok(), "error": r.err() }))
@@ -272,6 +275,7 @@ pub struct SvcRes {
 
 /// Chạy thao tác dịch vụ song song (chạy/dừng phải chờ dịch vụ phản hồi).
 fn svc_batch(st: &AppState, names: Vec<String>, f: impl Fn(&str) -> Result<Item, String> + Sync) -> Vec<SvcRes> {
+    let _job = jobs::start(jobs::Kind::Services);
     let res: Vec<SvcRes> = std::thread::scope(|s| {
         let hs: Vec<_> = names
             .iter()
@@ -527,6 +531,7 @@ pub fn set_history_len(state: St<'_>, ms: u64) -> Result<(), String> {
 #[tauri::command]
 pub async fn relaunch_admin(app: AppHandle, page: String, prefs: ui_prefs::Prefs) -> Result<bool, String> {
     let opened = blocking(move || {
+        jobs::check()?; // mở lại là thoát bản này
         ui_prefs::save(prefs);
         let r = elevate::relaunch(&page);
         if !matches!(r, Ok(true)) {
@@ -540,6 +545,12 @@ pub async fn relaunch_admin(app: AppHandle, page: String, prefs: ui_prefs::Prefs
         app.exit(0);
     }
     Ok(opened)
+}
+
+/// Thoát hẳn: người dùng đã chọn "Thoát luôn" ở câu hỏi `quit_asked` (tray.rs).
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 /// Cửa sổ có quyền Admin vừa đổi tuỳ chọn giao diện: giữ cả bộ cho lần mở sau. Bản thường tự nhớ trong localStorage nên bỏ qua.
@@ -1046,6 +1057,8 @@ pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Re
         }
         // kích thước thật TRƯỚC khi xoá (sau đó không còn đọc được)
         let before: Vec<(String, Option<du::EntryInfo>)> = paths.iter().filter_map(|p| du::normalize_abs(p)).map(|p| { let i = du::entry_info(&p); (p, i) }).collect();
+        let _job = jobs::start(jobs::Kind::Delete);
+        log_delete_start(permanent, &paths);
         let res = shell::delete(&paths, permanent);
         let inexact = du_sync_deleted(scan.as_deref(), &before);
         let error = match &res {
@@ -1089,6 +1102,14 @@ fn du_sync_deleted(scan: Option<&du::Scan>, items: &[(String, Option<du::EntryIn
 }
 
 /// Ghi log từng mục đã thử xoá (Cài đặt → Nhật ký: mọi thay đổi app làm trên máy). Log không dịch.
+/// Ghi TRƯỚC khi xoá: máy tắt giữa chừng thì log vẫn cho biết đang xoá gì.
+fn log_delete_start(permanent: bool, paths: &[String]) {
+    if !paths.is_empty() {
+        let more = if paths.len() > 5 { format!("; và {} mục nữa", paths.len() - 5) } else { String::new() };
+        util::log_line(&format!("[Xoá] Bắt đầu {} {} mục: {}{more}", if permanent { "vĩnh viễn" } else { "vào Thùng rác" }, paths.len(), paths[..paths.len().min(5)].join("; ")));
+    }
+}
+
 fn log_delete(permanent: bool, path: &str, error: Option<&str>) {
     util::log_line(&format!("[Xoá] {} {path}: {}", if permanent { "vĩnh viễn" } else { "vào Thùng rác" }, error.unwrap_or("xong")));
 }
@@ -1236,6 +1257,8 @@ fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) ->
         }
     }
     let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
+    let _job = jobs::start(jobs::Kind::Delete);
+    log_delete_start(permanent, &all);
     let batch = shell::delete(&all, permanent);
     // đã bị huỷ / bỏ qua (Không / Huỷ ở hộp thoại của Windows) -> không thử lại, không hỏi lại từng mục
     let mut cancelled = matches!(batch, Ok(false));

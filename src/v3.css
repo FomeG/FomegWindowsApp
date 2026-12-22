@@ -42,6 +42,16 @@
 .badge { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: var(--panel-3); color: var(--muted); }
 .nav-item.active .badge { background: var(--accent-soft); color: var(--accent); }
 .side-bottom { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+/* cửa sổ thấp (laptop màn hình nhỏ, chia đôi màn hình): vẫn thấy đủ mọi mục, không phải cuộn */
+@media (max-height: 600px) {
+  .sidebar { padding-block: 6px; gap: 0; }
+  .sidebar .brand { padding-bottom: 2px; }
+  .nav-group { padding: 6px 10px 2px; }
+  .nav-sep { margin-block: 4px; }
+  .nav-item { height: 28px; }
+  .nav-item.active::before { top: 7px; bottom: 7px; }
+  .side-bottom { padding-top: 4px; }
+}
 
 /* ---------- heat map (giống Task Manager) ---------- */
 .hm.h0 { background: var(--h0); } .hm.h1 { background: var(--h1); } .hm.h2 { background: var(--h2); } .hm.h3 { background: var(--h3); }

@@ -9,7 +9,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::core::{installer, util};
+use crate::core::{installer, jobs, util};
 use crate::tr;
 
 const REPO: Option<&str> = option_env!("FOMEG_UPDATE_REPO");
@@ -121,6 +121,8 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         .ok()
         .and_then(|p| p.clone())
         .ok_or_else(|| tr!("update.err.none"))?;
+    // cập nhật là thoát app: không cắt ngang việc đang chạy
+    jobs::check()?;
     let fail = |e: String| {
         util::log_line(&format!("Cập nhật lỗi: {e}"));
         tr!("update.err.install", err = e)
@@ -158,6 +160,7 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
             return Ok(());
         }
     };
+    jobs::check()?; // có thể đã bắt đầu một việc trong lúc tải
     let _ = app.emit("update_progress", Progress { stage: "install", got: 0, total: 0 });
     tauri::async_runtime::spawn_blocking(move || installer::run(&bytes)).await.map_err(|e| e.to_string())?.map_err(fail)?;
     // bộ cài đã chạy: thoát để nó thay tệp của app

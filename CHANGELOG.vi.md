@@ -30,6 +30,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Hỏi lại trước những việc dễ bấm nhầm.** "Khởi động lại" ở trang Tiến trình luôn hỏi trước và chỉ dùng được khi nhóm có một bản đang chạy; đổi kiểu, chạy hoặc dừng từ 2 dịch vụ, tắt từ 2 mục khởi động và xoá khoá API đã lưu cũng hỏi trước, kèm tên từng mục. Tắt / mở từng mục khởi động vẫn đổi ngay như cũ.
 - **Bộ cài có tiếng Việt và chỉ cài vào Program Files.** Bản cũ nằm ở nơi khác thì chạy bộ cài mới là app được chuyển vào Program Files, giữ nguyên dữ liệu và cài đặt; Cài đặt → Thông tin có nhắc khi app đang nằm ngoài Program Files.
 - **Thu nhỏ hoặc ở khay thì app gần như ngừng hẳn.** Giao diện ngừng mọi việc chạy định kỳ và trả bớt RAM cho Windows, chỉ còn lấy mẫu cho lịch sử hiệu năng theo nhịp bạn chọn trong Cài đặt.
+- **App nhớ cỡ và vị trí cửa sổ.** Mở lại app là cửa sổ ở đúng chỗ cũ, kể cả khi đang phóng to; màn hình phụ đã rút thì cửa sổ được đưa về màn hình còn lại. Cửa sổ thu nhỏ được tới 960 × 520.
 - **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
 
 ### Sửa lỗi
@@ -38,6 +39,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Cửa sổ không còn khựng khi hỏi ổ đĩa.** Kiểm tra đường dẫn (ví dụ mục Path trỏ tới ổ mạng đã ngắt), mở nhánh trong lúc quét Ổ cứng, đóng kết quả quét và mở log không còn chạy trên luồng của cửa sổ.
 - **App tự mở lại sau khi cập nhật.** Trước đây cập nhật xong app đóng hẳn và phải tự mở lại bằng tay.
 - **Mở lại từ thanh tác vụ là có số mới ngay.** Trước đây các con số có thể đứng yên tới 5 giây, hoặc tới một phút tuỳ cài đặt.
+- **Cửa sổ không còn mở to hơn màn hình laptop.** Trên màn hình nhỏ hoặc đặt tỉ lệ 125–150%, thanh trạng thái và thông báo từng nằm khuất dưới thanh tác vụ.
+- **Thoát app không còn cắt ngang việc đang chạy.** Khi đang xoá tệp, dọn dẹp, đổi dịch vụ hay chờ trình gỡ, app hỏi trước khi thoát; "Cập nhật ngay" và "Mở lại bằng quyền Admin" đợi việc đó xong.
 - **Biểu đồ Hiệu năng có cả lúc cửa sổ ẩn.** Mở lại cửa sổ sau khi ẩn xuống khay, thu nhỏ hoặc tạm dừng cập nhật, biểu đồ hiện số liệu app đã đo trong lúc đó thay vì một đường thẳng nối qua khoảng trống.
 - **Chọn Không / Huỷ khi Windows hỏi xoá vĩnh viễn được báo đúng.** Khi chuyển vào Thùng rác một thư mục quá lớn (hoặc trên ổ không có Thùng rác), Windows hỏi có xoá vĩnh viễn không; chọn Không / Huỷ thì thư mục được giữ nguyên, app báo "Chưa xoá: thao tác bị huỷ hoặc bỏ qua…" thay cho "bị khoá hoặc không đủ quyền" hay một mã lỗi, và không hỏi lại cho từng thư mục (trang Ổ cứng, popup xoá của trợ lý AI, gỡ cài đặt, tab Còn sót lại).
 - **Không còn tích nhầm được thư mục chung khi gỡ.** Nếu một ứng dụng khai thư mục cài đặt là thư mục chung (như AppData, Program Files trên bất kỳ ổ nào, thư mục Windows, Documents), hoặc là thư mục có ứng dụng khác cài bên trong (như thư viện game Steam), popup gỡ cài đặt hiện thư mục đó là "không dọn" và không cho tích; tab Còn sót lại cũng không liệt kê nó.

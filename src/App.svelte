@@ -12,7 +12,7 @@
   import { updater } from './lib/update.svelte.js';
   import ConfirmModal from './lib/ConfirmModal.svelte';
   import Toasts from './lib/Toasts.svelte';
-  import { isTauri } from './lib/api.js';
+  import * as api from './lib/api.js';
   import { t } from './lib/i18n.svelte.js';
   import { toasts } from './lib/toasts.svelte.js';
   import { errText } from './lib/format.js';
@@ -77,7 +77,14 @@
     updater.init();
     sys.init();
     if (prefs.aiOpen) ai.init();
+    api.listen('quit_asked', (e) => askQuit(e || {})).catch(() => {});
   });
+
+  // Bấm Thoát / nút đóng / menu khay lúc còn việc đang chạy (tray.rs): hỏi, vì thoát là cắt ngang việc đó
+  async function askQuit({ jobs = '', cut = false, uninstall = false }) {
+    store.confirmState?.resolve(false); // câu hỏi khác đang mở: coi như Huỷ
+    if (await store.confirm({ title: t('shell.quit.title'), message: [t('shell.quit.msg', { jobs }), cut && t('shell.quit.cut'), uninstall && t('shell.quit.uninstall')].filter(Boolean).join('\n\n'), okLabel: t('shell.quit.ok'), danger: true })) api.quitApp();
+  }
 
   function key(e) {
     const k = e.key.toLowerCase();
@@ -102,7 +109,7 @@
 <div class="app" class:collapsed={prefs.collapsed}>
   <Sidebar />
   <main class="main">
-    {#if !isTauri}
+    {#if !api.isTauri}
       <div class="banner info">{t('shell.banner.mock')}</div>
     {/if}
     {#if store.settings.other_user}

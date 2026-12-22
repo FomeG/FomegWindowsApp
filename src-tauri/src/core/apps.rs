@@ -689,6 +689,7 @@ pub fn measure(paths: &[String], budget: Duration, stop: &AtomicBool, emit: impl
 // ---------------- gỡ cài đặt ----------------
 
 static RUNNING: Mutex<Option<String>> = Mutex::new(None);
+static RUNNING_NAME: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Serialize, Clone, Debug)]
 pub struct UninstallOut {
@@ -705,6 +706,11 @@ pub fn running() -> Option<String> {
     RUNNING.lock().ok().and_then(|g| g.clone())
 }
 
+/// Tên ứng dụng đang chờ trình gỡ (chưa đọc được tên thì là mã của nó).
+pub fn running_name() -> Option<String> {
+    running().map(|id| RUNNING_NAME.lock().ok().and_then(|n| n.clone()).unwrap_or(id))
+}
+
 /// Bắt đầu gỡ `id`. Trả lỗi ngay nếu không chạy được trình gỡ; xong (gỡ hết / bị huỷ) thì gọi `done` trên luồng riêng.
 pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> Result<String, String> {
     {
@@ -715,6 +721,12 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
         *g = Some(id.to_owned());
         STOP_WAIT.store(false, Ordering::Relaxed);
     }
+    let set_name = |n: Option<&str>| {
+        if let Ok(mut g) = RUNNING_NAME.lock() {
+            *g = n.map(str::to_owned);
+        }
+    };
+    set_name(None);
     let release = || {
         if let Ok(mut g) = RUNNING.lock() {
             *g = None;
@@ -724,6 +736,7 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
     if let Some(full) = id.strip_prefix("s|") {
         let full = full.to_owned();
         let name = list_store_name(&full);
+        set_name(Some(&name));
         let id = id.to_owned();
         let name2 = name.clone();
         std::thread::spawn(move || {
@@ -749,6 +762,7 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
         release();
         return Err(tr!("apps.err.cannot_uninstall"));
     }
+    set_name(Some(&app.name));
     let mut tracked = match launch(&app.command, app.scope) {
         Ok(t) => t,
         Err(e) => {

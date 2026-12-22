@@ -14,6 +14,12 @@ export default {
 
   'shell.banner.other_user': 'App đang chạy bằng tài khoản {running}, không phải tài khoản đang đăng nhập Windows ({signed_in}). Mục khởi động, biến môi trường, ứng dụng và thư mục riêng của người dùng trong app đều là của {running}.',
 
+  'shell.quit.title': 'App đang làm dở việc',
+  'shell.quit.msg': 'Đang chạy: {jobs}.',
+  'shell.quit.cut': 'Thoát bây giờ là dừng giữa chừng.',
+  'shell.quit.uninstall': 'Trình gỡ vẫn chạy tiếp, nhưng app sẽ không dọn các thư mục bạn đã chọn.',
+  'shell.quit.ok': 'Thoát luôn',
+
   // Sidebar
   'shell.nav.label': 'Điều hướng',
   'shell.brand.sub': 'GIÁM SÁT HỆ THỐNG',

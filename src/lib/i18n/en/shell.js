@@ -9,6 +9,11 @@ export default {
   'shell.chart': 'Chart',
 
   'shell.banner.mock': 'Browser preview – simulated data, nothing on this PC is changed.',
+  'shell.quit.title': 'The app is still working',
+  'shell.quit.msg': 'Running now: {jobs}.',
+  'shell.quit.cut': 'Quitting now stops it halfway.',
+  'shell.quit.uninstall': 'The uninstaller keeps running, but the app will not clean up the folders you selected.',
+  'shell.quit.ok': 'Quit anyway',
   'shell.banner.other_user': 'The app runs as {running}, not as the account signed in to Windows ({signed_in}). Startup items, environment variables, apps and personal folders shown here belong to {running}.',
 
   'shell.nav.label': 'Navigation',

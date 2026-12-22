@@ -9,6 +9,7 @@ mod monitor;
 mod state;
 mod tray;
 mod update;
+mod window_place;
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -87,9 +88,10 @@ pub fn run(mcp_exe: &'static [u8]) {
                 return;
             }
             match event {
-                tauri::WindowEvent::CloseRequested { api, .. } if tray::hide_on_close(window.app_handle()) => api.prevent_close(),
+                tauri::WindowEvent::CloseRequested { api, .. } if tray::keep_open(window.app_handle()) => api.prevent_close(),
                 // Windows gửi cả khi thu nhỏ và khi mở lại từ thanh tác vụ
                 tauri::WindowEvent::Resized(_) => tray::on_resized(window),
+                tauri::WindowEvent::Moved(_) => tray::on_moved(),
                 _ => {}
             }
         })
@@ -114,8 +116,11 @@ pub fn run(mcp_exe: &'static [u8]) {
                 });
             }
             tray::retitle(app.handle());
+            if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+                window_place::restore(h);
+            }
             // Cửa sổ được tạo ẩn (tauri.conf.json `visible: false`). Mở bình thường: hiện ngay. Mở cùng Windows: nằm ở khay,
-            // trừ khi không tạo được icon khay (không thì app chạy mà không có cách nào mở ra).
+            // trừ khi không tạo được icon khay (không thì app chạy mà không có cách nào mở ra); icon chưa hiện thì tray.rs thử lại.
             if !autostart || !tray::ready() {
                 tray::show(app.handle());
             } else {
@@ -145,6 +150,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::set_history_len,
             commands::set_locale,
             commands::set_close_to_tray,
+            commands::quit_app,
             commands::launch_info,
             commands::autostart_get,
             commands::autostart_set,

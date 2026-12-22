@@ -3,6 +3,24 @@ _version: 2
 app.err.bad_action:
   vi: 'Thao tác không hợp lệ: %{action}'
   en: 'Invalid action: %{action}'
+app.err.busy:
+  vi: 'App đang làm dở: %{jobs}. Đợi xong rồi thử lại.'
+  en: 'The app is still working: %{jobs}. Try again when it is done.'
+app.job.delete:
+  vi: 'xoá tệp'
+  en: 'deleting files'
+app.job.cleanup:
+  vi: 'dọn dẹp'
+  en: 'cleaning up'
+app.job.packages:
+  vi: 'gỡ gói ứng dụng'
+  en: 'removing app packages'
+app.job.services:
+  vi: 'đổi dịch vụ'
+  en: 'changing services'
+app.job.uninstall:
+  vi: 'chờ trình gỡ của %{name}'
+  en: 'waiting for the uninstaller of %{name}'
 app.err.no_log_dir:
   vi: 'Không tìm thấy thư mục log.'
   en: 'Log folder not found.'
