@@ -602,6 +602,9 @@ pub struct ProcLookup {
     mem: u64,
     /// Số tiến trình con trực tiếp.
     children: u32,
+    /// Lúc tiến trình bắt đầu (ms; 0 = không rõ). Windows dùng lại PID: tiến trình mở sau khi trợ lý viết đề xuất thì
+    /// không phải tiến trình trợ lý đã xem.
+    started: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     blocked: Option<String>,
 }
@@ -627,7 +630,7 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
                 Err(_) => all.iter().filter(|p| p.name.eq_ignore_ascii_case(key)).collect(),
             };
             if found.is_empty() {
-                out.push(ProcLookup { target: t.clone(), pid: key.parse().unwrap_or(0), name: String::new(), exe: String::new(), desc: String::new(), mem: 0, children: 0, blocked: Some(tr!("procs.lookup.not_found")) });
+                out.push(ProcLookup { target: t.clone(), pid: key.parse().unwrap_or(0), name: String::new(), exe: String::new(), desc: String::new(), mem: 0, children: 0, started: 0, blocked: Some(tr!("procs.lookup.not_found")) });
             }
             for p in found.into_iter().take(40) {
                 let blocked = if p.pid == me {
@@ -647,6 +650,7 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
                     desc: p.desc.clone(),
                     mem: rows.get(&p.pid).copied().unwrap_or(0),
                     children: kids.get(&p.pid).copied().unwrap_or(0),
+                    started: p.start_ms,
                     blocked,
                 });
             }

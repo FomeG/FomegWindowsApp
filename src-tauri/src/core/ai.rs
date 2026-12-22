@@ -46,9 +46,9 @@ Muốn đề xuất đổi dịch vụ thì thêm MỘT khối mã ngôn ngữ `
 là một trong `thu_cong` (Thủ công), `tat_han` (Tắt hẳn), `tu_dong`, `tu_dong_tre`, `dung` (dừng ngay), `chay`, ví dụ:\n\
 ```dich_vu\nSysMain: thu_cong | máy SSD, không cần nạp trước ứng dụng\n```\n\
 Không đề xuất dịch vụ quan trọng của Windows; ưu tiên `thu_cong` hơn `tat_han` khi không chắc. \
-Muốn đề xuất kết thúc tiến trình thì thêm MỘT khối mã ngôn ngữ `ket_thuc`, mỗi dòng `PID hoặc tên exe | lý do ngắn` \
+Muốn đề xuất kết thúc tiến trình thì thêm MỘT khối mã ngôn ngữ `ket_thuc`, mỗi dòng `tên exe | lý do ngắn` hoặc `PID tên exe | lý do ngắn` \
 (tên exe = mọi tiến trình cùng tên; ứng dụng nhiều tiến trình như trình duyệt, Zalo, Claude thì ghi TÊN EXE MỘT LẦN, \
-không liệt kê từng PID; PID chỉ dùng khi muốn đóng riêng một tiến trình), ví dụ:\n```ket_thuc\n12345 | node.exe treo, ăn 2 GB RAM\n```\n\
+không liệt kê từng PID; PID chỉ dùng khi muốn đóng riêng một tiến trình và LUÔN kèm tên exe của nó), ví dụ:\n```ket_thuc\n12345 node.exe | treo, ăn 2 GB RAM\n```\n\
 Không đề xuất tiến trình hệ thống (System, csrss, lsass, svchost…) và nhắc dữ liệu chưa lưu sẽ mất. \
 Muốn đề xuất sửa biến môi trường thì thêm MỘT khối mã ngôn ngữ `bien_moi_truong`, mỗi dòng `phạm_vi TÊN thao_tác | lý do ngắn`, \
 phạm vi là `user` (người dùng) hoặc `system` (hệ thống), thao tác là `-= mục` (bỏ một mục khỏi biến danh sách như Path; thư mục có nhiều bản thì chỉ bỏ các bản thừa, bản đầu được giữ), \
@@ -943,6 +943,7 @@ impl Chats {
                     stop_reason: reply.stop_reason.clone(),
                     usage: reply.usage.clone(),
                     steps: steps.take(),
+                    at_ms: now_ms(),
                 });
                 turn.clear_resumed = true;
                 // Giữ cuộc trò chuyện khi đóng app: ghi bản lưu (mã hoá, nguyên tử) trước khi báo kết thúc lượt.
@@ -1001,6 +1002,9 @@ struct HistoryTurn {
     /// Các bước "Đã xem …" của lượt (theo id, như giao diện).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     steps: Vec<ToolStep>,
+    /// Lúc trả lời xong (ms; 0 = bản lưu cũ không ghi): giao diện kiểm tra đề xuất viết đã lâu (PID, cổng) theo mốc này.
+    #[serde(default)]
+    at_ms: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1492,7 +1496,8 @@ impl<'a> Client<'a> {
                         text,
                         anthropic_raw: reply.anthropic_raw,
                         stop_reason: reply.stop_reason,
-                        usage: Value::Object(usage),
+                        // máy chủ không báo số token: null như hợp đồng, không phải {}
+                        usage: if usage.is_empty() { Value::Null } else { Value::Object(usage) },
                         exchange: (!exchange.is_empty()).then_some((self.provider, exchange)),
                         openai_calls: None,
                     }));
@@ -2703,7 +2708,9 @@ mod tests {
 
         // như sau khi khởi động lại: Chats mới, cùng thư mục
         let reopened = Chats::with_store(tmp.store());
-        let view = serde_json::to_value(reopened.open_saved("cabcdef01").unwrap().unwrap()).unwrap();
+        let mut view = serde_json::to_value(reopened.open_saved("cabcdef01").unwrap().unwrap()).unwrap();
+        let at = view["msgs"][1].as_object_mut().unwrap().remove("at").unwrap().as_u64().unwrap();
+        assert!(now_ms().abs_diff(at) < 60_000);
         assert_eq!(view["id"], "cabcdef01");
         assert_eq!(view["title"], "Q");
         assert_eq!(view["dropped"], 0);

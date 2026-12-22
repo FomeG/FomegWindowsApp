@@ -26,7 +26,6 @@
   let list = $state();
   let input = $state();
   const provider = $derived(ai.cfg?.provider);
-  let stick = true; // tự cuộn xuống cuối khi đang ở cuối
 
   $effect(() => {
     ai.focusTick;
@@ -37,11 +36,16 @@
   // tự cuộn khi có nội dung mới
   $effect(() => {
     const last = ai.msgs[ai.msgs.length - 1];
-    last?.text; last?.thinking; ai.msgs.length;
-    if (stick && list) tick().then(() => { if (list) list.scrollTop = list.scrollHeight; });
+    last?.text; last?.thinking; last?.tools?.length; ai.msgs.length;
+    if (ai.stick && list) tick().then(() => { if (list) list.scrollTop = list.scrollHeight; });
+  });
+  // khung chat vừa hiện lại (sau Cài đặt, danh sách cuộc đã lưu, đóng mở panel): về chỗ đang đọc
+  $effect(() => {
+    if (list && !ai.stick) list.scrollTop = ai.scrollTop;
   });
   function onScroll() {
-    stick = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    ai.scrollTop = list.scrollTop;
+    ai.stick = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   }
 
   // nút "Xem lại…" trong thẻ đề xuất hành động (HTML do markdown.js tạo, nên bắt sự kiện ở danh sách) -> ActionReview
@@ -50,14 +54,13 @@
     if (!btn) return;
     const id = +btn.closest('[data-msg]')?.dataset.msg;
     const m = ai.msgs.find((x) => x.id === id);
-    const block = m && parseActionBlocks(m.text)[+btn.dataset.idx];
-    if (block?.items.length && block.kind === btn.dataset.act) ai.review = block;
+    const block = m && parseActionBlocks(m.text, { done: !m.streaming })[+btn.dataset.idx];
+    if (block?.items.length && block.kind === btn.dataset.act) ai.review = { ...block, at: m.streaming ? Date.now() : m.at || 0 };
   }
 
   function key(e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      stick = true;
       ai.send();
     }
   }
@@ -158,7 +161,7 @@
             <p class="muted">{pageHelp[0]}</p>
             {#if ai.ready}
               <div class="sugg">
-                {#each pageHelp[1] as s (s)}<button type="button" class="chip" disabled={ai.saving} onclick={() => { stick = true; ai.send(s); }}>{s}</button>{/each}
+                {#each pageHelp[1] as s (s)}<button type="button" class="chip" disabled={ai.saving} onclick={() => ai.send(s)}>{s}</button>{/each}
               </div>
             {/if}
           </div>
@@ -191,12 +194,12 @@
             {/if}
             {#if m.text}
               <!-- renderMarkdown escape HTML trước rồi mới thêm thẻ của chính nó -->
-              <div class="md">{@html renderMarkdown(m.text)}</div>
+              <div class="md">{@html renderMarkdown(m.text, { done: !m.streaming })}</div>
             {/if}
             {#if !m.streaming && m.text}
               <div class="msg-foot">
                 <button type="button" class="icon-btn xs" title={t('ai.copy')} aria-label={t('ai.copy_aria')} onclick={() => copy(m)}><Glyph name="copy" size={12} /></button>
-                {#if m.usage}<span class="faint small">{t('ai.usage', { input: m.usage.input_tokens, output: m.usage.output_tokens })}</span>{/if}
+                {#if m.usage?.input_tokens != null && m.usage.output_tokens != null}<span class="faint small">{t('ai.usage', { input: m.usage.input_tokens, output: m.usage.output_tokens })}</span>{/if}
               </div>
             {/if}
           </div>
@@ -217,7 +220,7 @@
           {#if ai.busy}
             <button type="button" class="btn danger sm" title={t('ai.stop')} onclick={() => ai.cancel()}><Glyph name="stop" size={12} /> {t('ai.stop')}</button>
           {:else}
-            <button type="button" class="btn primary sm" title={t('ai.send_tip')} disabled={ai.saving || ai.restoring || !ai.draft.trim()} onclick={() => { stick = true; ai.send(); }}><Glyph name="send" size={13} /></button>
+            <button type="button" class="btn primary sm" title={t('ai.send_tip')} disabled={ai.saving || ai.restoring || !ai.draft.trim()} onclick={() => ai.send()}><Glyph name="send" size={13} /></button>
           {/if}
         </div>
       {:else if ai.loadError}

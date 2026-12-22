@@ -106,6 +106,8 @@ pub(super) enum MsgView {
         stop: String,
         usage: Value,
         tools: Vec<ToolStep>,
+        /// lúc trả lời xong (ms), 0 = không rõ
+        at: u64,
     },
     Error {
         text: String,
@@ -771,6 +773,7 @@ fn disk_copy(history: &[HistoryTurn]) -> (Vec<HistoryTurn>, u32) {
             stop_reason: turn.stop_reason.clone(),
             usage: turn.usage.clone(),
             steps: turn.steps.clone(),
+            at_ms: turn.at_ms,
         });
     }
 
@@ -822,6 +825,7 @@ pub(super) fn messages(turns: &[HistoryTurn]) -> Vec<MsgView> {
                 stop: turn.stop_reason.clone(),
                 usage: turn.usage.clone(),
                 tools: turn.steps.clone(),
+                at: turn.at_ms,
             });
         }
         if turn.stop_reason == "refusal" {
@@ -908,6 +912,7 @@ mod tests {
                 ok: true,
                 chars: tool_chars,
             }],
+            at_ms: 0,
         }
     }
 

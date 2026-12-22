@@ -1,17 +1,19 @@
 <script>
   // Popup chung xem lại đề xuất của trợ lý AI (xoá thư mục, đóng cổng…): mỗi mục một ô tích, "Chọn tất cả",
   // ô tích tuỳ chọn của từng loại (vd. "Xoá vĩnh viễn"), rồi mới thực hiện. AI không bao giờ tự thao tác.
-  // Nội dung theo loại nằm ở reviewKinds.js; mở bằng ai.review = { kind, items } (AiPanel, khi bấm nút trên thẻ).
+  // Nội dung theo loại nằm ở reviewKinds.js; mở bằng ai.review = { kind, items, at } (AiPanel, khi bấm nút trên thẻ; at = lúc trợ lý
+  // viết, 0 = không rõ; các nút khác của app mở popup này thì không có at).
   import { untrack } from 'svelte';
   import { ai } from './ai.svelte.js';
   import { REVIEW_KINDS } from './reviewKinds.js';
   import { procs } from './procs.svelte.js';
   import { toasts } from './toasts.svelte.js';
   import { fmtInt, errText } from './format.js';
+  import { sys } from './sys.svelte.js';
   import Glyph from './Glyph.svelte';
   import AdminHint from './AdminHint.svelte';
   import { admin } from './admin.svelte.js';
-  import { t } from './i18n.svelte.js';
+  import { t, i18n } from './i18n.svelte.js';
 
   /** [{ key, label, reason, sub?, warn?, side?, icon, blocked, checked, status: ''|'ok'|'fail', error }] */
   let rows = $state([]);
@@ -23,6 +25,9 @@
   let prevFocus = null;
   /** hàng đang mở phần chi tiết (`details`, vd. từng PID của một ứng dụng) */
   let expanded = $state(new Set());
+
+  /** lời nhắc khi đề xuất đã viết từ lâu: { text, warn } | null */
+  let age = $state(null);
 
   const open = $derived(ai.review);
   const K = $derived(open ? REVIEW_KINDS[open.kind] : null);
@@ -59,17 +64,30 @@
 
   $effect(() => box?.focus());
 
+  // Đề xuất trong cuộc trò chuyện cũ: máy có thể đã khác. Viết trước lần Windows khởi động gần nhất (hoặc không rõ lúc nào)
+  // -> không mục nào được tích sẵn; viết hơn một giờ trước -> chỉ ghi rõ lúc viết.
+  function ageOf(r) {
+    if (r.at === undefined) return null;
+    if (!r.at) return { text: t('ai.review.old_unknown'), warn: true };
+    const date = new Date(r.at).toLocaleString(i18n.intl, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const boot = sys.m ? sys.lastT - sys.m.uptime_s * 1000 : 0;
+    if (r.at < boot) return { text: t('ai.review.old_boot', { date }), warn: true };
+    // chưa có số liệu máy (không biết Windows khởi động lúc nào) thì coi như có thể đã khác
+    return Date.now() - r.at > 3_600_000 ? { text: t('ai.review.old', { date }), warn: !sys.m } : null;
+  }
+
   async function load(r) {
     const kind = REVIEW_KINDS[r.kind];
     if (!kind) return;
     anchor = -1;
     expanded = new Set();
+    age = ageOf(r);
     rows = unique(r.items).map((x) => ({ key: x.key, label: x.label, reason: x.reason, icon: 'document', blocked: '', checked: false, side: '', status: '', error: '' }));
     loading = true;
     try {
-      const got = await kind.load(r.items);
+      const got = await kind.load(r.items, r);
       if (ai.review !== r) return; // đã đóng / mở đề xuất khác
-      rows = unique(got).map((x) => ({ status: '', error: '', ...x }));
+      rows = unique(got).map((x) => ({ status: '', error: '', ...x, checked: x.checked && !age?.warn }));
     } catch (e) {
       toasts.error(t('ai.review.check_failed'), [errText(e)]);
     } finally {
@@ -144,6 +162,7 @@
   <div class="modal del-review" bind:this={box} tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="act-title">
     <h2 id="act-title">{typeof K.title === 'function' ? K.title(open, eff) : K.title}</h2>
     <p class="muted small">{typeof K.hint === 'function' ? K.hint(open, eff) : K.hint}</p>
+    {#if age}<p class="small {age.warn ? 'warn-text' : 'muted'}">{#if age.warn}<Glyph name="warning" size={12} />{' '}{/if}{age.text}</p>{/if}
 
     <div class="del-list" role="group" aria-label={t('ai.review.list_aria')}>
       <label class="del-row del-all">

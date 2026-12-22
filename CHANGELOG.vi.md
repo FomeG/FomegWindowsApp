@@ -52,6 +52,11 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại; popup bản mới có thêm nút "Huỷ tải".
 - **Cập nhật không thành thì app vẫn mở.** Khi bạn chọn Không ở câu hỏi của Windows hoặc bộ cài không chạy được, app giữ nguyên cửa sổ và báo lý do thay vì biến mất. App còn mở ở một tài khoản Windows khác thì app nói rõ trước khi tải.
 - **Ô xoá dữ liệu khi gỡ app xoá đúng dữ liệu của app.** Tích ô này trong bộ gỡ thì cấu hình AI, cuộc trò chuyện, lịch sử và log của app được xoá hết thay vì còn nằm lại; chương trình MCP luôn được xoá khi gỡ. Các mục khởi động đang tắt mà app cất giữ thì không bị xoá, bộ gỡ có báo.
+- **Trợ lý AI không đề xuất kết thúc nhầm chương trình.** Windows dùng lại số PID, nên popup đề xuất so cả tên lẫn lúc mở của tiến trình với lúc trợ lý viết: không còn đúng thì hàng đó không chọn được. Đề xuất viết trước lần Windows khởi động gần nhất thì không mục nào được tích sẵn.
+- **Thẻ đề xuất của trợ lý AI luôn khớp với popup.** Trước đây thẻ có lúc ghi 0 mục, mở nhầm danh sách của thẻ khác hoặc có nút bấm không phản hồi. Đề xuất viết dở hoặc không đọc được thì thẻ nói rõ.
+- **Trợ lý AI hiện đúng đường dẫn Windows.** `C:\Users\An\.gradle` hay `D:\Game\_CommonRedist` từng hiện thiếu dấu `\` trước dấu chấm và gạch dưới.
+- **Nút "Hỏi AI" giữ lại câu bạn đang gõ dở.** Khung chat cũng cuộn tới câu vừa hỏi, và mở Cài đặt rồi quay lại thì vẫn ở đúng chỗ đang đọc.
+- **Không còn dòng "{input} → {output} token" dưới câu trả lời.** Dòng này hiện khi máy chủ AI tuỳ chỉnh không báo số token.
 
 ### Bảo mật
 

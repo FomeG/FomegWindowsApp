@@ -9,32 +9,53 @@ import { fmtInt } from './format.js';
 // Liên kết [chữ](url) hiển thị dạng chữ (url ở tooltip), không tạo <a> để webview không bị điều hướng đi.
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const UNESC = Object.fromEntries(Object.entries(ESC).map(([c, e]) => [e, c]));
 export function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ESC[c]);
 }
+const unescapeHtml = (s) => s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESC[e]);
 
 // ---------------- trong dòng ----------------
 
 const PH = '\u0000'; // đánh dấu chỗ giữ (code, link, ký tự thoát) để không bị định dạng lại
 
+// Đoạn chữ có đường dẫn Windows viết thường (C:\Users\An\.gradle, %TEMP%\_x, \\máy\chung\.cache, HKLM\_x) mà model không
+// thoát dấu \: dấu \ trước `. _ - ( #`… là của đường dẫn, không phải ký tự thoát của markdown.
+const RE_PATH = /[A-Za-z0-9%:]\\[A-Za-z0-9]|(?:^|[^A-Za-z])[A-Za-z]:\\(?!\\)|%[^%\s]+%\\(?!\\)|(?:^|[^\\])\\\\[\w.$-]+\\(?!\\)|\bHK(?:LM|CU|CR|U|CC|EY_[A-Z_]+)\\(?!\\)/;
+const RE_ESCAPE = /\\([\\`*_{}\[\]()#+\-.!|~])/g;
+
+/** Bỏ dấu \ của ký tự thoát, giữ ký tự sau nó khỏi bị định dạng (\* \_ \| …). */
+function unescapeMd(s, hold) {
+  if (!RE_PATH.test(s)) return s.replace(RE_ESCAPE, (_, c) => hold(c));
+  return s.replace(RE_ESCAPE, (m, c, at) => {
+    if (c === '|' || c === '`') return hold(c);
+    if (c !== '*') return hold(m);
+    if (!/[\p{L}\p{N}%:)\]_*.]/u.test(s[at - 1] || '')) return hold(c); // \* đứng riêng (không nối vào đường dẫn)
+    // C:\Game\** = hết chữ đậm sau một đường dẫn; C:\Temp\*.log = ký tự đại diện
+    return s[at + 2] === '*' ? hold('\\') + c : hold(m);
+  });
+}
+
 /** Định dạng trong dòng; đầu vào ĐÃ được escape. */
 function inline(s) {
   const keep = [];
   const hold = (html) => PH + (keep.push(html) - 1) + PH;
+  const RE_PH = /\u0000(\d+)\u0000/g;
 
   // code span: `a`, ``a ` b``
   s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _t, c) => {
     const body = c.length > 2 && c.startsWith(' ') && c.endsWith(' ') ? c.slice(1, -1) : c;
     return hold('<code>' + body + '</code>');
   });
-  // ký tự thoát: \* \_ \| ...
-  s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|~])/g, (_, c) => hold(c));
+  s = unescapeMd(s, hold);
   // liên kết [chữ](url) -> chữ, url ở tooltip
   s = s.replace(/\[([^\]\n]+)\]\(\s*([^)\s]+)(?:\s+&quot;[^\n]*?&quot;)?\s*\)/g, (_, label, url) =>
-    hold(`<span class="md-link" title="${url}">` + emphasis(label) + '</span>'),
+    hold(`<span class="md-link" title="${url.replace(RE_PH, (_p, n) => keep[+n].replace(/<[^>]*>/g, ''))}">` + emphasis(label) + '</span>'),
   );
   s = emphasis(s);
-  return s.replace(/\u0000(\d+)\u0000/g, (_, n) => keep[+n]);
+  // chỗ giữ có thể nằm trong chỗ giữ khác (nhãn liên kết có `code`)
+  for (let k = 0; k < 4 && s.includes(PH); k++) s = s.replace(RE_PH, (_, n) => keep[+n]);
+  return s;
 }
 
 function emphasis(s) {
@@ -49,7 +70,10 @@ function emphasis(s) {
 
 // ---------------- khối ----------------
 
-const RE_FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
+// thụt lề bao nhiêu cũng là khối mã: trình này không có khối mã kiểu thụt 4 dấu cách, và model hay thụt khối trong danh sách
+const RE_FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/;
+/** Dòng đóng của khối mở bằng `mark` (thụt lề tuỳ ý với khối đề xuất và khi tìm dòng đóng trong danh sách). */
+const closeOf = (mark, any) => new RegExp((any ? '^\\s*' : '^ {0,3}') + (mark[0] === '`' ? '`' : '~') + '{' + mark.length + ',}\\s*$');
 const RE_HR = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const RE_HEAD = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const RE_QUOTE = /^ {0,3}&gt;\s?/;
@@ -122,8 +146,21 @@ function renderList(lines, i, out) {
     const body = [m[4]];
     i++;
     let blank = false;
+    let fence = null; // khối mã đang mở trong mục: mọi dòng tới dòng đóng đều thuộc mục, kể cả dòng model quên thụt lề
+    const open = (l) => {
+      const f = l.match(RE_FENCE);
+      const close = f && closeOf(f[1], true);
+      fence = close && (!done || lines.slice(i).some((x) => close.test(x))) ? close : null;
+    };
+    open(m[4]);
     while (i < lines.length) {
       const l = lines[i];
+      if (fence) {
+        if (fence.test(l)) fence = null;
+        body.push(dedent(l, offset));
+        i++;
+        continue;
+      }
       if (!l.trim()) { blank = true; body.push(''); i++; continue; }
       const ind = indentOf(l);
       if (ind >= Math.min(offset, base + 2)) { // thuộc mục hiện tại (kể cả danh sách con)
@@ -131,6 +168,7 @@ function renderList(lines, i, out) {
         blank = false;
         body.push(dedent(l, offset));
         i++;
+        open(l);
         continue;
       }
       if (blank) break; // dòng không thụt sau dòng trống -> hết mục
@@ -169,16 +207,15 @@ function blocks(lines, tight = false) {
 
     const fence = line.match(RE_FENCE);
     if (fence) {
-      const mark = fence[1];
-      const close = new RegExp('^ {0,3}' + (mark[0] === '`' ? '`' : '~') + '{' + mark.length + ',}\\s*$');
+      const close = closeOf(fence[1], isActionLang(fence[2]));
       const ind = indentOf(line);
       const buf = [];
       i++;
-      while (i < lines.length && !close.test(lines[i])) buf.push(dedent(lines[i++], ind));
+      while (i < lines.length && !close.test(dedent(lines[i], ind))) buf.push(dedent(lines[i++], ind));
       const closed = i < lines.length;
       i++; // bỏ dòng đóng (khối chưa đóng khi đang stream vẫn hiển thị)
       if (isActionLang(fence[2])) {
-        out.push(actionCard(fence[2].toLowerCase(), buf, closed, actSeq++));
+        out.push(actionCard(fence[2].toLowerCase(), buf, closed));
         continue;
       }
       out.push('<pre class="md-code"' + (fence[2] ? ` data-lang="${fence[2]}"` : '') + '><code>' + buf.join('\n') + '</code></pre>');
@@ -223,44 +260,44 @@ function blocks(lines, tight = false) {
 // ---------------- đề xuất hành động của trợ lý (khối ```xoa, ```dong_cong… – xem aiActions.js) ----------------
 // Thẻ chỉ có nút "Xem lại…" (data-act = loại, data-idx = thứ tự khối hành động trong tin nhắn);
 // việc thực hiện luôn qua popup chọn từng mục của ứng dụng, model không tự thao tác được.
-let actSeq = 0;
+// Mỗi khối chỉ được đọc MỘT lần, ở actionCard: thẻ và popup (parseActionBlocks) dùng cùng danh sách mục.
+let acts = []; // [{ kind, items }] của lần dựng đang chạy, theo data-idx
+let done = true; // tin nhắn đã xong (khối chưa đóng = câu trả lời bị cắt), không phải đang stream
 
-function actionCard(kind, buf, closed, idx) {
-  // buf đã được escape HTML (renderMarkdown escape trước) -> nhãn và lý do an toàn khi ghép chuỗi
+/** buf: các dòng ĐÃ escape HTML. Đọc mục từ chữ gốc rồi escape lại nhãn và lý do. */
+function actionCard(kind, buf, closed) {
   const k = ACTION_KINDS[kind];
-  const items = parseActionItems(kind, buf);
-  const shown = items.slice(0, 4).map((x) => `<li><code>${x.label}</code>${x.reason ? ` <span class="muted">– ${x.reason}</span>` : ''}</li>`).join('');
-  const more = items.length > 4 ? `<li class="muted">${t('ai.card.more', { count: items.length - 4, n: fmtInt(items.length - 4) })}</li>` : '';
-  const action = closed
-    ? `<button type="button" class="btn sm danger" data-act="${kind}" data-idx="${idx}">${k.button}</button>`
-    : `<div class="muted small">${t('ai.card.drafting')}</div>`;
-  return `<div class="md-del"><div class="md-del-head">${k.title(items.length)}</div><ul>${shown}${more}</ul>${action}</div>`;
+  const items = parseActionItems(kind, buf.map(unescapeHtml));
+  const idx = acts.push({ kind, items }) - 1;
+  const over = closed || done;
+  const note = (text) => `<div class="muted small">${text}</div>`;
+  let list = '', foot = '';
+  if (items.length) {
+    const shown = items.slice(0, 4).map((x) => `<li><code>${escapeHtml(x.label)}</code>${x.reason ? ` <span class="muted">– ${escapeHtml(x.reason)}</span>` : ''}</li>`).join('');
+    const more = items.length > 4 ? `<li class="muted">${t('ai.card.more', { count: items.length - 4, n: fmtInt(items.length - 4) })}</li>` : '';
+    list = `<ul>${shown}${more}</ul>`;
+  } else if (over && buf.some((l) => l.trim())) list = '<pre class="md-code"><code>' + buf.join('\n') + '</code></pre>';
+  if (!over) foot = items.length ? note(t('ai.card.drafting')) : '';
+  else if (!closed) foot = note(t('ai.card.cut'));
+  else if (items.length) foot = `<button type="button" class="btn sm danger" data-act="${kind}" data-idx="${idx}">${k.button}</button>`;
+  const head = items.length ? k.title(items.length) : t(over ? 'ai.card.unread' : 'ai.card.drafting');
+  return `<div class="md-del"><div class="md-del-head">${head}</div>${list}${foot}</div>`;
 }
 
-/** Các khối hành động đã đóng trong câu trả lời (chuỗi thô) -> [{ kind, items }], đúng thứ tự data-idx. */
-export function parseActionBlocks(src) {
-  const out = [];
-  const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    // thụt lề bất kỳ (khối nằm trong danh sách) để thứ tự khớp với các thẻ đã hiển thị
-    const m = lines[i].match(/^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/);
-    if (!m) continue;
-    const close = new RegExp('^\\s*' + (m[1][0] === '`' ? '`' : '~') + '{' + m[1].length + ',}\\s*$');
-    const buf = [];
-    let j = i + 1;
-    while (j < lines.length && !close.test(lines[j])) buf.push(lines[j++]);
-    if (isActionLang(m[2])) {
-      const kind = m[2].toLowerCase();
-      out.push({ kind, items: parseActionItems(kind, buf) });
-    }
-    i = j;
-  }
-  return out;
-}
-
-/** markdown (chuỗi thô từ model) -> HTML an toàn. */
-export function renderMarkdown(src) {
-  actSeq = 0;
-  const lines = escapeHtml(src || '').replace(/\r\n?/g, '\n').split('\n');
+function render(src, finished) {
+  acts = [];
+  done = finished;
+  const lines = escapeHtml(src || '').replaceAll(PH, '').replace(/\r\n?/g, '\n').split('\n');
   return blocks(lines);
+}
+
+/** Các khối hành động trong câu trả lời (chuỗi thô) -> [{ kind, items }], đúng thứ tự data-idx của renderMarkdown. */
+export function parseActionBlocks(src, opts) {
+  render(src, opts?.done ?? true);
+  return acts;
+}
+
+/** markdown (chuỗi thô từ model) -> HTML an toàn. done = false: đang stream, khối cuối có thể chưa đóng. */
+export function renderMarkdown(src, opts) {
+  return render(src, opts?.done ?? true);
 }

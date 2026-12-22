@@ -537,7 +537,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     }
     if (q.includes('tối ưu') || q.includes('toi uu')) {
       const chrome = [...procs.values()].find((p) => p.name === 'chrome.exe' && procs.get(p.ppid)?.name !== 'chrome.exe');
-      return 'Mình đã xem danh sách khởi động, dịch vụ và tiến trình. Gợi ý:\n\n**1. Tắt bớt mục khởi động** (mở tay khi cần):\n\n```tat_khoi_dong\nDiscord | chỉ cần khi chat, ~150 MB RAM\nSteam | chỉ cần khi chơi game\nKhông có mục này | mục bịa, phải bị chặn\n```\n\n**2. Dịch vụ** không cần chạy liên tục:\n\n```dich_vu\nSysMain: thu_cong | máy dùng SSD\nDiagTrack: tat_han | gửi dữ liệu chẩn đoán\nSpooler: dung | không dùng máy in\nWinmgmt: tat_han | dịch vụ quan trọng, phải bị chặn\n```\n\n**3. Tiến trình** đang tốn RAM:\n\n```ket_thuc\n' + (chrome ? chrome.pid : 9999) + ' | Chrome gốc (kèm tiến trình con nếu chọn cả cây)\nlsass.exe | hệ thống, phải bị chặn\n```\n\nMọi thao tác chỉ chạy sau khi bạn tự chọn và xác nhận.';
+      return 'Mình đã xem danh sách khởi động, dịch vụ và tiến trình. Gợi ý:\n\n**1. Tắt bớt mục khởi động** (mở tay khi cần):\n\n```tat_khoi_dong\nDiscord | chỉ cần khi chat, ~150 MB RAM\nSteam | chỉ cần khi chơi game\nKhông có mục này | mục bịa, phải bị chặn\n```\n\n**2. Dịch vụ** không cần chạy liên tục:\n\n```dich_vu\nSysMain: thu_cong | máy dùng SSD\nDiagTrack: tat_han | gửi dữ liệu chẩn đoán\nSpooler: dung | không dùng máy in\nWinmgmt: tat_han | dịch vụ quan trọng, phải bị chặn\n```\n\n**3. Tiến trình** đang tốn RAM:\n\n```ket_thuc\n' + (chrome ? chrome.pid : 9999) + ' chrome.exe | Chrome gốc (kèm tiến trình con nếu chọn cả cây)\nlsass.exe | hệ thống, phải bị chặn\n```\n\nMọi thao tác chỉ chạy sau khi bạn tự chọn và xác nhận.';
     }
     if (q.includes('khởi động')) {
       return '## Nên tắt mục khởi động nào?\n\nDựa trên danh sách hiện tại, các mục **có thể tắt an toàn**:\n\n1. **Discord** – mở tay khi cần, tiết kiệm ~150 MB RAM.\n2. **Steam** – chỉ cần khi chơi game.\n3. **Docker Desktop** – khởi động rất nặng (`vmmem` chiếm ~1,9 GB).\n\nKhông nên tắt:\n\n- `SecurityHealthSystray.exe` (Windows Security)\n- Driver âm thanh / đồ hoạ như `RtkAudUService64.exe`\n\nBạn có thể tắt trong trang **Khởi động** bằng công tắc ở cột đầu.';
@@ -573,7 +573,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
         saveTurn(
           chat_id,
           { role: 'user', text, disk: !!disk, ports: !!ports, cleanup: !!cleanup },
-          { role: 'assistant', text: words.join(''), stop, usage, tools: calls.map(([name, label, args], k) => ({ id: `tool_${chat_id}_${k}`, name, label, args, done: true, ok: true, chars: 1200 })) },
+          { role: 'assistant', text: words.join(''), stop, usage, tools: calls.map(([name, label, args], k) => ({ id: `tool_${chat_id}_${k}`, name, label, args, done: true, ok: true, chars: 1200 })), at: Date.now() },
         );
         emit('ai', { ...out, kind: 'done', stop_reason: stop, usage });
         return;
@@ -663,12 +663,12 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
         const key = String(t).trim().replace(/^pid\s*/i, '');
         const pid = /^\d+$/.test(key) ? Number(key) : 0;
         const found = [...procs.values()].filter((p) => (pid ? p.pid === pid : p.name.toLowerCase() === key.toLowerCase())).slice(0, 40);
-        if (!found.length) out.push({ target: t, pid, name: '', exe: '', desc: '', mem: 0, children: 0, blocked: 'Không tìm thấy (đã thoát?)' });
+        if (!found.length) out.push({ target: t, pid, name: '', exe: '', desc: '', mem: 0, children: 0, started: 0, blocked: 'Không tìm thấy (đã thoát?)' });
         for (const p of found) {
           const n = p.name.toLowerCase();
           const blocked = p.pid === 4 || crit.includes(n) ? 'Tiến trình hệ thống quan trọng của Windows' : n === 'svchost.exe' ? 'Chứa dịch vụ Windows – hãy dừng dịch vụ ở trang Dịch vụ' : undefined;
           const children = [...procs.values()].filter((c) => c.ppid === p.pid && c.pid !== p.pid).length;
-          out.push({ target: t, pid: p.pid, name: p.name, exe: p.exe, desc: p.desc, mem: Math.round(p._mem), children, ...(blocked ? { blocked } : {}) });
+          out.push({ target: t, pid: p.pid, name: p.name, exe: p.exe, desc: p.desc, mem: Math.round(p._mem), children, started: p.start_ms, ...(blocked ? { blocked } : {}) });
         }
       }
       return out;

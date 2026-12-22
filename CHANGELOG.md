@@ -52,6 +52,11 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again; the new version popup also has a "Cancel download" button.
 - **The app stays open when an update doesn't go through.** If you answer No to Windows' question or the installer can't run, the app keeps its window and says why instead of disappearing. If the app is also open in another Windows account, it says so before downloading.
 - **The uninstaller's delete data box deletes the app's real data.** With the box ticked, the AI settings, conversations, history and log of the app are removed instead of being left behind; the MCP program is always removed on uninstall. Turned-off startup entries kept by the app are not deleted, and the uninstaller says so.
+- **The AI assistant no longer suggests ending the wrong program.** Windows reuses PIDs, so the suggestion popup now compares both the name and the start time of the process with when the assistant wrote it: if they no longer match, that row cannot be selected. Nothing is pre-checked for suggestions written before the last Windows start.
+- **The AI assistant's suggestion cards always match the popup.** A card could say 0 items, open another card's list or have a button that did nothing. Unfinished or unreadable suggestions now say so.
+- **The AI assistant shows Windows paths correctly.** `C:\Users\An\.gradle` or `D:\Game\_CommonRedist` lost the `\` before a dot or an underscore.
+- **"Ask AI" buttons keep the question you are typing.** The chat also scrolls to the question just asked, and returns to where you were reading after you open Settings.
+- **No more "{input} → {output} tokens" text under replies.** It appeared when a custom AI server sent no token counts.
 
 ### Security
 

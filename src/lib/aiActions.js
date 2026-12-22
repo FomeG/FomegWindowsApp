@@ -2,7 +2,7 @@
 //
 // Luồng: model viết một khối mã có ngôn ngữ đã đăng ký (```xoa, ```dong_cong…), mỗi dòng `đích | lý do`.
 // markdown.js vẽ khối thành THẺ (tối đa 4 dòng + nút "Xem lại…", data-act / data-idx). Bấm nút -> AiPanel đặt
-// ai.review = { kind, items } -> ActionReview.svelte mở popup: kiểm tra lại từng mục với backend, người dùng tự tick,
+// ai.review = { kind, items, at } (at = lúc trợ lý viết) -> ActionReview.svelte mở popup: kiểm tra lại từng mục với backend, người dùng tự tick,
 // rồi mới thực hiện. Model KHÔNG BAO GIỜ tự thao tác; backend luôn kiểm tra lại lúc thực hiện.
 //
 // Mỗi loại: { title(n), button, parse(target) -> { key, label } | null }
@@ -10,6 +10,9 @@
 
 import { t, labels } from './i18n.svelte.js';
 import { fmtInt } from './format.js';
+
+/** Tên tệp exe (chữ có dấu cũng được), dùng trong RegExp. */
+const EXE = '[^\\\\/:*?"<>|]+?\\.exe';
 
 export const ACTION_KINDS = {
   // Xoá thư mục / tệp (trang Ổ cứng). Đích: đường dẫn đầy đủ.
@@ -60,16 +63,24 @@ export const ACTION_KINDS = {
       return op && name ? { key: `${name.toLowerCase()}:${op}`, label: `${name}: ${OP_LABELS[op]}`, name, op } : null;
     },
   },
-  // Kết thúc tiến trình (trang Tiến trình). Đích: PID hoặc tên exe (mọi tiến trình cùng tên).
+  // Kết thúc tiến trình (trang Tiến trình). Đích: tên exe (mọi tiến trình cùng tên), hoặc `PID tên exe` / PID cho đúng
+  // một tiến trình. Windows dùng lại PID nên popup còn so tên và lúc mở với lúc viết đề xuất (reviewKinds.js).
   ket_thuc: {
     title: (n) => t('ai.act.ket_thuc.title', { count: n, n: fmtInt(n) }),
     get button() { return t('ai.act.ket_thuc.button'); },
     parse: (x) => {
       const s = x.replace(/[`"]/g, '').trim();
-      const pid = s.match(/^(?:pid\s*)?(\d{1,7})\b/i);
-      if (pid) return { key: pid[1], label: `PID ${pid[1]}`, target: pid[1] };
-      const exe = s.match(/^([\w .+-]+\.exe)\b/i);
-      return exe ? { key: exe[1].toLowerCase(), label: exe[1], target: exe[1] } : null;
+      const one = (pid, name = '') => ({ key: pid, label: `PID ${pid}${name ? ` · ${name}` : ''}`, target: pid, pid: Number(pid), name });
+      // số ở đầu chỉ là PID khi đứng một mình hoặc theo sau là tên exe: `7-Zip.exe` là một cái tên
+      const num = s.match(new RegExp(`^(?:pid\\s*[:=]?\\s*)?(\\d{1,7})(?:\\s*\\(\\s*(${EXE})\\s*\\)|\\s+(?:[-–:,]\\s*)?(${EXE})(?![\\w.]).*)?$`, 'i'))
+        || s.match(/^pid\s*[:=]?\s*(\d{1,7})(?![\w.])/i);
+      if (num) return one(num[1], num[2] || num[3]);
+      const exe = s.match(new RegExp(`^(${EXE})(?![\\w.])(.*)$`, 'i'));
+      if (!exe) return null;
+      // `node.exe (PID 12345)`: chỉ tiến trình đó, không phải mọi node.exe
+      const at = exe[2].match(/^\s*[([,:-]?\s*(?:pid\s*[:=]?\s*)?(\d{1,7})\s*[)\]]?$/i);
+      if (at) return one(at[1], exe[1]);
+      return /\bpid\b/i.test(exe[2]) ? null : { key: exe[1].toLowerCase(), label: exe[1], target: exe[1], name: exe[1] };
     },
   },
   // Sửa biến môi trường (trang Biến môi trường). Đích: `user|system TÊN -= mục | += mục | = giá trị | xoa`.

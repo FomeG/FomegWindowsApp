@@ -40,13 +40,16 @@ class Ai {
   saveStatus = $state(null);
   modelLists = $state({});
   chatId = $state(newChatId());
-  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, stop? } */
+  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, stop?, at? } – at = lúc trả lời xong (ms, 0 = không rõ) */
   msgs = $state([]);
   busy = $state(false); // đang chờ / đang stream
   draft = $state('');
   showSettings = $state(false);
   focusTick = $state(0); // tăng để yêu cầu focus ô nhập
-  /** popup xem lại đề xuất hành động (ActionReview): { kind: 'xoa' | 'dong_cong' | …, items } */
+  // Vị trí cuộn của khung chat (AiPanel), giữ ở đây vì khung bị gỡ khi mở Cài đặt / danh sách cuộc đã lưu.
+  stick = true; // đang ở cuối: tự cuộn theo nội dung mới
+  scrollTop = 0;
+  /** popup xem lại đề xuất hành động (ActionReview): { kind: 'xoa' | 'dong_cong' | …, items, at? } */
   review = $state(null);
   // Giữ cuộc trò chuyện khi đóng app (cfg.keep_chats): backend lưu sau mỗi lượt hoàn tất, panel mở lại cuộc đang dở.
   /** [{ id, title, updated_ms, turns }] mới nhất trước; null = chưa tải (đọc lại khi cần, backend trả từ bộ nhớ đệm) */
@@ -138,6 +141,7 @@ class Ai {
     this.chatId = v.id;
     this.msgs = v.msgs.map((m) => ({ ...m, id: ++seq, streaming: false, thinking: false }));
     this.dropped = v.dropped || 0;
+    this.stick = true;
     this.#resetSent(); // dữ liệu trang được gửi lại ở câu hỏi kế tiếp (bản lưu chỉ giữ của vài lượt cuối)
     savePref(CHAT_PREF, v.id);
   }
@@ -230,12 +234,14 @@ class Ai {
     }
   }
 
-  /** Mở panel và điền sẵn câu hỏi (không tự gửi). */
+  /** Mở panel và điền sẵn câu hỏi (không tự gửi); chữ đang gõ dở được giữ ở trên. */
   ask(text) {
     this.toggle(true);
     this.showSettings = false;
     this.showChats = false;
-    this.draft = text;
+    const old = this.draft.trim();
+    if (!old) this.draft = text;
+    else if (!old.includes(text)) this.draft = `${old}\n\n${text}`;
     this.focusTick++;
   }
 
@@ -323,7 +329,8 @@ class Ai {
     this.#portsPending = ports;
     const clean = this.#cleanupFor();
     this.#focus = null;
-    this.draft = '';
+    if (text === this.draft.trim()) this.draft = ''; // câu hỏi từ nút của trang: giữ chữ đang gõ dở
+    this.stick = true; // luôn thấy câu vừa hỏi
     this.msgs.push({ id: ++seq, role: 'user', text, disk: !!disk, ports, cleanup: clean });
     this.msgs.push({ id: ++seq, role: 'assistant', text: '', streaming: true, thinking: false });
     this.#cur = this.msgs[this.msgs.length - 1];
@@ -372,8 +379,7 @@ class Ai {
       }
       case 'done':
         if (m) {
-          m.streaming = false;
-          m.thinking = false;
+          this.#end(m);
           m.stop = e.stop_reason;
           m.usage = e.usage || null;
           if (!m.text && e.stop_reason === 'cancelled') m.text = t('ai.stopped');
@@ -409,6 +415,13 @@ class Ai {
     if (text && this.#cur) this.#cur.text += text;
   }
 
+  /** Câu trả lời dừng ở đây (xong, lỗi hoặc bấm Dừng). */
+  #end(m) {
+    m.streaming = false;
+    m.thinking = false;
+    m.at = Date.now();
+  }
+
   #fail(msg) {
     this.#flush();
     this.#diskPending = null;
@@ -416,8 +429,7 @@ class Ai {
     this.#cleanupPending = '';
     const m = this.#cur;
     if (m) {
-      m.streaming = false;
-      m.thinking = false;
+      this.#end(m);
       if (!m.text) { const i = this.msgs.indexOf(m); if (i >= 0) this.msgs.splice(i, 1); }
     }
     this.msgs.push({ id: ++seq, role: 'error', text: msg });
@@ -449,8 +461,7 @@ class Ai {
     // kết thúc phía giao diện ngay, không phụ thuộc backend có gửi `done` hay không
     const m = this.#cur;
     if (m) {
-      m.streaming = false;
-      m.thinking = false;
+      this.#end(m);
       m.stop = 'cancelled';
       if (!m.text) m.text = t('ai.stopped');
     }

@@ -2,8 +2,9 @@
 //
 // Giao diện một bộ xử lý:
 //   title, hint                 – tiêu đề + dòng giải thích của popup
-//   async load(items)           – kiểm tra lại từng mục với backend -> hàng
+//   async load(items, review)   – kiểm tra lại từng mục với backend -> hàng
 //                                 [{ key, label, reason, sub?, warn?, side?, icon, blocked, checked }]
+//                                 review.at = lúc trợ lý viết đề xuất (ms; 0 = không rõ; chỉ có ở đề xuất của trợ lý)
 //                                 sub = kết quả kiểm tra lại, hiện dưới lý do; warn = nên xem kỹ: chữ cảnh báo, không tích sẵn
 //                                 exe? = đường dẫn exe -> icon thật của ứng dụng thay cho Glyph `icon`
 //                                 details? = [{ text, side?, warn? }] -> nút mở / thu gọn danh sách con (vd. từng PID)
@@ -98,22 +99,32 @@ const del = {
   },
 };
 
+/** Tiến trình đã chạy từ lúc trợ lý viết đề xuất (dung sai 2 s)? Không rõ một trong hai mốc = không chắc = false. */
+const ranThen = (started, at) => started > 0 && at > 0 && started <= at + 2000;
+
 // ---------------- dong_cong: kết thúc chương trình giữ cổng ----------------
 const procText = (uses) => [...new Set(uses.map((u) => `${u.name || '?'} (${u.pid})`))].join(', ');
 const ports = {
   get title() { return t('ai.review.ports.title'); },
   get hint() { return t('ai.review.ports.hint'); },
   get doneText() { return t('ai.review.ports.done'); },
-  async load(items) {
+  async load(items, review) {
     const r = await api.portsList(true);
     const by = new Map();
     for (const u of r?.uses || []) {
       if (!by.has(u.port)) by.set(u.port, []);
       by.get(u.port).push(u);
     }
-    return items.map((x) => {
+    const usesOf = (x) => {
       const all = by.get(x.port) || [];
-      const uses = all.some((u) => u.proto === 'tcp') ? all.filter((u) => u.proto === 'tcp') : all;
+      return all.some((u) => u.proto === 'tcp') ? all.filter((u) => u.proto === 'tcp') : all;
+    };
+    // cổng có thể đã sang chương trình khác từ lúc trợ lý viết: chương trình mở sau đó thì không tích sẵn
+    const pids = [...new Set(items.flatMap((x) => usesOf(x).map((u) => u.pid)))];
+    const started = new Map(((pids.length && (await api.procLookup(pids.map(String)).catch(() => []))) || []).map((p) => [p.pid, p.started]));
+    return items.map((x) => {
+      const uses = usesOf(x);
+      const later = uses.some((u) => !ranThen(started.get(u.pid), review?.at));
       const blocked = !uses.length ? t('ai.review.ports.empty') : uses.map(endBlocked).find(Boolean) || '';
       const reach = uses.find((u) => u.reach === 'all')?.reach || uses[0]?.reach;
       const relay = uses.map((u) => relayHint(u.name)).find(Boolean);
@@ -121,9 +132,11 @@ const ports = {
         key: String(x.port),
         label: t('ai.act.port', { port: x.port }) + (uses.length ? ' · ' + procText(uses) : ''),
         reason: relay ? `${x.reason ? x.reason + ' · ' : ''}${relay}` : x.reason,
+        sub: later && !blocked ? t('ai.review.ports.later') : '',
+        warn: later && !blocked,
         icon: 'network',
         blocked,
-        checked: !blocked,
+        checked: !blocked && !later,
         pids: [...new Set(uses.map((u) => u.pid))],
         owners: new Map(uses.map((u) => [u.pid, (u.name || '').toLowerCase()])),
         side: reach ? REACH[reach][0] : '',
@@ -421,28 +434,39 @@ const kill = {
   get hint() { return t('ai.review.kill.hint'); },
   get doneText() { return t('ai.review.kill.done'); },
   get options() { return [{ id: 'tree', label: t('ai.review.kill.opt_tree') }]; },
-  async load(items) {
+  async load(items, review) {
     const found = (await api.procLookup(items.map((x) => x.target))) || [];
-    const reasons = new Map(items.map((x) => [x.target, x.reason]));
+    const asked = new Map(items.map((x) => [x.target, x]));
     const groups = new Map();
+    const reused = []; // PID nay là chương trình khác (hoặc không chắc): hàng riêng, không chọn được
     const seenPid = new Set();
     for (const p of found) {
+      const x = asked.get(p.target);
+      // Windows dùng lại PID: phải đúng tên trợ lý viết và đã chạy từ lúc đó, không thì có thể là chương trình khác
+      if (x?.pid && p.name) {
+        const other = x.name && x.name.toLowerCase() !== p.name.toLowerCase();
+        if (other || !ranThen(p.started, review?.at)) {
+          const key = other || (p.started > 0 && review?.at > 0) ? 'ai.review.kill.pid_other' : 'ai.review.kill.pid_unsure';
+          reused.push({ key: `pid:${p.pid}`, label: x.label, reason: x.reason, icon: 'app', blocked: t(key, { pid: p.pid, name: p.name }), checked: false, pids: [], mem: 0, side: '' });
+          continue;
+        }
+      }
       if (p.pid && seenPid.has(p.pid)) continue;
       if (p.pid) seenPid.add(p.pid);
       const key = (p.name || p.target).toLowerCase();
       let g = groups.get(key);
       if (!g) {
-        g = { key, name: p.name || (/^\d+$/.test(p.target.trim()) ? `PID ${p.target.trim()}` : p.target), exe: p.exe, desc: p.desc, reasons: [], procs: [] };
+        g = { key, name: p.name || x?.label || p.target, exe: p.exe, desc: p.desc, reasons: [], procs: [] };
         groups.set(key, g);
       }
       g.exe ||= p.exe;
       g.desc ||= p.desc;
-      const why = reasons.get(p.target);
+      const why = x?.reason;
       if (why && !g.reasons.includes(why)) g.reasons.push(why);
       if (p.name) g.procs.push(p);
     }
     procs.wantIcons([...groups.values()].map((g) => g.exe).filter(Boolean));
-    return [...groups.values()].map((g) => {
+    return [...[...groups.values()].map((g) => {
       const live = g.procs.filter((p) => !p.blocked);
       const mem = live.reduce((a, p) => a + (p.mem || 0), 0);
       const blocked = !g.procs.length ? t('ai.review.kill.not_found') : !live.length ? g.procs[0].blocked : '';
@@ -456,6 +480,7 @@ const kill = {
         blocked,
         checked: !blocked,
         pids: live.map((p) => p.pid),
+        started: new Map(live.map((p) => [p.pid, p.started])),
         lookupTargets: [...new Set(live.map((p) => p.target))],
         mem,
         side: !g.procs.length
@@ -471,7 +496,7 @@ const kill = {
           .sort((a, b) => (b.mem || 0) - (a.mem || 0))
           .map((p) => ({ text: p.children ? t('ai.review.kill.detail_children', cnt(p.children, { pid: p.pid })) : `PID ${p.pid}`, side: fmtBytes(p.mem || 0), warn: p.blocked || '' })),
       };
-    });
+    }), ...reused];
   },
   confirmLabel: (o, n) =>
     n
@@ -484,8 +509,8 @@ const kill = {
     })),
   async run(chosen, o) {
     const fresh = (await api.procLookup([...new Set(chosen.flatMap((r) => r.lookupTargets))])) || [];
-    const names = new Map(fresh.filter((p) => p.name && !p.blocked).map((p) => [p.pid, p.name.toLowerCase()]));
-    const same = (r, pid) => names.get(pid) === r.label.toLowerCase();
+    const now = new Map(fresh.filter((p) => p.name && !p.blocked).map((p) => [p.pid, p]));
+    const same = (r, pid) => now.get(pid)?.name.toLowerCase() === r.label.toLowerCase() && now.get(pid).started === r.started.get(pid);
     const pids = [...new Set(chosen.flatMap((r) => r.pids.filter((pid) => same(r, pid))))];
     const res = pids.length ? (await api.procKill(pids, !!o.tree)) || [] : [];
     const by = new Map(res.map((x) => [x.pid, x]));

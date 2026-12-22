@@ -132,6 +132,30 @@ fn anthropic_custom_and_anthropic_again_share_text_and_preserve_raw_blocks() {
     );
 }
 
+/// Máy chủ tuỳ chỉnh không gửi số token: `usage` là null như hợp đồng, không phải {}.
+#[test]
+fn missing_token_counts_are_null() {
+    let (base, server) = mock_server(&[(
+        "200 OK",
+        "text/event-stream",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+    )]);
+    let config = TempConfig::new();
+    ai::set_config_at(
+        &config.0,
+        AiConfigUpdate {
+            provider: Some("custom".into()),
+            model: Some("local-model".into()),
+            base_url: Some(base),
+            ..AiConfigUpdate::default()
+        },
+    )
+    .unwrap();
+    let events = send(&config.0, &Chats::default(), "hi", None);
+    server.join().unwrap();
+    assert_eq!(events[1], json!({"chat_id":"chat", "kind":"done", "stop_reason":"stop", "usage":null}));
+}
+
 const ANTHROPIC_TOOL_USE: &str = concat!(
     "event: message_start\ndata: {\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n",
     "event: content_block_start\ndata: {\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",

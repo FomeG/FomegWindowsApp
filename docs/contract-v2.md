@@ -199,9 +199,10 @@ true the next `procs` event has `reset: true` with every process in `added`.
 ### Commands
 - `proc_kill({ pids, tree })` → `[{ pid, ok, error? }]`. Immediate `TerminateProcess` (what `taskkill /F` does),
   with SeDebugPrivilege enabled, children first when `tree`. Waits up to 3 s for exit. Errors are Vietnamese strings.
-- `proc_lookup({ targets })` → `[{ target, pid, name, exe, desc, mem, children, blocked? }]`: re-checks a `ket_thuc`
+- `proc_lookup({ targets })` → `[{ target, pid, name, exe, desc, mem, children, started, blocked? }]`: re-checks a `ket_thuc`
   proposal (target = PID or image name = every process with that name). One own sample, read-only. `blocked` for
-  critical system processes, svchost.exe and the app itself.
+  critical system processes, svchost.exe and the app itself. `started` = when the process started (ms, 0 = unknown): Windows
+  reuses PIDs, so the UI refuses a PID whose process started after the assistant wrote the proposal.
 - `proc_restart({ pid })` → `{ ok, pid?, error? }`. Reads exe + command line, kills, relaunches with the same
   command line. A non-elevated original is relaunched non-elevated (via the shell's token).
 - `proc_open_location({ path })` → null (Explorer with the file selected).
@@ -264,7 +265,8 @@ All AI command args are snake_case exactly as written.
 { "chat_id": "c1", "kind": "tool", "id": "toolu_1", "name": "process_tree", "label": "cây tiến trình",
   "args": { "pid": 42 }, "phase": "start" | "done", "ok": true, "chars": 1830 }   // a read-only tool call of this turn
 ```
-A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"` delta separates rounds). `usage` sums all rounds.
+A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"` delta separates rounds). `usage` sums all rounds;
+it is `null` when the server sent no token counts.
 
 ### Saved conversations (`core/ai/store.rs`)
 Files: `%LOCALAPPDATA%\fomeg-windows-app\chats\<chat_id>.chat`, one per conversation = `FWCHAT1\n` + a DPAPI (current user) blob of
@@ -289,7 +291,8 @@ in earlier turns may be stale. Reopening a chat this run already saved (switchin
 - `ai_chat_open({ chat_id })` → `null` (not in memory and not saved / gone / option off) or `{ id, title, dropped, msgs: [Msg] }`.
   If the chat is still in memory (e.g. after a webview reload), memory wins. Otherwise the saved turns are loaded into the backend under
   `chat_id`, so the next `ai_send` with that id continues the conversation. `Msg` = `{ role: "user", text, disk, ports, cleanup }` |
-  `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }] }` (tool ids unique per message) |
+  `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }], at }` (tool ids unique per message;
+  `at` = when the reply was finished, ms, 0 = unknown) |
   `{ role: "error", text }` (a refused turn). Rejects: bad id (`ai.err.chat_id`), a turn of that chat is running (`ai.err.busy`),
   unreadable file (`ai.err.chat_unreadable`; the file is set aside), I/O error (`ai.err.chat_read`).
 - `ai_chat_save({ chat_id })` → bool: saves the chat's in-memory history now (the UI calls it when the option is turned on).
