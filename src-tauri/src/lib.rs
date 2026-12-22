@@ -103,6 +103,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::open_tool,
             commands::ai_get_config,
             commands::ai_set_config,
+            commands::mask_secrets,
             commands::ai_list_models,
             commands::ai_send,
             commands::ai_cancel,

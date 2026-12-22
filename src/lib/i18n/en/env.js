@@ -43,7 +43,7 @@ export default {
   'env.status.dup_one': '{n} duplicate',
   'env.status.dup_other': '{n} duplicates',
   'env.protected_tip': 'Windows and many programs need this variable: it can be edited but not deleted',
-  'env.secret_tip': 'The name looks like a key / password, so the value is hidden; the AI assistant never sees it',
+  'env.secret_tip': 'The name or value looks like a key / password, so the value is hidden; the AI assistant never sees it',
   'env.table.label': 'Environment variables',
   'env.table.empty': 'No matching variables',
   'env.table.no_issues': 'Nothing to review – Path is tidy',

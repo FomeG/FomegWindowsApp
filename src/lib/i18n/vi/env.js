@@ -38,7 +38,7 @@ export default {
   'env.status.missing_other': '{n} không tồn tại',
   'env.status.dup_other': '{n} trùng',
   'env.protected_tip': 'Windows và nhiều chương trình cần biến này: sửa được nhưng không xoá được',
-  'env.secret_tip': 'Tên biến giống khoá / mật khẩu nên giá trị bị che; trợ lý AI không bao giờ thấy giá trị này',
+  'env.secret_tip': 'Tên hoặc giá trị giống khoá / mật khẩu nên giá trị bị che; trợ lý AI không bao giờ thấy giá trị này',
   'env.table.label': 'Danh sách biến môi trường',
   'env.table.empty': 'Không có biến nào khớp',
   'env.table.no_issues': 'Không có biến nào cần xem – Path gọn gàng',

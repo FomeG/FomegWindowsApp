@@ -22,6 +22,7 @@ pub mod registry;
 pub mod scan;
 pub mod du;
 pub mod env_vars;
+pub mod secrets;
 pub mod services;
 pub mod shell;
 pub mod smbios;

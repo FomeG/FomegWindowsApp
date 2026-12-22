@@ -677,6 +677,12 @@ pub async fn ai_get_config() -> Result<ai::AiConfigView, String> {
     blocking(ai::get_config).await
 }
 
+/// Che mật khẩu / khoá trong dòng lệnh trước khi giao diện đưa nó vào câu hỏi cho trợ lý (cùng quy tắc với các tool).
+#[tauri::command]
+pub async fn mask_secrets(text: String) -> String {
+    crate::core::secrets::redact(&text)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)] // mỗi trường cài đặt là một tham số tuỳ chọn của command
 pub async fn ai_set_config(
@@ -688,6 +694,7 @@ pub async fn ai_set_config(
     effort: Option<String>,
     base_url: Option<String>,
     api_key: Option<String>,
+    keep_key: Option<bool>,
 ) -> Result<ai::AiConfigView, String> {
     let update = ai::AiConfigUpdate {
         provider,
@@ -698,6 +705,7 @@ pub async fn ai_set_config(
         effort,
         base_url,
         api_key,
+        keep_key,
     };
     blocking(move || ai::set_config(update)).await?
 }
@@ -1021,6 +1029,11 @@ pub async fn du_lookup(state: St<'_>, paths: Vec<String>) -> Result<Vec<DuLookup
                 let Some(path) = du::normalize_abs(&raw) else {
                     return DuLookup { path: raw, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.not_absolute")), warn: None };
                 };
+                // đường dẫn mạng do trợ lý đề xuất: chỉ đụng tới khi nằm trong thư mục người dùng đang quét (mở nó là Windows đăng nhập vào
+                // máy đó)
+                if path.starts_with(r"\\") && !scan.as_ref().is_some_and(|s| s.covers(&path)) {
+                    return DuLookup { path, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.network")), warn: None };
+                }
                 let meta = std::fs::symlink_metadata(&path).ok();
                 let exists = meta.is_some();
                 let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
