@@ -18,6 +18,9 @@ app.job.packages:
 app.job.services:
   vi: 'đổi dịch vụ'
   en: 'changing services'
+app.job.restart:
+  vi: 'khởi động lại một chương trình'
+  en: 'restarting a program'
 app.job.uninstall:
   vi: 'chờ trình gỡ của %{name}'
   en: 'waiting for the uninstaller of %{name}'

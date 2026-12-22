@@ -263,7 +263,7 @@ Thay đổi khó đảo ngược hoặc đụng nhiều mục một lúc đều 
 - **Tiến trình:**
   - Tiến trình hệ thống quan trọng và `svchost` chứa dịch vụ Windows cần để chạy không kết thúc được; tiến trình đang vẽ cửa sổ của app cũng được giữ lại.
   - Ngay trước khi kết thúc, app kiểm tra lại: tiến trình đã thoát hoặc PID đã thuộc chương trình khác thì được bỏ qua.
-  - Khởi động lại chỉ kết thúc tiến trình cũ khi tiến trình mới đã sẵn sàng. Tiến trình chạy trong sandbox bị từ chối, thay vì được chạy lại với quyền cao hơn.
+  - Khởi động lại chỉ kết thúc tiến trình cũ khi tiến trình mới đã sẵn sàng, với đúng dòng lệnh, thư mục làm việc và biến môi trường cũ. Tiến trình chạy trong sandbox bị từ chối, thay vì được chạy lại với quyền cao hơn.
   - Độ ưu tiên "Thời gian thực" luôn hỏi lại.
 - **Xoá tệp:**
   - Gốc ổ, thư mục hệ thống (cả bên trong Windows, trừ các chỗ chứa tệp tạm và báo cáo lỗi), hồ sơ của mọi tài khoản và chính các thư mục Documents, Desktop, AppData… không xoá được, kể cả khi viết theo cách khác.

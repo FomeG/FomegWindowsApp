@@ -711,6 +711,9 @@ pub struct RestartRes {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
+    /// đã mở lại nhưng tự đóng bình thường ngay (mã 0): PID này không còn chạy
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    exited: bool,
     /// như `KillRes::code`
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,
@@ -722,12 +725,17 @@ pub struct RestartRes {
 pub async fn proc_restart(state: St<'_>, target: ProcRef) -> Result<RestartRes, String> {
     let st = state.inner().clone();
     blocking(move || {
+        // thoát app lúc này thì chương trình đã đóng mà không được mở lại
+        let _job = jobs::start(jobs::Kind::Restart);
         let r = match proc_actions::restart(target) {
-            Ok(n) => {
-                util::log_line(&format!("[Tiến trình] Khởi động lại PID {} -> {n}", target.pid));
-                RestartRes { ok: true, pid: Some(n), code: None, error: None }
+            Ok(proc_actions::Restarted { pid, exited }) => {
+                util::log_line(&format!("[Tiến trình] Khởi động lại PID {} -> {pid}{}", target.pid, if exited { " (đã tự đóng)" } else { "" }));
+                RestartRes { ok: true, pid: Some(pid), exited, code: None, error: None }
             }
-            Err(e) => RestartRes { ok: false, pid: None, code: Some(e.code), error: Some(e.text) },
+            Err(e) => {
+                util::log_line(&format!("[Tiến trình] Không khởi động lại được PID {}: {}", target.pid, e.text));
+                RestartRes { ok: false, pid: None, exited: false, code: Some(e.code), error: Some(e.text) }
+            }
         };
         st.wake();
         r

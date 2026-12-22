@@ -69,6 +69,18 @@ procs.err.cmdline_too_long:
 procs.err.no_parent:
   vi: 'Không xác định được thư mục chứa chương trình.'
   en: 'Could not determine the program''s folder.'
+procs.err.restart_params:
+  vi: 'Không đọc được thư mục làm việc và biến môi trường của chương trình nên chưa kết thúc nó. Hãy tự đóng rồi mở lại chương trình.'
+  en: 'Could not read the program''s working folder and environment, so it was left running. Close and open it yourself.'
+procs.err.restart_dir:
+  vi: 'Chưa kết thúc chương trình vì không mở được thư mục làm việc của nó (%{dir}). Hãy tự đóng rồi mở lại chương trình.'
+  en: 'The program was left running because its working folder (%{dir}) cannot be opened. Close and open it yourself.'
+procs.err.restart_slow:
+  vi: 'Tiến trình cũ vẫn đang đóng nên chương trình chưa được mở lại. Đợi nó thoát hẳn rồi tự mở lại.'
+  en: 'The old process is still closing, so the program was not started again. Wait until it has exited, then open it yourself.'
+procs.err.restart_died:
+  vi: 'Chương trình đã được mở lại nhưng thoát ngay (mã %{code}).'
+  en: 'The program was started again but exited right away (code %{code}).'
 procs.err.bad_priority:
   vi: 'Mức ưu tiên không hợp lệ.'
   en: 'Invalid priority level.'

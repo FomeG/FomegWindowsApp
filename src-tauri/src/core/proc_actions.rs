@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use crate::core::procs::{start_ms, WEBVIEW_EXE};
-use crate::core::{is_critical, services, trust};
+use crate::core::{is_critical, proc_params, services, trust};
 use crate::tr;
 use std::ffi::{c_void, OsString};
 use std::mem::{size_of, size_of_val};
@@ -37,7 +37,7 @@ use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
 use windows::Win32::System::Threading::{
     CreateProcessW, CreateProcessWithTokenW, DeleteProcThreadAttributeList, GetCurrentProcess,
-    GetProcessInformation, GetProcessTimes, InitializeProcThreadAttributeList, IsProcessCritical,
+    GetExitCodeProcess, GetProcessInformation, GetProcessTimes, InitializeProcThreadAttributeList, IsProcessCritical,
     OpenProcess, OpenProcessToken, ProcessProtectionLevelInfo, QueryFullProcessImageNameW,
     ResumeThread, SetPriorityClass, TerminateProcess, UpdateProcThreadAttribute,
     WaitForSingleObject, ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS,
@@ -46,7 +46,7 @@ use windows::Win32::System::Threading::{
     HIGH_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, LPPROC_THREAD_ATTRIBUTE_LIST, NORMAL_PRIORITY_CLASS,
     PROCESS_ACCESS_RIGHTS, PROCESS_CREATE_PROCESS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
     PROCESS_NAME_WIN32, PROCESS_PROTECTION_LEVEL_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SET_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    PROCESS_SET_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, PROCESS_VM_READ,
     PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROTECTION_LEVEL_NONE, REALTIME_PRIORITY_CLASS,
     STARTUPINFOEXW, STARTUPINFOW,
 };
@@ -58,6 +58,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetShellWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
 };
 
+/// Khởi động lại: tiến trình cũ có thể đóng chậm (đang ghi tệp, đang trong trình điều khiển); bản thay thế chờ sẵn.
+const RESTART_WAIT: Duration = Duration::from_secs(30);
+/// Nhìn tiến trình mới trong chừng này: sai lệnh, thiếu tệp… thì nó thoát ngay.
+const RESTART_WATCH_MS: u32 = 1200;
 /// Hạn chung để mọi tiến trình vừa bị kết thúc trong một lần gọi thoát hẳn.
 const EXIT_WAIT: Duration = Duration::from_secs(3);
 const GONE: &str = "procs.err.gone";
@@ -87,9 +91,13 @@ impl Fail {
         Self { code, text: tr!(key) }
     }
 
+    fn text(code: &'static str, text: String) -> Self {
+        Self { code, text }
+    }
+
     fn own(pid: u32) -> Self {
         let text = if pid == std::process::id() { tr!("procs.err.self") } else { tr!("procs.err.own_window") };
-        Self { code: "own", text }
+        Self::text("own", text)
     }
 }
 
@@ -399,7 +407,7 @@ fn host_block(hosted: &Hosted, pid: u32) -> Option<Fail> {
             }
         }
     };
-    Some(Fail { code: "service", text })
+    Some(Fail::text("service", text))
 }
 
 const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
@@ -888,34 +896,65 @@ fn shell_host(identity: &Identity) -> Result<(u32, Handle), String> {
     Err(tr!("procs.err.no_shell_token"))
 }
 
+/// Mọi chuỗi UTF-16 đều kết thúc bằng NUL; `env` là khối môi trường kết thúc bằng hai NUL.
 struct LaunchCommand {
     image: Vec<u16>,
     command: Vec<u16>,
     dir: Vec<u16>,
+    env: Vec<u16>,
+}
+
+/// Môi trường mặc định của người dùng, đọc lại từ registry.
+fn user_environment(token: HANDLE) -> Result<Vec<u16>, String> {
+    let mut block = std::ptr::null_mut();
+    unsafe { CreateEnvironmentBlock(&mut block, Some(token), false) }
+        .map_err(|err| action_error("procs.act.prepare_restart", &err))?;
+    let text = block.cast_const().cast::<u16>();
+    let mut len = 0;
+    // Windows luôn kết thúc khối bằng hai NUL liền nhau.
+    let env = unsafe {
+        while *text.add(len) != 0 || *text.add(len + 1) != 0 {
+            len += 1;
+        }
+        std::slice::from_raw_parts(text, len + 2).to_vec()
+    };
+    let _ = unsafe { DestroyEnvironmentBlock(block) };
+    Ok(env)
 }
 
 impl LaunchCommand {
-    fn read(target: &Target) -> Result<Self, String> {
+    /// `desktop` = token của Explorer khi chính nó được khởi động lại: dùng môi trường mới đọc từ registry, như khi Windows
+    /// tự mở lại Explorer. Còn lại giữ đúng thư mục làm việc và môi trường của tiến trình cũ; không đọc được hoặc thư mục
+    /// không còn thì dừng ở đây, tiến trình cũ vẫn chạy.
+    fn read(target: &Target, pid: u32, desktop: Option<HANDLE>) -> Result<Self, String> {
         let command = command_line(target.handle.0)?;
-        let exe = PathBuf::from(OsString::from_wide(&target.image));
-        let parent = exe.parent().ok_or_else(|| tr!("procs.err.no_parent"))?;
-        let dir = std::os::windows::ffi::OsStrExt::encode_wide(parent.as_os_str())
-            .chain(Some(0))
-            .collect();
+        let (mut dir, env) = if let Some(token) = desktop {
+            let exe = PathBuf::from(OsString::from_wide(&target.image));
+            let parent = exe.parent().ok_or_else(|| tr!("procs.err.no_parent"))?;
+            let dir = std::os::windows::ffi::OsStrExt::encode_wide(parent.as_os_str()).collect();
+            (dir, user_environment(token)?)
+        } else {
+            // Handle của `target` còn mở nên PID này vẫn là tiến trình đó.
+            let params = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
+                .ok()
+                .and_then(|process| proc_params::read(process.0))
+                .ok_or_else(|| tr!("procs.err.restart_params"))?;
+            let dir = PathBuf::from(OsString::from_wide(&params.dir));
+            if !dir.is_dir() {
+                return Err(tr!("procs.err.restart_dir", dir = dir.display()));
+            }
+            (params.dir, params.env)
+        };
+        dir.push(0);
         let mut image = target.image.clone();
         image.push(0);
-        Ok(Self {
-            image,
-            command,
-            dir,
-        })
+        Ok(Self { image, command, dir, env })
     }
 
     fn create(
         &self,
         startup: *const STARTUPINFOW,
         flags: PROCESS_CREATION_FLAGS,
-        env: Option<*const c_void>,
     ) -> windows::core::Result<PROCESS_INFORMATION> {
         let mut command = self.command.clone();
         let mut info = PROCESS_INFORMATION::default();
@@ -927,8 +966,8 @@ impl LaunchCommand {
                 None,
                 None,
                 false,
-                flags | CREATE_SUSPENDED,
-                env,
+                flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                Some(self.env.as_ptr().cast()),
                 PCWSTR(self.dir.as_ptr()),
                 startup,
                 &mut info,
@@ -944,7 +983,7 @@ impl LaunchCommand {
             PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION,
         )
         .map_err(fail)?;
-        let token = desktop_token(parent.0, identity, TOKEN_DUPLICATE)?;
+        desktop_token(parent.0, identity, TOKEN_QUERY)?;
         let mut bytes = 0;
         // Lần đầu chỉ hỏi kích thước danh sách; Windows trả ERROR_INSUFFICIENT_BUFFER.
         unsafe { InitializeProcThreadAttributeList(None, 1, None, &mut bytes) }.ok();
@@ -975,17 +1014,8 @@ impl LaunchCommand {
                 },
                 lpAttributeList: attrs,
             };
-            let mut env = std::ptr::null_mut();
-            // Dùng môi trường của người dùng desktop, tránh truyền môi trường của ứng dụng quản trị.
-            unsafe { CreateEnvironmentBlock(&mut env, Some(token.0), false) }?;
             // Explorer không có console để kế thừa. Chương trình console cần console mới để khởi tạo.
-            let result = self.create(
-                (&raw const startup).cast(),
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_CONSOLE,
-                Some(env),
-            );
-            let _ = unsafe { DestroyEnvironmentBlock(env) };
-            result
+            self.create((&raw const startup).cast(), EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_CONSOLE)
         });
         unsafe { DeleteProcThreadAttributeList(attrs) };
         result.map_err(fail)
@@ -1025,8 +1055,8 @@ impl LaunchCommand {
                 CREATE_PROCESS_LOGON_FLAGS(0),
                 PCWSTR(self.image.as_ptr()),
                 Some(PWSTR(command.as_mut_ptr())),
-                CREATE_SUSPENDED,
-                None,
+                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                Some(self.env.as_ptr().cast()),
                 PCWSTR(self.dir.as_ptr()),
                 startup,
                 &mut info,
@@ -1057,6 +1087,29 @@ impl Drop for Replacement {
 
 impl Replacement {
     fn resume(mut self) -> Result<u32, String> {
+        self.start()?;
+        Ok(self.info.dwProcessId)
+    }
+
+    /// Cho chạy rồi nhìn một lúc ngắn: thoát ngay với mã khác 0 là chương trình không chạy lại được.
+    fn resume_and_watch(mut self) -> Result<Restarted, Fail> {
+        self.start()?;
+        let pid = self.info.dwProcessId;
+        if !wait_exit(self.info.hProcess, RESTART_WATCH_MS)? {
+            return Ok(Restarted { pid, exited: false });
+        }
+        let mut code = 0;
+        unsafe { GetExitCodeProcess(self.info.hProcess, &mut code) }
+            .map_err(|err| action_error("procs.act.wait_exit", &err))?;
+        if code == 0 {
+            return Ok(Restarted { pid, exited: true });
+        }
+        // mã lỗi của Windows (0xC0000135…) quen viết dạng hex
+        let code = if code > 0xFFFF { format!("0x{code:08X}") } else { code.to_string() };
+        Err(tr!("procs.err.restart_died", code = code).into())
+    }
+
+    fn start(&mut self) -> Result<(), String> {
         if unsafe { ResumeThread(self.info.hThread) } == u32::MAX {
             return Err(action_error(
                 "procs.act.resume_restart",
@@ -1064,7 +1117,7 @@ impl Replacement {
             ));
         }
         self.suspended = false;
-        Ok(self.info.dwProcessId)
+        Ok(())
     }
 
     fn resume_unless_shell_recovers(
@@ -1091,8 +1144,15 @@ impl Replacement {
     }
 }
 
-/// Khởi động lại với dòng lệnh, người dùng, phiên và mức nâng quyền của tiến trình cũ.
-pub fn restart(which: ProcRef) -> Result<u32, Fail> {
+/// Tiến trình mới sau khi khởi động lại. `exited` = nó đã tự đóng bình thường ngay (mã 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Restarted {
+    pub pid: u32,
+    pub exited: bool,
+}
+
+/// Khởi động lại với dòng lệnh, thư mục làm việc, môi trường, người dùng, phiên và mức nâng quyền của tiến trình cũ.
+pub fn restart(which: ProcRef) -> Result<Restarted, Fail> {
     let pid = which.pid;
     check_pid(pid)?;
     if own_pids(&process_snapshot()?, std::process::id()).contains(&pid) {
@@ -1108,7 +1168,10 @@ pub fn restart(which: ProcRef) -> Result<u32, Fail> {
         return Err(Fail::new(SERVICE));
     }
     let token_error = |err: Error| action_error("procs.act.read_token", &err);
-    let target_token = open_token(target.handle.0, TOKEN_QUERY).map_err(token_error)?;
+    let shell = shell_pid();
+    let is_shell = shell == Some(pid);
+    let access = if is_shell { TOKEN_QUERY | TOKEN_DUPLICATE } else { TOKEN_QUERY };
+    let target_token = open_token(target.handle.0, access).map_err(token_error)?;
     let identity = Identity::read(target_token).map_err(token_error)?;
     if identity.session == 0 || identity.user.is(WinLocalSystemSid) {
         return Err(Fail::new(SERVICE));
@@ -1127,20 +1190,18 @@ pub fn restart(which: ProcRef) -> Result<u32, Fail> {
         Err(err) if identity.elevated || !identity.integrity.is(WinMediumLabelSid) => return Err(err.into()),
         Err(_) => false,
     };
-    let shell = shell_pid();
-    let is_shell = shell == Some(pid);
     if identity.elevated && is_shell {
         return Err(Fail::new("procs.err.restart_denied"));
     }
 
-    let command = LaunchCommand::read(&target)?;
+    let command = LaunchCommand::read(&target, pid, is_shell.then_some(identity.token.0))?;
     let startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
     };
     let plain = || {
         command
-            .create(&startup, PROCESS_CREATION_FLAGS(0), None)
+            .create(&startup, PROCESS_CREATION_FLAGS(0))
             .map_err(|err| action_error("procs.act.prepare_restart", &err))
     };
     let info = if identity.elevated {
@@ -1185,13 +1246,13 @@ pub fn restart(which: ProcRef) -> Result<u32, Fail> {
         identity.verify(&Identity::read(child_token).map_err(token_error)?)?;
     }
     target.terminate()?;
-    if !wait_exit(target.handle.0, wait_ms(Instant::now() + EXIT_WAIT))? {
-        return Err(Fail::new(STILL_RUNNING));
+    if !wait_exit(target.handle.0, wait_ms(Instant::now() + RESTART_WAIT))? {
+        return Err(Fail::text("running", tr!("procs.err.restart_slow")));
     }
     if is_shell {
-        return Ok(replacement.resume_unless_shell_recovers(pid, &identity)?);
+        return Ok(Restarted { pid: replacement.resume_unless_shell_recovers(pid, &identity)?, exited: false });
     }
-    Ok(replacement.resume()?)
+    replacement.resume_and_watch()
 }
 
 pub fn set_priority(which: ProcRef, level: &str) -> Result<(), Fail> {
@@ -1542,10 +1603,17 @@ mod restart_tests {
             image.display(),
             " ".repeat(1400)
         );
+        // thư mục và môi trường riêng: bản khởi động lại phải có đúng cả hai
+        let work = std::env::temp_dir().canonicalize().unwrap();
+        let work = work.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let mut env: Vec<u16> = "FOMEG_THU=còn nguyên\0".encode_utf16().collect();
+        env.extend(std::env::vars().filter(|(k, _)| !k.starts_with('=')).flat_map(|(k, v)| format!("{k}={v}\0").encode_utf16().collect::<Vec<_>>()));
+        env.push(0);
         let command = LaunchCommand {
             image: image.as_os_str().encode_wide().chain(Some(0)).collect(),
             command: cmd.encode_utf16().chain(Some(0)).collect(),
-            dir: dir.as_os_str().encode_wide().chain(Some(0)).collect(),
+            dir: work.encode_utf16().chain(Some(0)).collect(),
+            env,
         };
         // Thử cả tiến trình cha dự phòng của Explorer; chỉ tạo và huỷ tiến trình thử.
         let (host, _pinned) = shell_host(&identity).unwrap();
@@ -1583,8 +1651,7 @@ mod restart_tests {
         );
         assert!(wait_exit(pinned.0, 10_000).unwrap());
         let mut code = u32::MAX;
-        unsafe { windows::Win32::System::Threading::GetExitCodeProcess(pinned.0, &mut code) }
-            .unwrap();
+        unsafe { GetExitCodeProcess(pinned.0, &mut code) }.unwrap();
         assert_eq!(code, 0);
 
         let original = Replacement {
@@ -1597,11 +1664,15 @@ mod restart_tests {
         let which = ProcRef { pid: old, start_ms: start_ms(created as i64) };
         assert_eq!(restart(ProcRef { start_ms: which.start_ms + 1, ..which }).unwrap_err().code, "gone");
         assert!(!wait_exit(original.info.hProcess, 0).unwrap());
-        let new = restart(which).unwrap();
+        let Restarted { pid: new, exited } = restart(which).unwrap();
+        assert!(!exited);
         assert!(wait_exit(original.info.hProcess, 0).unwrap());
         assert_ne!(new, old);
         let child =
-            open_process(new, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE).unwrap();
+            open_process(new, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_VM_READ).unwrap();
+        let params = proc_params::read(child.0).unwrap();
+        assert_eq!(String::from_utf16_lossy(&params.dir).trim_end_matches('\\'), work.trim_end_matches('\\'));
+        assert!(String::from_utf16_lossy(&params.env).split('\0').any(|v| v == "FOMEG_THU=còn nguyên"));
         desktop_token(child.0, &identity, TOKEN_QUERY).unwrap();
         assert!(process_snapshot()
             .unwrap()

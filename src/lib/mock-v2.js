@@ -713,6 +713,9 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       if (p.own) return { ok: false, code: 'own', error: 'Tiến trình này đang vẽ cửa sổ của chính ứng dụng này nên được giữ lại.' };
       if (!p.exe || !p.cmd) return { ok: false, error: 'Không đọc được dòng lệnh (truy cập bị từ chối).' };
       if (p.kind === 'windows' && p.session === 0) return { ok: false, error: 'Không khởi động lại tiến trình hệ thống.' };
+      // xem thử: Zalo đóng chậm, jusched mở lại rồi tự đóng
+      if (p.name === 'Zalo.exe') await sleep(5000);
+      if (p.name === 'jusched.exe') { removeProc(pid); return { ok: true, pid: 99999, exited: true }; }
       const title = windowsMap.get(pid);
       removeProc(pid);
       const n = add({ ...staticOf(p), pid: undefined, start_ms: Date.now(), window: title, cpu: p._cpu, mem: p._mem * 0.6, gpu: p._gpu, thr: p._thr, hnd: p._hnd });

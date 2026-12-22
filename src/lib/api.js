@@ -97,7 +97,7 @@ export const setWatch = (procs) => call('set_watch', { procs });
 export const procKill = (targets, tree = false) => call('proc_kill', { targets, tree });
 /** Kiểm tra lại tiến trình trợ lý đề xuất kết thúc (đích = PID hoặc tên exe): [{ target, pid, name, exe, desc, mem, children, blocked? }] */
 export const procLookup = (targets) => call('proc_lookup', { targets });
-/** target = { pid, start_ms } -> { ok, pid?, code?, error? } */
+/** target = { pid, start_ms } -> { ok, pid?, exited?, code?, error? }; chờ chương trình cũ đóng tới 30 giây */
 export const procRestart = (target) => call('proc_restart', { target });
 export const procOpenLocation = (path) => call('proc_open_location', { path });
 export const procProperties = (path) => call('proc_properties', { path });

@@ -64,6 +64,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **A paused process list no longer ends the wrong program.** End task, Restart and Set priority act only on the process you see in the row; if its PID now belongs to another program, the app says the process has exited.
 - **Freeing a port reports the real state of the port.** A free port is a success even when the program had just exited by itself; if the program starts again and holds the port, the app says so.
 - **AI assistant suggestions to end an app cover all of its processes.** An app with more than 40 processes used to be ended only in part.
+- **Restart keeps the working folder and environment variables.** A program started with a relative path, such as `node server.js`, used to exit right after the restart while the app reported success. The app now says so with the exit code when a program exits right away, and waits up to 30 seconds when the old copy closes slowly.
 
 ### Security
 

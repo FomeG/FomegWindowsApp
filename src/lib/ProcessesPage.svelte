@@ -481,14 +481,19 @@
     // luôn hỏi (không theo "đừng hỏi lại" của Kết thúc): chương trình bị đóng ngay, tài liệu chưa lưu sẽ mất
     const yes = await store.confirm({ title: t('procs.restart.title'), message: t('procs.restart.msg', { name, pid: r.pid }), okLabel: t('procs.menu.restart'), danger: true });
     if (!yes) return;
+    // chương trình đóng chậm: app chờ tới 30 giây rồi mới mở lại
+    const slow = setTimeout(() => toasts.info(t('procs.toast.restart_wait', { name })), 3500);
     try {
       const res = await api.procRestart(procRef(r.p));
-      if (res?.ok) {
+      if (res?.exited) toasts.info(t('procs.toast.restart_exited', { name }), [t('procs.toast.restart_exited_why')]);
+      else if (res?.ok) {
         toasts.success(t('procs.toast.restarted', { name }), res.pid ? [t('procs.toast.new_pid', { pid: res.pid })] : []);
         if (res.pid && r.type === 'proc' && sel.has(r.key)) selectOnly('p' + res.pid);
       } else toasts.error(t('procs.toast.restart_fail', { name }), [res?.error || t('procs.err.no_reply')]);
     } catch (e) {
       toasts.error(t('procs.toast.restart_fail', { name }), [errText(e)]);
+    } finally {
+      clearTimeout(slow);
     }
   }
 

@@ -212,8 +212,13 @@ true the next `procs` event has `reset: true` with every process in `added`.
   proposal (target = PID or image name = every process with that name, most memory first). One own sample, read-only. `blocked` for
   critical system processes, svchost.exe and the app itself with its WebView2. Targets after the 50th come back blocked. `started` = when the process started (ms, 0 = unknown): Windows
   reuses PIDs, so the UI refuses a PID whose process started after the assistant wrote the proposal.
-- `proc_restart({ target: { pid, start_ms } })` → `{ ok, pid?, code?, error? }` (`code` as above; every svchost.exe is `service`). Reads exe + command line, kills, relaunches with the same
-  command line. A non-elevated original is relaunched non-elevated (via the shell's token).
+- `proc_restart({ target: { pid, start_ms } })` → `{ ok, pid?, exited?, code?, error? }` (`code` as above; every svchost.exe is `service`). Creates
+  the replacement suspended with the original's image, command line, working folder and environment (read from its process
+  parameters, 32-bit included), then ends the original, waits up to 30 s for it to exit and lets the replacement run. If the folder or
+  environment cannot be read, or the folder is gone, nothing is ended. A replacement that exits within 1.2 s with a non-zero code is an
+  error naming the code; with code 0 it is `exited: true` (its PID is already gone). A non-elevated original is relaunched
+  non-elevated (via the shell). Not kept: the old console window and redirected input/output (a console program gets a new window).
+  Explorer gets a fresh environment from the registry. The environment may hold secrets: it is never logged, returned or shown to the AI.
 - `proc_open_location({ path })` → null (Explorer with the file selected).
 - `proc_properties({ path })` → null (Windows file Properties dialog).
 - `proc_set_priority({ target: { pid, start_ms }, level })`, level ∈ `idle|below|normal|above|high|realtime` → `{ ok, error? }`.

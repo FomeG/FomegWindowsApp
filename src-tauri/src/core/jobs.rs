@@ -12,6 +12,7 @@ pub enum Kind {
     Cleanup,
     Packages,
     Services,
+    Restart,
 }
 
 static ACTIVE: Mutex<Vec<(u64, Kind)>> = Mutex::new(Vec::new());
@@ -47,6 +48,7 @@ pub fn busy() -> Option<String> {
             Kind::Cleanup => tr!("app.job.cleanup"),
             Kind::Packages => tr!("app.job.packages"),
             Kind::Services => tr!("app.job.services"),
+            Kind::Restart => tr!("app.job.restart"),
         })
         .collect();
     if let Some(name) = apps::running_name() {

@@ -64,6 +64,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Danh sách tiến trình đang tạm dừng không còn làm kết thúc nhầm.** Kết thúc, Khởi động lại và Đặt độ ưu tiên chỉ tác động tới đúng tiến trình bạn thấy trên hàng; số PID đã sang chương trình khác thì app báo tiến trình đã thoát.
 - **Giải phóng cổng báo theo đúng tình trạng của cổng.** Cổng đã trống là thành công, kể cả khi chương trình vừa tự thoát; chương trình mở lại ngay và giữ cổng tiếp thì app nói rõ.
 - **Đề xuất kết thúc ứng dụng của trợ lý AI xử lý đủ mọi tiến trình.** Trước đây ứng dụng có hơn 40 tiến trình chỉ được kết thúc một phần.
+- **Khởi động lại giữ đúng thư mục làm việc và biến môi trường.** Chương trình mở bằng đường dẫn tương đối như `node server.js` trước đây thoát ngay sau khi mở lại mà app vẫn báo thành công. Giờ app báo rõ khi chương trình thoát ngay kèm mã lỗi, và chờ tới 30 giây nếu bản cũ đóng chậm.
 
 ### Bảo mật
 
