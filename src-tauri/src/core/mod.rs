@@ -15,6 +15,7 @@ pub mod metrics;
 pub mod ports;
 pub mod proc_actions;
 pub mod procs;
+pub mod elevate;
 pub mod folders;
 pub mod harden;
 pub mod mcp;

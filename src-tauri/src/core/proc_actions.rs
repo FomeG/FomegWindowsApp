@@ -21,7 +21,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Security::{
     AdjustTokenPrivileges, DuplicateTokenEx, EqualSid, GetTokenInformation, IsTokenRestricted,
-    IsWellKnownSid, LookupPrivilegeValueW, SecurityImpersonation, TokenElevation,
+    IsWellKnownSid, LookupPrivilegeValueW, SecurityImpersonation, TokenElevation, TokenElevationType,
     TokenIntegrityLevel, TokenIsAppContainer, TokenPrimary, TokenSessionId, TokenUIAccess,
     TokenUser, WinLocalSystemSid, WinMediumLabelSid, LUID_AND_ATTRIBUTES, PSID, SE_DEBUG_NAME,
     SE_PRIVILEGE_ENABLED, SID_AND_ATTRIBUTES, TOKEN_ACCESS_MASK, TOKEN_ADJUST_PRIVILEGES,
@@ -700,7 +700,16 @@ impl Identity {
     }
 }
 
-/// PID của Explorer đang giữ màn hình nền (cửa sổ shell); dùng cả ở autostart.rs.
+/// Kiểu quyền của tiến trình này (TOKEN_ELEVATION_TYPE): 1 = không tách quyền, 2 = Admin qua UAC, 3 = quyền thường.
+pub(crate) fn own_elevation_type() -> Option<u32> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.ok()?;
+    let v = token_number(token, TokenElevationType).ok();
+    let _ = unsafe { CloseHandle(token) };
+    v
+}
+
+/// PID của Explorer đang giữ màn hình nền (cửa sổ shell); dùng cả ở elevate.rs.
 pub(crate) fn shell_pid() -> Option<u32> {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid)) };

@@ -17,7 +17,7 @@ const stamps = join(process.env.CARGO_TARGET_DIR || 'target', '.check');
 mkdirSync(stamps, { recursive: true });
 
 const cargo = (...args) => ['cargo', 'test', '-q', '-p', 'fomeg-windows-app', ...args];
-const RUST = ['src-tauri/src', 'src-tauri/tests', 'src-tauri/locales', 'src-tauri/build.rs', 'src-tauri/Cargo.toml', 'src-tauri/app.manifest', 'src-tauri/app-dev.manifest', 'src-tauri/tauri.conf.json', 'Cargo.toml', 'Cargo.lock'];
+const RUST = ['src-tauri/src', 'src-tauri/tests', 'src-tauri/locales', 'src-tauri/build.rs', 'src-tauri/Cargo.toml', 'src-tauri/app.manifest', 'src-tauri/tauri.conf.json', 'Cargo.toml', 'Cargo.lock'];
 const parts = [
   ...(full
     ? [{ name: 'rust', inputs: RUST, cmd: cargo('--lib', '--test', 'ai_http', '--test', 'scan') }]

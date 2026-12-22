@@ -80,7 +80,12 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result
     let updater = app
         .updater_builder()
         .endpoints(vec![endpoint])
-        .and_then(|b| b.timeout(CHECK_TIMEOUT).configure_client(|c| c.connect_timeout(CHECK_TIMEOUT).read_timeout(STALL_TIMEOUT)).build())
+        .and_then(|b| b.timeout(CHECK_TIMEOUT).configure_client(|c| c.connect_timeout(CHECK_TIMEOUT).read_timeout(STALL_TIMEOUT)).on_before_exit({
+            // mặc định plugin ẩn cửa sổ và dọn mọi thứ TRƯỚC khi Windows hỏi UAC: người dùng chọn Không thì app chạy mà không còn cửa sổ.
+            // Chỉ gỡ icon khay; bộ cài không mở được thì update_install dựng lại.
+            let app = app.clone();
+            move || crate::tray::remove(&app)
+        }).build())
         .map_err(|e| tr!("update.err.check", err = e))?;
     let found = updater.check().await.map_err(|e| {
         util::log_line(&format!("Kiểm tra bản mới lỗi: {e}"));
@@ -129,7 +134,11 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
             },
         )
         .await;
-    // tới đây chỉ khi lỗi (cài thành công thì plugin đã chạy bộ cài và thoát app)
+    // tới đây chỉ khi lỗi (cài thành công thì plugin đã chạy bộ cài và thoát app), kể cả khi người dùng chọn Không ở hộp UAC
+    if !crate::tray::ready() && !crate::core::elevate::is_session() {
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || crate::tray::setup(&app2));
+    }
     let e = res.err().map_or_else(|| tr!("update.err.install", err = "?"), |e| tr!("update.err.install", err = e));
     util::log_line(&format!("Cập nhật lỗi: {e}"));
     Err(e)

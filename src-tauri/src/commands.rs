@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::core::{actions, ai, apps, autostart, cleanup, gpu, icons, metrics, proc_actions, registry, scan, util, Item, ScanResult};
+use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, metrics, proc_actions, registry, scan, util, Item, ScanResult};
 use crate::state::{AppState, MetricsHistory};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -219,8 +219,7 @@ pub async fn scan(state: St<'_>) -> Result<ScanResult, String> {
             r.services.len(),
             r.services.iter().filter(|s| s.state == "running").count()
         );
-        // tên gửi cho model (<system_snapshot>): tác vụ chạy cùng Windows của app không kèm SID
-        let names: Vec<String> = third.iter().take(25).map(|i| autostart::model_name(i)).collect();
+        let names: Vec<&str> = third.iter().take(25).map(|i| i.name.as_str()).collect();
         if !names.is_empty() {
             sum.push_str(&format!("Mục khởi động bên thứ ba đang bật: {}.\n", names.join(", ")));
         }
@@ -322,7 +321,12 @@ pub async fn open_location(item: Item) -> Result<(), String> {
 #[derive(Serialize)]
 pub struct Settings {
     restart_apps: bool,
+    /// đang có quyền Admin
     is_admin: bool,
+    /// có quyền Admin vì người dùng bấm "Mở lại bằng quyền Admin" (đóng cửa sổ là thoát, không ở lại khay)
+    admin_session: bool,
+    /// exe nằm trong Program Files (chỉ Admin thay được); không thì giao diện nhắc trước khi mở lại bằng quyền Admin
+    exe_protected: bool,
     log_path: String,
     /// thư mục chứa log.txt
     log_dir: String,
@@ -333,11 +337,17 @@ pub struct Settings {
 }
 
 #[tauri::command]
-pub fn get_settings() -> Settings {
+pub async fn get_settings() -> Result<Settings, String> {
+    blocking(read_settings).await
+}
+
+fn read_settings() -> Settings {
     let s = |p: Option<std::path::PathBuf>| p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     Settings {
         restart_apps: registry::read_restart_apps(),
         is_admin: crate::is_elevated(),
+        admin_session: elevate::is_session(),
+        exe_protected: elevate::exe_protected(),
         log_path: s(util::log_path()),
         log_dir: s(util::log_dir()),
         log_dir_custom: util::log_dir_is_custom(),
@@ -352,7 +362,7 @@ pub async fn set_log_dir(dir: Option<String>) -> Result<Settings, String> {
     blocking(move || {
         util::set_log_dir(dir.as_deref())?;
         util::log_line(&format!("Thư mục log: {}", util::log_dir().map(|p| p.display().to_string()).unwrap_or_default()));
-        Ok(get_settings())
+        Ok(read_settings())
     })
     .await?
 }
@@ -462,23 +472,25 @@ pub fn set_close_to_tray(on: bool) {
 pub struct LaunchInfo {
     autostart: bool,
     hidden: bool,
+    /// trang cần mở (bản vừa được mở lại bằng quyền Admin)
+    page: Option<String>,
 }
 
 /// App được mở cùng Windows (`--autostart`) / cửa sổ chưa hiện lần nào. main.js hỏi trước khi vẽ giao diện: còn ẩn thì
-/// đợi sự kiện `tray { hidden: false }`. Chỉ đọc hai cờ nên là command đồng bộ.
+/// đợi sự kiện `tray { hidden: false }`. Chỉ đọc cờ và tham số dòng lệnh nên là command đồng bộ.
 #[tauri::command]
 pub fn launch_info() -> LaunchInfo {
     let (autostart, shown) = crate::tray::launch_state();
-    LaunchInfo { autostart, hidden: !shown }
+    LaunchInfo { autostart, hidden: !shown, page: elevate::start_page() }
 }
 
-/// "Chạy app cùng Windows" (Cài đặt → Windows): đọc lại tác vụ đăng nhập của tài khoản này (COM, vài ms).
+/// "Chạy app cùng Windows" (Cài đặt → Windows): đọc lại mục Run của tài khoản này.
 #[tauri::command]
 pub async fn autostart_get() -> Result<autostart::Info, String> {
     blocking(autostart::get).await?
 }
 
-/// Tạo (true) / xoá (false) tác vụ đăng nhập; trả trạng thái đọc lại.
+/// Ghi (true) / xoá (false) mục Run; trả trạng thái đọc lại.
 #[tauri::command]
 pub async fn autostart_set(on: bool) -> Result<autostart::Info, String> {
     blocking(move || autostart::set(on)).await?
@@ -505,32 +517,10 @@ pub fn set_history_len(state: St<'_>, ms: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Mở lại app bằng quyền Admin (hộp thoại UAC) rồi đóng bản hiện tại. Người dùng bấm Không -> báo lỗi, app vẫn chạy.
+/// Mở lại app bằng quyền Admin (hộp thoại UAC) ở trang `page` rồi đóng bản hiện tại. Người dùng bấm Không -> báo lỗi, app vẫn chạy.
 #[tauri::command]
-pub async fn relaunch_admin(app: AppHandle) -> Result<(), String> {
-    blocking(|| {
-        use windows::core::{w, PCWSTR};
-        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let exe = util::wide(&exe.to_string_lossy());
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOASYNC,
-            lpVerb: w!("runas"),
-            lpFile: PCWSTR(exe.as_ptr()),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        // bản mới phải thấy không còn bản nào giữ "một bản duy nhất"; mở không được thì bản này giữ lại
-        crate::tray::release();
-        let r = unsafe { ShellExecuteExW(&mut info) }.map_err(|e| tr!("app.err.relaunch_admin", e = util::win_err(&e)));
-        if r.is_err() {
-            crate::tray::reacquire();
-        }
-        r
-    })
-    .await??;
+pub async fn relaunch_admin(app: AppHandle, page: String) -> Result<(), String> {
+    blocking(move || elevate::relaunch(&page)).await??;
     util::log_line("Mở lại bằng quyền Admin.");
     app.exit(0);
     Ok(())

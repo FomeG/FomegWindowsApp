@@ -1,8 +1,9 @@
 _version: 2
 # Lỗi chung của backend (dùng ở nhiều nơi).
+# bắt đầu bằng ký tự ẩn U+2063: giao diện nhận ra lỗi thiếu quyền ở mọi ngôn ngữ để đưa nút "Mở lại bằng quyền Admin" (format.js::needsAdmin)
 errors.need_admin:
-  vi: 'Không đủ quyền (cần chạy app với quyền Admin).'
-  en: 'Access denied (run the app as administrator).'
+  vi: "\u2063Không đủ quyền (cần chạy app với quyền Admin)."
+  en: "\u2063Access denied (run the app as administrator)."
 errors.code:
   vi: 'Lỗi 0x%{code}'
   en: 'Error 0x%{code}'

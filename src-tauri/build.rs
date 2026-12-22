@@ -1,13 +1,10 @@
-// Bản release nhúng manifest đòi quyền Admin. Bản debug (cargo tauri dev / build --debug)
-// dùng asInvoker để chạy được không cần UAC; đặt FOMEG_NO_ADMIN=1 để build release không đòi Admin.
+// Mọi bản nhúng app.manifest (asInvoker): app mở bằng quyền thường, cần quyền Admin thì tự mở lại (core/elevate.rs).
 //
 // Nhúng MCP: bản release luôn nhúng <workspace>/target/mcp-embed/fomeg-windows-app-mcp.exe (scripts/build-mcp.mjs chép vào đó; tự chạy
 // trước `npm run tauri build`). Chưa có thì tạo tệp rỗng = không nhúng. Không khai rerun-if-changed cho tệp này: rustc tự theo dõi qua
 // include_bytes!, MCP đổi thì chỉ build lại exe của app (theo dõi ở đây thì cả thư viện và mọi test phải biên dịch lại).
 fn main() {
     println!("cargo:rerun-if-changed=app.manifest");
-    println!("cargo:rerun-if-changed=app-dev.manifest");
-    println!("cargo:rerun-if-env-changed=FOMEG_NO_ADMIN");
     // tự cập nhật: CI nhúng repo + khoá công khai (src/update.rs, option_env!)
     println!("cargo:rerun-if-env-changed=FOMEG_UPDATE_REPO");
     println!("cargo:rerun-if-env-changed=FOMEG_UPDATE_PUBKEY");
@@ -26,8 +23,7 @@ fn main() {
     }
     // DLL liên kết thẳng chỉ nạp từ System32, không tìm trong thư mục của exe
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
-    let admin = release && std::env::var_os("FOMEG_NO_ADMIN").is_none();
-    let manifest = if admin { include_str!("app.manifest") } else { include_str!("app-dev.manifest") };
+    let manifest = include_str!("app.manifest");
     let attrs = tauri_build::Attributes::new()
         .windows_attributes(tauri_build::WindowsAttributes::new().app_manifest(manifest));
     tauri_build::try_build(attrs).expect("tauri-build thất bại");

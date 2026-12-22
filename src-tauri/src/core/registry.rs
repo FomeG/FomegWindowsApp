@@ -174,6 +174,15 @@ pub fn set_approved(key: &str, name: &str, on: bool) -> Result<(), String> {
     k.set_raw_value(name, &RegValue { bytes, vtype: RegType::REG_BINARY }).map_err(reg_err)
 }
 
+/// Xoá một giá trị; không có sẵn = xong.
+pub fn delete_value(key: &str, name: &str) -> Result<(), String> {
+    let (root, sub) = hive(key)?;
+    match root.open_subkey_with_flags(sub, KEY_SET_VALUE).and_then(|k| k.delete_value(name)) {
+        Err(e) if !super::util::reg_absent(&e) => Err(reg_err(e)),
+        _ => Ok(()),
+    }
+}
+
 pub fn move_value(from_key: &str, from_name: &str, to_key: &str, to_name: &str) -> Result<(), String> {
     let (r1, s1) = hive(from_key)?;
     let src = r1.open_subkey_with_flags(s1, KEY_READ | KEY_WRITE).map_err(reg_err)?;

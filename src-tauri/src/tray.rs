@@ -9,6 +9,9 @@
 // - Một bản duy nhất: mutex có tên trong phiên (`Local\…`). Mở app lần nữa (vd. từ Start khi app đang ở khay) -> bản
 //   mới báo bản đang chạy hiện cửa sổ (event có tên) rồi thoát ngay. Bản debug dùng tên khác để `tauri dev` chạy được
 //   cạnh bản đã cài. "Mở lại bằng quyền Admin" nhả mutex trước khi mở bản mới (`release` / `reacquire`).
+//   Bản đang chạy là phiên Admin thì bản thường không mở được mutex (từ chối truy cập) = có bản khác; event của nó cho phép bản
+//   thường báo hiện cửa sổ (chỉ có vậy).
+// - Phiên Admin (core/elevate.rs): không có icon khay, nút đóng thoát hẳn, tiêu đề ghi rõ (`retitle`).
 // - Cửa sổ chính được tạo ẨN (`visible: false` trong tauri.conf.json); mở bình thường thì `setup` hiện nó ngay. Mở cùng
 //   Windows (`--autostart`, core/autostart.rs) thì cửa sổ nằm ẩn ở khay tới khi người dùng mở (giao diện chưa vẽ gì).
 // - Bản `--autostart` mở sau khi app đã chạy thì thoát lặng lẽ, không bật cửa sổ của bản đang chạy lên.
@@ -19,11 +22,13 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE};
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
-use crate::core::util;
+use crate::core::agent_pipe::SecurityDescriptor;
+use crate::core::{elevate, util};
 use crate::state::AppState;
 use crate::tr;
 
@@ -34,7 +39,7 @@ const WINDOW: &str = "main";
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
 /// Icon khay đã tạo được (không có icon thì không bao giờ ẩn cửa sổ: sẽ không còn cách mở lại).
 static READY: AtomicBool = AtomicBool::new(false);
-/// App được tác vụ đăng nhập mở (`--autostart`).
+/// Windows tự mở app lúc đăng nhập (`--autostart`).
 static AUTOSTART: AtomicBool = AtomicBool::new(false);
 /// Cửa sổ chính đã hiện ít nhất một lần (main.js chỉ vẽ giao diện từ lúc đó).
 static SHOWN: AtomicBool = AtomicBool::new(false);
@@ -93,8 +98,28 @@ pub fn setup(app: &AppHandle) {
     }
 }
 
-/// Đổi ngôn ngữ giao diện: dựng lại menu khay theo ngôn ngữ mới.
+/// Gỡ icon khay trước khi app bị thay bằng bộ cài (không để lại icon chết). Bộ cài không chạy thì gọi lại `setup`.
+pub fn remove(app: &AppHandle) {
+    READY.store(false, Ordering::Relaxed);
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || drop(app2.remove_tray_by_id(TRAY_ID)));
+}
+
+/// Tiêu đề cửa sổ; phiên Admin ghi rõ để phân biệt.
+pub fn retitle(app: &AppHandle) {
+    let mut title = String::from("Vietnamese's Ultimate W App");
+    if elevate::is_session() {
+        title.push_str(" – ");
+        title.push_str(&tr!("app.title.admin"));
+    }
+    if let Some(w) = app.get_webview_window(WINDOW) {
+        let _ = w.set_title(&title);
+    }
+}
+
+/// Đổi ngôn ngữ giao diện: dựng lại menu khay và tiêu đề theo ngôn ngữ mới.
 pub fn relabel(app: &AppHandle) {
+    retitle(app);
     if let (Some(tray), Ok(m)) = (app.tray_by_id(TRAY_ID), menu(app)) {
         let _ = tray.set_menu(Some(m));
     }
@@ -153,7 +178,12 @@ fn event_name() -> Vec<u16> {
 /// Tạo mutex; Some(đã có bản khác giữ) hoặc None khi không tạo được (coi như không có bản khác).
 fn take_mutex() -> Option<bool> {
     unsafe {
-        let h = CreateMutexW(None, false, PCWSTR(mutex_name().as_ptr())).ok()?;
+        let h = match CreateMutexW(None, false, PCWSTR(mutex_name().as_ptr())) {
+            Ok(h) => h,
+            // mutex có sẵn và là của phiên Admin
+            Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => return Some(true),
+            Err(_) => return None,
+        };
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(h);
             return Some(true);
@@ -183,18 +213,25 @@ fn signal_other() -> bool {
 }
 
 /// Gọi đầu `run()`. false = đã có bản khác đang chạy và nó đã được báo hiện cửa sổ -> bản này thoát ngay.
-/// Không báo được (vd. bản kia chạy quyền cao hơn) thì vẫn chạy tiếp, để người dùng không bị "bấm mà không thấy gì".
-/// `autostart` (tác vụ đăng nhập mở): đã có bản chạy thì thoát luôn, KHÔNG bật cửa sổ của nó lên.
+/// Không báo được thì vẫn chạy tiếp, để người dùng không bị "bấm mà không thấy gì".
+/// `autostart` (Windows tự mở lúc đăng nhập): đã có bản chạy thì thoát luôn, KHÔNG bật cửa sổ của nó lên.
 pub fn acquire(autostart: bool) -> bool {
     if take_mutex() == Some(true) && (autostart || signal_other()) {
         return false;
     }
-    unsafe {
-        if let Ok(h) = CreateEventW(None, false, false, PCWSTR(event_name().as_ptr())) {
-            SHOW_EVENT.store(h.0 as isize, Ordering::Relaxed);
-        }
+    if let Some(h) = show_event() {
+        SHOW_EVENT.store(h.0 as isize, Ordering::Relaxed);
     }
     true
+}
+
+/// Event "hiện cửa sổ". Người dùng của phiên này được báo tín hiệu (0x2 = EVENT_MODIFY_STATE) dù app đang là phiên Admin: tín hiệu
+/// chỉ đưa cửa sổ lên trước.
+fn show_event() -> Option<HANDLE> {
+    let name = event_name();
+    let sd = SecurityDescriptor::new("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x2;;;IU)S:(ML;;NW;;;ME)").ok()?;
+    let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0 .0, bInheritHandle: false.into() };
+    unsafe { CreateEventW(Some(&sa), false, false, PCWSTR(name.as_ptr())) }.ok()
 }
 
 /// Luồng chờ tín hiệu "hiện cửa sổ" từ bản được mở sau (chỉ ngủ trong WaitForSingleObject, không tốn CPU).

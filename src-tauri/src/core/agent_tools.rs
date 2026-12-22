@@ -171,7 +171,7 @@ impl<'a> Toolbox<'a> {
             tool("app_folders", "Folders that belong to ONE installed app (install folder + data folders in AppData, ProgramData, Program Files, profile dot-folders found by the app's name / exe / publisher), measured, with folders also used by another installed app marked shared. Use it before advising to uninstall, or to say what stays after uninstalling.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Part of the app name as listed by installed_apps" } }, "required": ["name"] })),
             tool("leftovers", "What uninstalled apps left behind: folders of apps that were removed (the app remembers apps it saw before), data of Store apps that are no longer installed, and WindowsApps folders no longer used by this account (packages of other accounts, old versions, orphans – those are only reported). Measured sizes. Folders can be proposed for deletion in an `xoa` block. Takes up to ~15 s.", none()),
             tool("environment_variables", "Windows environment variables of the user and of the system, read from the registry like the Environment Variables dialog: raw value (with %VAR% unexpanded) and its expansion, REG_EXPAND_SZ, list variables (Path, PSModulePath, PATHEXT…) split into entries marked missing folder / duplicate / already in the system variable, effective PATH length. Only values that are clearly harmless (paths, numbers, a few well-known variables) are shown; every other value is hidden as •••• because it may be a secret – hidden does not mean broken, and never ask for it. Changes are proposed in a `bien_moi_truong` block, never made by you.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Only variables whose name contains this (e.g. path)" } } })),
-            tool("app_info", "This app: version, running as administrator or not, update interval, performance history length, and whether it starts with Windows (its logon task).", none()),
+            tool("app_info", "This app: version, running as administrator or not, update interval, performance history length, and whether it starts with Windows (its entry in the Run registry key).", none()),
         ]
     }
 
@@ -426,7 +426,7 @@ impl<'a> Toolbox<'a> {
         if !svcs.is_empty() {
             let _ = writeln!(s, "Chạy dịch vụ: {}", svcs.join(", "));
         }
-        let starts: Vec<String> = scan.startup.iter().filter(|x| !exe.is_empty() && x.file_path.to_lowercase() == exe).map(|x| format!("{} [{}{}]", crate::core::autostart::model_name(x), x.source, if x.on { "" } else { ", đang tắt" })).collect();
+        let starts: Vec<String> = scan.startup.iter().filter(|x| !exe.is_empty() && x.file_path.to_lowercase() == exe).map(|x| format!("{} [{}{}]", x.name, x.source, if x.on { "" } else { ", đang tắt" })).collect();
         if !starts.is_empty() {
             let _ = writeln!(s, "Khởi động cùng Windows qua: {}", starts.join("; "));
         }
@@ -505,9 +505,8 @@ impl<'a> Toolbox<'a> {
         let u = crate::core::usage::get();
         let mut s = format!("{} mục khởi động ({on} đang bật){}. Cột: tên · bật/tắt · nguồn · nhà phát hành · lệnh · chạy lần cuối (Windows ghi nhận)\n", list.len(), if ms { "" } else { ", không tính mục của Microsoft" });
         for x in list.iter().take(120) {
-            // tên tác vụ chạy cùng Windows của app chứa SID của người dùng: không gửi cho model
-            let own = if crate::core::autostart::is_own_task(x) { " · tác vụ chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
-            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&crate::core::autostart::model_name(x), 120), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
+            let own = if crate::core::autostart::is_own(x) { " · mục chạy cùng Windows của chính app này (bật/tắt ở Cài đặt → Windows)" } else { "" };
+            let _ = writeln!(s, "{} · {} · {} · {} · {} · {}{own}", ellipsis(&x.name, 120), if x.on { "bật" } else { "tắt" }, x.source, or_dash(&x.publisher), ellipsis(&if cmd { secrets::redact(&x.command) } else { x.file_path.clone() }, 400), last_run(&u, &x.file_path));
         }
         Ok(s)
     }

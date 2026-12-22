@@ -4,8 +4,9 @@
 //!   thống (`SystemComponent`), bản cập nhật (`ParentKeyName`, `ReleaseType`) và mục không có lệnh gỡ. ~10–30 ms.
 //! - App Store (MSIX): `PackageManager` của người dùng hiện tại, chỉ gói chính (không framework / tài nguyên).
 //! - Gỡ cài đặt = chạy TRÌNH GỠ CỦA CHÍNH APP (như Windows) trong một Job Object: mọi tiến trình con (NSIS/Inno chép
-//!   trình gỡ ra Temp rồi chạy lại) tự vào job, nên biết chắc khi nào gỡ xong mà không phải đoán. Xong thì đọc lại khoá
-//!   registry để biết app đã thật sự bị gỡ hay người dùng bấm Huỷ. App Store: `RemovePackageAsync`.
+//!   trình gỡ ra Temp rồi chạy lại) tự vào job, nên biết chắc khi nào gỡ xong mà không phải đoán. Trình gỡ cần quyền Admin mà
+//!   app chạy quyền thường thì Windows hỏi UAC và không cho đưa vào job: theo dõi con cháu của nó qua PID cha. Xong thì đọc lại
+//!   khoá registry để biết app đã thật sự bị gỡ hay người dùng bấm Huỷ. App Store: `RemovePackageAsync`.
 //! - Dung lượng thật: đo thư mục cài đặt bằng `du::list_dir` (một lệnh mỗi thư mục, không mở từng tệp) trên ≤ 6 luồng,
 //!   có hạn thời gian, ghi nhớ 10 phút. `EstimatedSize` trình cài tự khai thường thiếu hoặc sai.
 //!
@@ -865,19 +866,39 @@ fn uninstaller_like(pid: u32, location: &str) -> bool {
         || name == "msiexec.exe"
 }
 
-/// Tiến trình trình gỡ (và job chứa mọi tiến trình con của nó).
+/// Thêm vào `family` mọi con cháu của các PID trong đó.
+fn grow_family(family: &mut HashSet<u32>, tree: &[(u32, u32, String)]) {
+    loop {
+        let before = family.len();
+        for (pid, parent, _) in tree {
+            if *pid != *parent && family.contains(parent) {
+                family.insert(*pid);
+            }
+        }
+        if family.len() == before {
+            return;
+        }
+    }
+}
+
+/// Tiến trình trình gỡ (và job chứa mọi tiến trình con của nó; None khi nó chạy quyền cao hơn app).
 struct Tracked {
     process: windows::Win32::Foundation::HANDLE,
     job: Option<windows::Win32::Foundation::HANDLE>,
 }
 
 impl Tracked {
-    /// Chờ tới khi job hết tiến trình (hoặc tiến trình kết thúc nếu không có job), tối đa tới `until` / tới khi người
-    /// dùng bấm "Thôi chờ". Trình gỡ chính đã thoát mà job chỉ còn chương trình KHÔNG phải trình gỡ (trình duyệt mở
+    /// Chờ tới khi job hết tiến trình (không có job: tới khi nó và con cháu của nó thoát), tối đa tới `until` / tới khi người
+    /// dùng bấm "Thôi chờ". Trình gỡ chính đã thoát mà chỉ còn chương trình KHÔNG phải trình gỡ (trình duyệt mở
     /// trang khảo sát, app vừa được mở lại…) thì cũng coi là xong.
     fn wait(&self, until: Instant, location: &str) {
         use windows::Win32::System::JobObjects::{JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION};
-        use windows::Win32::System::Threading::WaitForSingleObject;
+        use windows::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
+        if self.process.is_invalid() {
+            return; // Windows không trả tiến trình nào để theo dõi
+        }
+        let main = unsafe { GetProcessId(self.process) };
+        let mut family = HashSet::from([main]);
         loop {
             if Instant::now() > until || STOP_WAIT.load(Ordering::Relaxed) {
                 return;
@@ -899,8 +920,16 @@ impl Tracked {
                     std::thread::sleep(Duration::from_millis(500));
                 }
                 None => {
-                    if unsafe { WaitForSingleObject(self.process, 1000) }.0 == 0 {
-                        return; // WAIT_OBJECT_0
+                    grow_family(&mut family, &util::process_tree());
+                    let main_done = unsafe { WaitForSingleObject(self.process, 500) }.0 == 0;
+                    if main_done {
+                        let tree = util::process_tree();
+                        grow_family(&mut family, &tree);
+                        let left = tree.iter().map(|t| t.0).filter(|p| *p != main && family.contains(p)).any(|p| uninstaller_like(p, location));
+                        if !left {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(500));
                     }
                 }
             }
@@ -963,7 +992,7 @@ fn with_system_path(cmd: &str) -> String {
 }
 
 /// Chạy một dòng lệnh như Windows (CreateProcess), trong một job để theo dõi cả tiến trình con.
-/// Bản dev không có quyền Admin mà trình gỡ cần quyền -> hỏi UAC (ShellExecute "runas"), chỉ theo dõi tiến trình đó.
+/// App chạy quyền thường mà trình gỡ cần quyền Admin -> hỏi UAC (ShellExecute "runas"), theo dõi qua PID cha.
 fn launch(cmd: &str) -> Result<Tracked, String> {
     use windows::core::{Error, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_ELEVATION_REQUIRED};
@@ -1120,6 +1149,14 @@ pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn family_follows_children_of_a_finished_parent() {
+        let tree: Vec<(u32, u32, String)> = [(0, 0), (4, 0), (30, 20), (20, 10), (40, 30), (50, 4)].map(|(a, b)| (a, b, String::new())).into();
+        let mut f = HashSet::from([10]); // 10 đã thoát, không còn trong danh sách
+        grow_family(&mut f, &tree);
+        assert_eq!(f, HashSet::from([10, 20, 30, 40]));
+    }
 
     #[test]
     fn parses_registry_bits() {

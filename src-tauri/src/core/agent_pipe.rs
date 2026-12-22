@@ -132,10 +132,10 @@ fn client(file: File, app: &dyn AppData) -> std::io::Result<()> {
     }
 }
 
-struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
+pub(crate) struct SecurityDescriptor(pub(crate) PSECURITY_DESCRIPTOR);
 
 impl SecurityDescriptor {
-    fn new(sddl: &str) -> Result<Self, String> {
+    pub(crate) fn new(sddl: &str) -> Result<Self, String> {
         let w = wide(sddl);
         let mut sd = PSECURITY_DESCRIPTOR::default();
         unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(w.as_ptr()), SDDL_REVISION_1, &mut sd, None) }.map_err(|e| e.to_string())?;

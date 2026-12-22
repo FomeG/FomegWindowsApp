@@ -43,21 +43,18 @@ pub(crate) fn is_elevated() -> bool {
 pub(crate) static MCP_EXE: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
 
 pub fn run(mcp_exe: &'static [u8]) {
-    // Bản release chạy quyền Admin (tác vụ đăng nhập / mở lại sau cập nhật thì không hỏi UAC): bỏ các biến môi trường của tài
-    // khoản có thể khiến app nạp mã lạ, ghim windir / SystemRoot. Phải là việc đầu tiên, khi chưa có luồng nào.
+    // Bản release có thể được mở lại bằng quyền Admin (core/elevate.rs): bỏ các biến môi trường của tài khoản có thể khiến app nạp mã
+    // lạ, ghim windir / SystemRoot. Phải là việc đầu tiên, khi chưa có luồng nào.
     if !cfg!(debug_assertions) {
         crate::core::harden::harden_env();
     }
     // mở cùng Windows và chưa hiện cửa sổ lần nào: sập thì chỉ ghi log
     crate::core::crash::install(|| tray::launch_state() == (true, false));
-    // Bộ gỡ NSIS (hooks.nsh): chỉ xoá tác vụ "Chạy app cùng Windows" của mọi tài khoản rồi thoát (không cửa sổ, không mutex).
-    if std::env::args_os().skip(1).any(|a| a == crate::core::autostart::REMOVE_ARG) {
-        crate::core::autostart::uninstall_cleanup();
-        return;
-    }
     let _ = MCP_EXE.set(mcp_exe);
-    // Tác vụ đăng nhập mở app (core/autostart.rs): cửa sổ nằm ẩn ở khay tới khi người dùng mở.
+    // Windows tự mở app lúc đăng nhập (core/autostart.rs): cửa sổ nằm ẩn ở khay tới khi người dùng mở.
     let autostart = std::env::args_os().skip(1).any(|a| a == crate::core::autostart::ARG);
+    // mở lại bằng quyền Admin: chờ bản cũ thoát hẳn
+    crate::core::elevate::wait_for_previous();
     // một bản mỗi phiên: app đang chạy (có thể đang ở khay) thì báo nó hiện cửa sổ rồi thoát; bản mở cùng Windows thì chỉ thoát
     if !tray::acquire(autostart) {
         return;
@@ -90,7 +87,10 @@ pub fn run(mcp_exe: &'static [u8]) {
                 crate::core::harden::clear_webview_env();
             }
             monitor::spawn(app.handle().clone(), st.clone());
-            tray::setup(app.handle());
+            // phiên Admin không ở lại khay: đóng cửa sổ là thoát hẳn
+            if !crate::core::elevate::is_session() {
+                tray::setup(app.handle());
+            }
             tray::listen(app.handle().clone());
             // Agent bên ngoài (fomeg-windows-app-mcp) hỏi dữ liệu sống của app qua named pipe – chỉ đọc. Kèm giải MCP nhúng ra đĩa.
             crate::core::agent_pipe::spawn(crate::core::agent_pipe::pipe_name(), Arc::new(commands::AppView(st.clone())));
@@ -101,9 +101,7 @@ pub fn run(mcp_exe: &'static [u8]) {
                     }
                 });
             }
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title("Vietnamese's Ultimate W App");
-            }
+            tray::retitle(app.handle());
             // Cửa sổ được tạo ẩn (tauri.conf.json `visible: false`). Mở bình thường: hiện ngay. Mở cùng Windows: nằm ở khay,
             // trừ khi không tạo được icon khay (không thì app chạy mà không có cách nào mở ra).
             if !autostart || !tray::ready() {
