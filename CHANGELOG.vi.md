@@ -47,6 +47,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Chữ mờ và công tắc đang tắt dễ nhìn hơn** ở cả theme tối và sáng.
 - **Tìm kiếm không cần gõ dấu.** Gõ "tep tam" cũng ra "Tệp tạm", ở mọi trang có ô tìm kiếm.
 - **Lần mở đầu tiên theo Windows.** Trên máy mới, app chọn tiếng Việt nếu Windows có tiếng Việt hoặc máy đặt múi giờ Việt Nam, còn lại chọn tiếng Anh, và dùng theme sáng hay tối như Windows. Máy đang dùng app thì giữ nguyên.
+- **Một phần gặp lỗi không còn làm tắt cả app.** Khi việc đọc một ứng dụng, một thư mục hay một dịch vụ gặp lỗi không lường trước, chỉ việc đó báo lỗi (chi tiết nằm trong Cài đặt → Nhật ký), phần còn lại chạy tiếp. Số liệu ở Hiệu năng và Tiến trình tự đo lại sau vài giây.
 
 ### Sửa lỗi
 
@@ -156,6 +157,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Cỡ và thời gian viết đúng kiểu số của ngôn ngữ.** Cỡ sát mức đơn vị kế tiếp không còn hiện thành "1.024 KB", và thời gian ở nút làm mới dùng dấu phẩy khi app ở tiếng Việt.
 - **Icon Bộ nhớ hiện đúng trên Windows 10.** Trước đây là một ô vuông rỗng.
 - **RAM khả dụng không còn ghi là "còn trống"** ở Hiệu năng và Tiến trình, vì đó là hai con số khác nhau.
+- **Danh sách bị thiếu mà không nói.** Khi một phần dịch vụ, tác vụ theo lịch hay ứng dụng Microsoft Store không đọc được, trang Khởi động, Dịch vụ và Ứng dụng giờ báo là danh sách đang thiếu.
 
 ### Bảo mật
 

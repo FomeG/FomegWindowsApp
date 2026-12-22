@@ -42,7 +42,8 @@ pub(crate) fn connect() -> Result<ITaskService, String> {
 
 /// Liệt kê toàn bộ thư mục task rồi chia cho nhiều luồng đọc song song
 /// (đọc Definition của từng task là phần tốn thời gian nhất).
-pub fn scan(out: &mut Vec<Item>) -> Result<(), String> {
+/// Trả số thư mục task không đọc được (luồng đọc nó lỗi).
+pub fn scan(out: &mut Vec<Item>) -> Result<usize, String> {
     let svc = connect()?;
     let root = unsafe { svc.GetFolder(&BSTR::from("\\")) }.map_err(|e| win_err(&e))?;
     let mut folders = Vec::with_capacity(160);
@@ -54,14 +55,15 @@ pub fn scan(out: &mut Vec<Item>) -> Result<(), String> {
     // Chia xen kẽ để các luồng có khối lượng tương đương.
     let parts: Vec<Vec<String>> =
         (0..threads).map(|t| folders.iter().skip(t).step_by(threads).cloned().collect()).collect();
+    let mut missing = 0;
     std::thread::scope(|s| {
         let hs: Vec<_> = parts
             .iter()
             .filter(|p| !p.is_empty())
             .map(|part| {
-                s.spawn(move || {
+                let h = s.spawn(move || {
                     let mut v = Vec::new();
-                    let Ok(svc) = connect() else { return v };
+                    let svc = connect().ok()?;
                     for path in part {
                         unsafe {
                             if let Ok(f) = svc.GetFolder(&BSTR::from(path.as_str())) {
@@ -69,17 +71,19 @@ pub fn scan(out: &mut Vec<Item>) -> Result<(), String> {
                             }
                         }
                     }
-                    v
-                })
+                    Some(v)
+                });
+                (h, part.len())
             })
             .collect();
-        for h in hs {
-            if let Ok(v) = h.join() {
-                out.extend(v);
+        for (h, folders) in hs {
+            match h.join() {
+                Ok(Some(v)) => out.extend(v),
+                _ => missing += folders,
             }
         }
     });
-    Ok(())
+    Ok(missing)
 }
 
 fn collect_folders(folder: &ITaskFolder, out: &mut Vec<String>) {

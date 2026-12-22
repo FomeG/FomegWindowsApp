@@ -262,13 +262,15 @@ pub fn by_pid() -> Result<HashMap<u32, Vec<(String, String)>>, String> {
     Ok(out)
 }
 
-pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
+/// Mọi dịch vụ, và số dịch vụ không đọc được nên thiếu trong danh sách.
+pub fn enumerate() -> Result<(Vec<SvcInfo>, usize), String> {
     let raw = enum_status(SERVICE_STATE_ALL)?;
 
     // Đọc cấu hình song song: mỗi dịch vụ cần 2-3 lời gọi RPC tới SCM.
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
     let chunk = raw.len().div_ceil(threads).max(1);
     let mut out: Vec<SvcInfo> = Vec::with_capacity(raw.len());
+    let total = raw.len();
     std::thread::scope(|sc| {
         let hs: Vec<_> = raw
             .chunks(chunk)
@@ -300,12 +302,11 @@ pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
             })
             .collect();
         for h in hs {
-            if let Ok(v) = h.join() {
-                out.extend(v);
-            }
+            out.extend(h.join().unwrap_or_default());
         }
     });
-    Ok(out)
+    let missing = total - out.len();
+    Ok((out, missing))
 }
 
 fn status(h: &H) -> Option<SERVICE_STATUS_PROCESS> {
@@ -518,7 +519,8 @@ mod tests {
     /// Chỉ đọc: dịch vụ theo từng tài khoản hiện tên và kiểu khởi động của bản gốc; dịch vụ thường có tên `…_xxxxx` thì không bị nhầm.
     #[test]
     fn machine_per_user_services_show_their_template() {
-        let all = enumerate().unwrap();
+        let (all, missing) = enumerate().unwrap();
+        assert_eq!(missing, 0);
         for s in &all {
             // vài dịch vụ không cho tài khoản thường đọc
             let Ok(one) = query_one(&s.name) else { continue };

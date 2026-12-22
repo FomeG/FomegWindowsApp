@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::cleanup::Cleaner;
+use super::crash::caught;
 use super::du::{self, sz};
 use super::live::{Live, Own};
 use super::procs::{ProcRow, ProcStatic};
@@ -191,6 +192,11 @@ impl<'a> Toolbox<'a> {
 
     /// Chạy một tool. Lỗi = thông báo cho model (tham số sai, không tìm thấy…).
     pub fn run(&mut self, name: &str, args: &Value) -> Result<String, String> {
+        // một công cụ sập thì chỉ câu tra cứu đó lỗi, không mất cả lượt trả lời hay kết nối của agent
+        caught(|| self.run_tool(name, args)).unwrap_or_else(|| Err("Công cụ này gặp lỗi bên trong app. Hãy dùng công cụ khác và báo người dùng.".into()))
+    }
+
+    fn run_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
         let out = match name {
             "system_overview" => self.overview(),
             "hardware" => Ok(hardware()),
@@ -916,7 +922,7 @@ fn answers(dir: &str, limit: Duration, stop: &AtomicBool, read: impl FnOnce(&str
     let (done, wait) = std::sync::mpsc::channel();
     let path = dir.to_owned();
     std::thread::spawn(move || {
-        read(&path);
+        caught(|| read(&path));
         WAITING.store(false, Ordering::SeqCst);
         let _ = done.send(());
     });
@@ -1108,6 +1114,26 @@ mod tests {
         let schema = t.tools().into_iter().find(|d| d["name"] == "metrics_history").unwrap();
         assert_eq!(schema["inputSchema"]["properties"]["minutes"]["maximum"], 360);
         assert!(Toolbox::new(None).run("metrics_history", &json!({ "minutes": 5 })).is_err());
+    }
+
+    /// Một công cụ sập chỉ làm hỏng câu tra cứu đó: cùng bộ công cụ vẫn trả lời câu sau.
+    #[test]
+    fn a_tool_that_crashes_answers_with_an_error() {
+        struct Broken;
+        impl AppData for Broken {
+            fn history(&self, _: u32) -> Option<String> {
+                panic!("thử sập trong công cụ")
+            }
+            fn disk_summary(&self, _: Option<&str>) -> Option<String> {
+                None
+            }
+            fn app_info(&self) -> String {
+                "app giả".into()
+            }
+        }
+        let mut t = Toolbox::new(Some(&Broken));
+        assert!(t.run("metrics_history", &json!({})).is_err_and(|e| e.contains("lỗi bên trong")));
+        assert!(t.run("app_info", &json!({})).is_ok());
     }
 
     /// Giá trị sai không được âm thầm hiểu thành cái khác (cổng 65616 từng thành cổng 80).

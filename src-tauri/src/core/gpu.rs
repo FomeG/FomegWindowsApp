@@ -1,6 +1,6 @@
 // Lấy thông tin GPU từ DXGI và đo tải từng engine, VRAM qua PDH.
 use crate::core::metrics::{log_counters, PDH_RETRY};
-use crate::core::util::from_wide_buf;
+use crate::core::util::{from_wide_buf, lock};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::mem::{size_of, take};
@@ -408,7 +408,7 @@ fn enumerate_adapters(factory: &IDXGIFactory1) -> (Vec<(Luid, GpuInfo)>, Vec<Lui
     let mut adapters: Vec<(usize, Luid, GpuInfo)> = Vec::new();
     let mut software = Vec::new();
     let mut seen: Vec<Card> = Vec::new();
-    let mut cards = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cards = lock(&CARDS);
     for index in 0..u32::MAX {
         // Chỉ số vượt danh sách khiến DXGI trả lỗi và kết thúc liệt kê.
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {

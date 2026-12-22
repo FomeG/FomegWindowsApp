@@ -14,9 +14,10 @@
 // bỏ lượt cũ nhất (`dropped`), một lượt không bao giờ bị cắt. Lịch sử trong RAM của phiên đang chạy không bao giờ bị sửa.
 //
 // Khoá: không bao giờ lấy khoá `Chats::chats` khi đang giữ khoá của store. Mọi thao tác tệp đều có giới hạn (≤ 20 tệp,
-// ≤ 8 MiB mỗi tệp, kiểm tra cỡ trước khi đọc vì bản release panic = abort). App chạy quyền Admin ghi / xoá trong thư mục
+// ≤ 8 MiB mỗi tệp, kiểm tra cỡ trước khi đọc: hết bộ nhớ là app thoát ngay). App chạy quyền Admin ghi / xoá trong thư mục
 // người dùng ghi được, nên: thư mục `chats` phải là thư mục thật và được giữ (không cho đổi tên / xoá) suốt mỗi thao
 // tác (`pin_dir`); tệp `.chat` được mở chính nó, không đi theo liên kết, và phải là tệp thường (`open_plain`).
+use crate::core::util::lock;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -250,7 +251,7 @@ impl ChatStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.state)
     }
 
     /// Tiêu đề + số lượt đã bỏ của một cuộc: theo bản đã mở lại, không thì câu hỏi đầu.

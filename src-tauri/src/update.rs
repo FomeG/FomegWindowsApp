@@ -2,6 +2,8 @@
 // Repo và khoá công khai chỉ được CI nhúng lúc build (FOMEG_UPDATE_REPO / FOMEG_UPDATE_PUBKEY), nên bản tự build trên máy
 // (`npm run tauri build`, bản dev) không bao giờ tự cập nhật thành bản cài đặt: `enabled = false`.
 // Plugin tải và kiểm chữ ký minisign của bộ cài (bản bị tráo / hỏng bị từ chối); ghi ra đĩa và chạy là việc của core/installer.rs.
+use crate::commands::blocking;
+use crate::core::util::lock;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -75,7 +77,7 @@ pub fn update_info(app: AppHandle) -> Info {
 #[tauri::command]
 pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result<Option<Available>, String> {
     let (repo, _) = config().ok_or_else(|| tr!("update.err.disabled"))?;
-    let _ = tauri::async_runtime::spawn_blocking(installer::clean).await;
+    let _ = blocking(installer::clean).await;
     let url = format!("https://github.com/{repo}/releases/latest/download/latest.json");
     let endpoint = url.parse().map_err(|e| format!("{e}"))?;
     let updater = app
@@ -93,9 +95,7 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result
         notes: u.body.clone().unwrap_or_default(),
         date_ms: u.date.map_or(0, |d| (d.unix_timestamp_nanos() / 1_000_000) as i64),
     });
-    if let Ok(mut p) = pending.0.lock() {
-        *p = found;
-    }
+    *lock(&pending.0) = found;
     Ok(out)
 }
 
@@ -106,7 +106,8 @@ static CANCEL: Mutex<Option<Cancel>> = Mutex::new(None);
 /// Dừng tải bản mới; `update_install` trả về bình thường. Đã sang bước cài thì không còn tác dụng.
 #[tauri::command]
 pub fn update_cancel() {
-    if let Some(stop) = CANCEL.lock().ok().and_then(|mut c| c.take()) {
+    let stop = lock(&CANCEL).take();
+    if let Some(stop) = stop {
         stop();
     }
 }
@@ -115,11 +116,7 @@ pub fn update_cancel() {
 /// báo vẫn được giữ để bấm thử lại.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Result<(), String> {
-    let update = pending
-        .0
-        .lock()
-        .ok()
-        .and_then(|p| p.clone())
+    let update = lock(&pending.0).clone()
         .ok_or_else(|| tr!("update.err.none"))?;
     // cập nhật là thoát app: không cắt ngang việc đang chạy
     jobs::check()?;
@@ -127,7 +124,7 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         util::log_line(&format!("Cập nhật lỗi: {e}"));
         tr!("update.err.install", err = e)
     };
-    if tauri::async_runtime::spawn_blocking(installer::open_in_other_session).await.unwrap_or(false) {
+    if blocking(installer::open_in_other_session).await.unwrap_or(false) {
         return Err(tr!("update.err.other_account"));
     }
     util::log_line(&format!("Cập nhật lên {} …", update.version));
@@ -145,16 +142,13 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         update.download(progress, || {}).await
     });
     let abort = task.inner().abort_handle();
-    if let Ok(mut c) = CANCEL.lock() {
-        *c = Some(Box::new(move || abort.abort()));
-    }
+    *lock(&CANCEL) = Some(Box::new(move || abort.abort()));
     let done = task.await;
-    if let Ok(mut c) = CANCEL.lock() {
-        *c = None;
-    }
+    *lock(&CANCEL) = None;
     let bytes = match done {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(e)) => return Err(fail(e.to_string())),
+        Err(tauri::Error::JoinError(e)) if e.is_panic() => return Err(tr!("errors.internal")),
         Err(_) => {
             util::log_line("Đã huỷ tải bản mới.");
             return Ok(());
@@ -162,7 +156,7 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
     };
     jobs::check()?; // có thể đã bắt đầu một việc trong lúc tải
     let _ = app.emit("update_progress", Progress { stage: "install", got: 0, total: 0 });
-    tauri::async_runtime::spawn_blocking(move || installer::run(&bytes)).await.map_err(|e| e.to_string())?.map_err(fail)?;
+    blocking(move || installer::run(&bytes)).await?.map_err(fail)?;
     // bộ cài đã chạy: thoát để nó thay tệp của app
     app.exit(0);
     Ok(())

@@ -10,7 +10,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use webview2_com::ProcessFailedEventHandler;
 
-use crate::core::{elevate, jobs, util::log_line};
+use crate::core::{elevate, jobs, util::{lock, log_line}};
 
 /// Tải lại mà chết tiếp trong khoảng này thì thôi, để người dùng thấy trang lỗi (có nút tải lại) thay vì lặp mãi.
 const RELOAD_GAP: Duration = Duration::from_secs(10);
@@ -51,7 +51,7 @@ pub fn watch(app: &AppHandle) {
 
 fn on_failed(app: &AppHandle, kind: COREWEBVIEW2_PROCESS_FAILED_KIND, started: Instant) {
     if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-        let again = allow(&mut LAST_RELOAD.lock().unwrap_or_else(|e| e.into_inner()), Instant::now(), RELOAD_GAP);
+        let again = allow(&mut lock(&LAST_RELOAD), Instant::now(), RELOAD_GAP);
         log_line(if again { "[WebView2] Tiến trình vẽ giao diện đã thoát, tải lại trang" } else { "[WebView2] Tiến trình vẽ giao diện lại thoát, không tải lại nữa" });
         if again {
             // không gọi ngược vào WebView2 ngay trong sự kiện của nó

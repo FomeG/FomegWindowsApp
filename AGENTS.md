@@ -41,7 +41,8 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 
 - Test in the dev profile (a one-line edit builds in seconds); `--release` links with LTO for minutes and is only for timing and shipping. A test that touches the real PC (registry, processes, scans) starts with `machine_`: `npm test` skips it, `test:full` and CI run it. Under `cfg!(test)` `util::data_dir()` is a temp folder (`tests/*.rs` call `util::use_test_data_dir()`).
 - Every build embeds `app.manifest` (`asInvoker`): the app opens with normal rights and `core/elevate.rs` restarts it as administrator on request. Write code and UI for the normal-rights case first; a "needs admin" error must start with U+2063 (`errors.need_admin`), then the UI offers the restart by itself. The manifest must keep the Common-Controls v6 dependency (Tauri needs it).
-- Release has no console (`windows_subsystem = "windows"`) and `panic = "abort"`, so any panic kills the app: bounds-check raw byte parsing. Diagnose with `util::log_line` (`%LOCALAPPDATA%\fomeg-windows-app\log.txt`) or by returning `Err(String)` to the UI.
+- A panic stops only the work it happened in (logged as `[SẬP]`, the UI gets `errors.internal`), except on the window thread or in a callback Windows calls: those end the app, so bounds-check there and in raw byte parsing. Whatever other threads wait for (a counter, a "done" flag, a busy slot) must be released by a `Drop` value or run inside `crash::caught`; lock with `util::lock`, never `.lock().unwrap()` or `if let Ok(..) = x.lock()`.
+- Release has no console (`windows_subsystem = "windows"`). Diagnose with `util::log_line` (`%LOCALAPPDATA%\fomeg-windows-app\log.txt`) or by returning `Err(String)` to the UI.
 - `tauri.conf.json` must keep `plugins.updater` (pubkey `""`) or the app fails at startup. The release `productName` uses a typographic `’`; an ASCII apostrophe breaks Tauri's NSIS script.
 
 ## Where things are

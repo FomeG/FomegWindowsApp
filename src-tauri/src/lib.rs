@@ -17,6 +17,17 @@ use std::sync::Arc;
 
 use tauri::Manager;
 
+/// Lệnh chạy ngay trên luồng cửa sổ mà sập thì chỉ lệnh đó báo lỗi, app không đóng.
+fn guarded(run: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let back = invoke.resolver.clone();
+        crate::core::crash::caught(|| run(invoke)).unwrap_or_else(|| {
+            back.reject(tr!("errors.internal"));
+            true
+        })
+    }
+}
+
 pub(crate) fn is_elevated() -> bool {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
@@ -130,7 +141,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guarded(tauri::generate_handler![
             update::update_info,
             update::update_check,
             update::update_install,
@@ -220,7 +231,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::env_set,
             commands::env_history_clear,
             commands::env_restore
-        ])
+        ]))
         .run(context)
         .expect("lỗi khi chạy ứng dụng");
 }

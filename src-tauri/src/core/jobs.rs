@@ -1,5 +1,6 @@
 //! Việc đang chạy mà thoát app sẽ cắt ngang (xoá tệp, dọn dẹp, gỡ gói, đổi dịch vụ, chờ trình gỡ). "Thoát", nút đóng, "Cập nhật ngay" và
 //! "Mở lại bằng quyền Admin" hỏi ở đây trước khi kết thúc app.
+use super::util::lock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -23,20 +24,20 @@ pub struct Job(u64);
 
 pub fn start(kind: Kind) -> Job {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).push((id, kind));
+    lock(&ACTIVE).push((id, kind));
     Job(id)
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).retain(|j| j.0 != self.0);
+        lock(&ACTIVE).retain(|j| j.0 != self.0);
     }
 }
 
 /// Tên (đã dịch) các việc đang chạy, mỗi loại một lần; None = không có việc nào.
 pub fn busy() -> Option<String> {
     let mut kinds: Vec<Kind> = Vec::new();
-    for (_, k) in ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+    for (_, k) in lock(&ACTIVE).iter() {
         if !kinds.contains(k) {
             kinds.push(*k);
         }
@@ -59,7 +60,7 @@ pub fn busy() -> Option<String> {
 
 /// Có việc sẽ dừng giữa chừng nếu thoát (trình gỡ thì vẫn chạy tiếp một mình).
 pub fn would_cut() -> bool {
-    !ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    !lock(&ACTIVE).is_empty()
 }
 
 /// Err (đã dịch) khi còn việc đang chạy: chưa cập nhật / mở lại app được.

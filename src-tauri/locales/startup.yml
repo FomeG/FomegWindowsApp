@@ -69,6 +69,12 @@ startup.scan.err_services:
 startup.scan.warn_values:
   vi: 'Registry: %{n} giá trị không đọc được (tên hoặc dữ liệu hỏng) nên không hiện trong danh sách.'
   en: 'Registry: %{n} values could not be read (broken name or data), so they are not listed.'
+startup.scan.warn_task_folders:
+  vi: 'Scheduled Task: %{n} thư mục tác vụ không đọc được nên danh sách có thể thiếu.'
+  en: 'Scheduled tasks: %{n} task folders could not be read, so the list may be incomplete.'
+startup.scan.warn_services_missing:
+  vi: 'Dịch vụ: %{n} dịch vụ không đọc được nên không hiện trong danh sách.'
+  en: 'Services: %{n} services could not be read, so they are not listed.'
 startup.scan.warn_services:
   vi: 'Dịch vụ: %{e}'
   en: 'Services: %{e}'

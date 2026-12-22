@@ -1,5 +1,6 @@
 //! Trích xuất biểu tượng Windows và mã hóa PNG 32 × 32.
 
+use super::util::lock;
 use std::collections::HashMap;
 use std::mem::{size_of, size_of_val};
 use std::path::Path;
@@ -33,7 +34,7 @@ pub fn icon_data_url(path: &str) -> Option<String> {
         return None;
     }
     let key = path.to_lowercase();
-    if let Some(cached) = CACHE.lock().ok()?.get(&key).cloned() {
+    if let Some(cached) = lock(&CACHE).get(&key).cloned() {
         return cached;
     }
     // Logo app Store là PNG sẵn: gửi nguyên tệp (nhỏ), không qua Shell.
@@ -44,7 +45,7 @@ pub fn icon_data_url(path: &str) -> Option<String> {
             append_base64(&png, &mut url);
             url
         });
-        return CACHE.lock().ok()?.entry(key).or_insert(result).clone();
+        return lock(&CACHE).entry(key).or_insert(result).clone();
     }
     // Shell và GDI chạy ngoài mutex để không chặn tra cứu đã có trong cache.
     let result = extract(path).map(|pixels| {
@@ -54,7 +55,7 @@ pub fn icon_data_url(path: &str) -> Option<String> {
         append_base64(&png, &mut url);
         url
     });
-    CACHE.lock().ok()?.entry(key).or_insert(result).clone()
+    lock(&CACHE).entry(key).or_insert(result).clone()
 }
 
 /// COM trên luồng đang gọi, tự trả lại khi xong (dùng cả ở shell.rs).

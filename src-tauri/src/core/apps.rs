@@ -13,6 +13,8 @@
 //!   có hạn thời gian, ghi nhớ 10 phút. `EstimatedSize` trình cài tự khai thường thiếu hoặc sai.
 //!
 //! Không có gì ở đây tự chạy nền: chỉ khi trang Ứng dụng mở / tool của trợ lý hỏi.
+use super::crash::caught;
+use super::util::lock;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use crate::tr;
@@ -130,9 +132,7 @@ fn stamp() -> Vec<i64> {
 
 /// Bỏ cache (vừa gỡ app / người dùng bấm Làm mới).
 pub fn invalidate() {
-    if let Ok(mut g) = LIST.lock() {
-        *g = None;
-    }
+    *lock(&LIST) = None;
 }
 
 /// Đếm lần đọc lại đầy đủ – leftovers.rs dùng để biết khi nào phải dựng lại dữ liệu phụ thuộc danh sách.
@@ -151,7 +151,7 @@ pub fn list_with(force: bool) -> ListOut {
     let st = stamp();
     let u = super::usage::get();
     // giữ khoá trong lúc đọc lại: lời gọi cùng lúc (trang + trợ lý) chờ rồi dùng chung kết quả, không đọc hai lần
-    let mut g = LIST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = lock(&LIST);
     let fresh = !force && g.as_ref().is_some_and(|c| c.stamp == st && c.at.elapsed() < LIST_TTL);
     if !fresh {
         let (mut apps, mut unread) = win32_apps();
@@ -174,7 +174,7 @@ pub fn list_with(force: bool) -> ListOut {
 
 /// Một app trong danh sách đã nhớ (không đọc lại), nếu có.
 pub fn cached(id: &str) -> Option<App> {
-    LIST.lock().ok()?.as_ref()?.apps.iter().find(|a| a.id == id).cloned()
+    lock(&LIST).as_ref()?.apps.iter().find(|a| a.id == id).cloned()
 }
 
 /// Chương trình của một app, để tra lịch sử chạy của Windows.
@@ -195,12 +195,14 @@ fn programs(apps: &mut [App]) -> Vec<Programs> {
             sc.spawn(move || {
                 let mut buf = vec![0u64; du::BUF_U64];
                 for (a, s) in chunk.iter_mut().zip(slot.iter_mut()).filter(|(a, _)| a.kind == "win32") {
-                    if local_dir(&a.location) {
-                        s.names = super::usage::exe_names(&a.location, &mut buf);
-                    } else {
-                        a.location_gone = util::on_local_drive(&a.location) && super::shell::gone(&a.location);
-                    }
-                    s.icon = own_program(&a.icon, &a.command) && util::on_local_drive(&a.icon) && std::path::Path::new(&a.icon).is_file();
+                    let _ = caught(|| {
+                        if local_dir(&a.location) {
+                            s.names = super::usage::exe_names(&a.location, &mut buf);
+                        } else {
+                            a.location_gone = util::on_local_drive(&a.location) && super::shell::gone(&a.location);
+                        }
+                        s.icon = own_program(&a.icon, &a.command) && util::on_local_drive(&a.icon) && std::path::Path::new(&a.icon).is_file();
+                    });
                 }
             });
         }
@@ -624,11 +626,15 @@ fn store_apps(out: &mut Vec<App>) -> Result<(), String> {
     let per = pkgs.len().div_ceil(MEASURE_WORKERS).max(1);
     std::thread::scope(|sc| {
         let hs: Vec<_> = pkgs.chunks(per).map(|c| sc.spawn(move || c.iter().filter_map(store_app).collect::<Vec<_>>())).collect();
+        let mut r = Ok(());
         for h in hs {
-            out.extend(h.join().unwrap_or_default());
+            match h.join() {
+                Ok(v) => out.extend(v),
+                Err(_) => r = Err(tr!("errors.internal")), // các phần khác vẫn hiện, giao diện báo danh sách thiếu
+            }
         }
-    });
-    Ok(())
+        r
+    })
 }
 
 /// Đọc lại MỘT app theo id (app thường hoặc Store).
@@ -656,39 +662,34 @@ static SIZES: LazyLock<Mutex<SizeCache>> = LazyLock::new(|| Mutex::new(HashMap::
 
 /// Kết quả đo còn mới của thư mục (bytes, số tệp).
 pub fn cached_size(path: &str) -> Option<(u64, u64)> {
-    let m = SIZES.lock().ok()?;
+    let m = lock(&SIZES);
     m.get(&path.to_lowercase()).filter(|v| v.3.elapsed() < SIZE_TTL).map(|v| (v.0, v.1))
 }
 
 /// Kết quả đo còn mới, đủ cả tệp mới nhất (dùng chung cho thư mục liên quan / phần còn sót).
 pub(crate) fn cached_walk(path: &str) -> Option<Walked> {
-    let m = SIZES.lock().ok()?;
+    let m = lock(&SIZES);
     m.get(&path.to_lowercase()).filter(|v| v.3.elapsed() < SIZE_TTL).map(|v| Walked { bytes: v.0, files: v.1, newest: v.2, done: true, listed: true })
 }
 
 /// Ghi nhớ một lần đo XONG (đo dở thì không nhớ).
 pub(crate) fn remember_walk(path: &str, w: &Walked) {
     if w.done {
-        if let Ok(mut m) = SIZES.lock() {
-            m.insert(path.to_lowercase(), (w.bytes, w.files, w.newest, Instant::now()));
-        }
+        lock(&SIZES).insert(path.to_lowercase(), (w.bytes, w.files, w.newest, Instant::now()));
     }
 }
 
 /// Bỏ mọi số đo đã nhớ (nút Làm mới).
 pub fn clear_sizes() {
-    if let Ok(mut m) = SIZES.lock() {
-        m.clear();
-    }
+    lock(&SIZES).clear();
 }
 
 /// Thư mục vừa bị xoá / đổi: bỏ số đo của nó và mọi thư mục cha / con đã nhớ.
 pub fn forget_sizes(paths: &[String]) {
-    if let Ok(mut m) = SIZES.lock() {
-        for p in paths {
-            let l = p.trim_end_matches('\\').to_lowercase();
-            m.retain(|k, _| !(k == &l || k.starts_with(&format!("{l}\\")) || l.starts_with(&format!("{k}\\"))));
-        }
+    let mut m = lock(&SIZES);
+    for p in paths {
+        let l = p.trim_end_matches('\\').to_lowercase();
+        m.retain(|k, _| !(k == &l || k.starts_with(&format!("{l}\\")) || l.starts_with(&format!("{k}\\"))));
     }
 }
 
@@ -771,7 +772,7 @@ pub fn measure(paths: &[String], budget: Duration, stop: &AtomicBool, emit: impl
                         emit(p, b, f, true);
                         continue;
                     }
-                    let w = walk(p, until.min(Instant::now() + MEASURE_ITEM), stop, &mut buf);
+                    let Some(w) = caught(|| walk(p, until.min(Instant::now() + MEASURE_ITEM), stop, &mut buf)) else { continue };
                     remember_walk(p, &w);
                     // không liệt kê được: không báo gì, giao diện giữ số trình cài khai
                     if w.listed && !stop.load(Ordering::Relaxed) {
@@ -825,18 +826,16 @@ pub struct UninstallOut {
 
 /// App đang được gỡ (id), nếu có.
 pub fn running() -> Option<String> {
-    RUNNING.lock().ok()?.as_ref().map(|r| r.0.clone())
+    lock(&RUNNING).as_ref().map(|r| r.0.clone())
 }
 
 /// Tên ứng dụng đang chờ trình gỡ (chưa đọc được tên thì là mã của nó).
 pub fn running_name() -> Option<String> {
-    RUNNING.lock().ok()?.as_ref().map(|(id, name)| if name.is_empty() { id.clone() } else { name.clone() })
+    lock(&RUNNING).as_ref().map(|(id, name)| if name.is_empty() { id.clone() } else { name.clone() })
 }
 
 fn set_running(v: Option<(String, String)>) {
-    if let Ok(mut g) = RUNNING.lock() {
-        *g = v;
-    }
+    *lock(&RUNNING) = v;
 }
 
 /// Việc gỡ đã bắt đầu.
@@ -850,7 +849,7 @@ enum Removal {
 /// (xem `UninstallOut::state`).
 pub fn uninstall(id: &str, done: impl Fn(UninstallOut) + Send + 'static) -> Result<String, String> {
     {
-        let mut g = RUNNING.lock().map_err(|_| tr!("errors.lock"))?;
+        let mut g = lock(&RUNNING);
         if let Some((cur, _)) = g.as_ref() {
             return Err(if cur == id { tr!("apps.err.uninstalling_this") } else { tr!("apps.err.uninstalling_other") });
         }
@@ -862,20 +861,23 @@ pub fn uninstall(id: &str, done: impl Fn(UninstallOut) + Send + 'static) -> Resu
         set_running(Some((id.to_owned(), name.clone())));
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         let turn = NEXT.fetch_add(1, Ordering::Relaxed) as u64;
-        TURNS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), turn);
+        lock(&TURNS).insert(id.to_owned(), turn);
         let mut out = UninstallOut { id: id.to_owned(), name: name.clone(), ..Default::default() };
         let run = move || {
-            follow(job, t0, &mut out);
+            // sập trong lúc theo dõi: trình gỡ vẫn đang chạy, nói là không rõ kết quả rồi trả lượt gỡ
+            if caught(|| follow(job, t0, &mut out)).is_none() {
+                out.state = "detached";
+            }
             out.took_ms = t0.elapsed().as_millis() as u64;
             clear_sizes();
             invalidate();
             set_running(None);
             util::log_line(&format!("[Ứng dụng] Gỡ {}: {}{}", out.name, out.state, out.error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default()));
-            done(out.clone());
+            let _ = caught(|| done(out.clone()));
             if out.state == "removed" {
                 return;
             }
-            let gone = watch(&out.id, turn);
+            let gone = caught(|| watch(&out.id, turn)).unwrap_or(false);
             if !is_turn(&out.id, turn) {
                 return; // người dùng đã gỡ lại app này
             }
@@ -915,7 +917,7 @@ fn start_removal(id: &str) -> Result<(String, Removal), String> {
 /// chính app.
 fn launcher_name(app: &App, sure: bool) -> String {
     let p = command_program(&app.command);
-    let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
+    let list = lock(&LIST);
     let all = list.iter().flat_map(|c| &c.apps);
     let owner = all
         .filter(|a| a.id != app.id && !a.location.is_empty() && (sure || !a.location_guessed) && !super::leftovers::shared_spelling(&a.location))
@@ -1018,7 +1020,7 @@ fn msi_end(code: u32) -> (Option<String>, bool) {
 }
 
 fn is_turn(id: &str, turn: u64) -> bool {
-    TURNS.lock().unwrap_or_else(|e| e.into_inner()).get(id) == Some(&turn)
+    lock(&TURNS).get(id) == Some(&turn)
 }
 
 /// App còn trong danh sách của Windows; không hỏi được thì coi là còn.

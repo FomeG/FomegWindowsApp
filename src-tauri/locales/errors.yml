@@ -14,6 +14,7 @@ errors.declined:
 errors.code:
   vi: 'Lỗi 0x%{code}'
   en: 'Error 0x%{code}'
-errors.lock:
-  vi: 'lỗi khoá'
-  en: 'lock error'
+# một việc sập giữa chừng (core/crash.rs): app vẫn chạy tiếp
+errors.internal:
+  vi: 'App gặp lỗi bên trong khi làm việc này nên chưa làm xong. Chi tiết nằm trong Cài đặt → Nhật ký.'
+  en: 'The app ran into an internal error and did not finish this. Details are in Settings → Logs.'

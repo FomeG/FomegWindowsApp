@@ -1,3 +1,4 @@
+use super::util::lock;
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use crate::tr;
@@ -503,7 +504,7 @@ fn config_view_at(path: Option<&Path>) -> AiConfigView {
 }
 
 fn get_config_at(path: &Path) -> Result<AiConfig, String> {
-    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock(&CONFIG_LOCK);
     let (config, migrated) = AiConfig::read(path)?;
     if migrated {
         let _ = config.save(path);
@@ -549,7 +550,7 @@ pub fn set_config(u: AiConfigUpdate) -> Result<AiConfigView, String> {
 }
 
 pub fn set_config_at(path: &Path, u: AiConfigUpdate) -> Result<AiConfigView, String> {
-    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock(&CONFIG_LOCK);
     let mut config = AiConfig::load(path)?;
     config.update(u)?;
     config.save(path)?;
@@ -751,7 +752,7 @@ struct Turn<'a> {
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        let mut chats = self.chats.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chats = lock(&self.chats.chats);
         if self.history.is_empty() || self.reset.load(Ordering::Relaxed) {
             chats.remove(self.chat_id);
         } else if let Some(chat) = chats.get_mut(self.chat_id) {
@@ -826,7 +827,7 @@ impl Chats {
     }
 
     pub fn reset(&self, chat_id: &str) {
-        let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chats = lock(&self.chats);
         if let Some(reset) = chats
             .get(chat_id)
             .and_then(|chat| chat.reset_in_flight.as_ref())
@@ -842,7 +843,7 @@ impl Chats {
     /// "Thử lại": câu gửi ngay sau đây thay cho câu hỏi `question`, nên quên lượt dở dang (hoặc bị từ chối) của nó nếu đó là
     /// lượt cuối. Không phải thì thôi: lượt đó đã không được nhớ.
     pub fn forget_unanswered(&self, chat_id: &str, question: &str) {
-        let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chats = lock(&self.chats);
         let Some(chat) = chats.get_mut(chat_id) else { return };
         if chat.history.last().is_some_and(|turn| (turn.unfinished() || turn.refused()) && turn.user.text == question) {
             chat.history.pop();
@@ -884,7 +885,7 @@ impl Chats {
             return Ok(None);
         };
         let view = ChatView::new(chat_id, loaded.title, loaded.dropped, store::messages(&loaded.turns));
-        let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chats = lock(&self.chats);
         let chat = chats.entry(chat_id.to_owned()).or_default();
         if chat.reset_in_flight.is_some() {
             return Err(tr!("ai.err.busy"));
@@ -904,7 +905,7 @@ impl Chats {
 
     /// Tin nhắn cho giao diện + câu hỏi đầu của cuộc đang có trong RAM. Lỗi nếu đang có lượt trả lời.
     fn memory_view(&self, chat_id: &str) -> Result<Option<(Vec<store::MsgView>, String)>, String> {
-        let chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let chats = lock(&self.chats);
         match chats.get(chat_id) {
             Some(chat) if chat.reset_in_flight.is_some() => Err(tr!("ai.err.busy")),
             Some(chat) if !chat.history.is_empty() => Ok(Some((
@@ -922,7 +923,7 @@ impl Chats {
             return Ok(false);
         };
         let history = {
-            let chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+            let chats = lock(&self.chats);
             match chats.get(chat_id) {
                 Some(chat) if chat.reset_in_flight.is_none() && !chat.history.is_empty() => chat.history.clone(),
                 _ => return Ok(false),
@@ -935,10 +936,7 @@ impl Chats {
     /// không xoá được thì model vẫn còn nhớ cuộc trò chuyện mà giao diện đang hiện.
     pub fn delete_saved(&self, chat_id: &str) -> Result<(), String> {
         store::check_id(chat_id)?;
-        if let Some(reset) = self
-            .chats
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        if let Some(reset) = lock(&self.chats)
             .get(chat_id)
             .and_then(|chat| chat.reset_in_flight.as_ref())
         {
@@ -955,21 +953,20 @@ impl Chats {
     /// RAM (khi đã xoá hết tệp). Tắt tuỳ chọn thì không: cuộc đang mở vẫn chạy trong RAM, store không ghi nữa vì ai.json
     /// đã tắt.
     pub fn delete_all_saved(&self, stop_running: bool) -> Result<usize, String> {
-        let lock = || self.chats.lock().unwrap_or_else(|e| e.into_inner());
         if stop_running {
-            for reset in lock().values().filter_map(|chat| chat.reset_in_flight.as_ref()) {
+            for reset in lock(&self.chats).values().filter_map(|chat| chat.reset_in_flight.as_ref()) {
                 reset.store(true, Ordering::Relaxed);
             }
         }
         let count = self.store.as_ref().map_or(Ok(0), ChatStore::delete_all)?;
         if stop_running {
-            lock().retain(|_, chat| chat.reset_in_flight.is_some());
+            lock(&self.chats).retain(|_, chat| chat.reset_in_flight.is_some());
         }
         Ok(count)
     }
 
     fn begin<'a>(&'a self, chat_id: &'a str) -> Option<Turn<'a>> {
-        let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chats = lock(&self.chats);
         let chat = chats.entry(chat_id.to_owned()).or_default();
         if chat.reset_in_flight.is_some() {
             return None;
@@ -1694,7 +1691,7 @@ impl<'a> Client<'a> {
         let mut system = system_text(Frame { tools: tools.is_some(), en });
         let (mut thinking, mut echo, mut folded) = (true, Echo::Own, false);
         let server = &self.base.url;
-        let no_extras = || NO_EXTRAS.lock().unwrap_or_else(|e| e.into_inner());
+        let no_extras = || lock(&NO_EXTRAS);
         let mut extras = !no_extras().contains(server);
         let mut notes = Notes::default();
         let mut lookups = String::new();

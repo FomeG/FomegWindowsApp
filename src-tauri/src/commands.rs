@@ -1,4 +1,6 @@
 // Các command Tauri. Việc nặng / có thể chờ đều chạy trong spawn_blocking để giao diện không bị treo.
+use crate::core::crash::caught;
+use crate::core::util::lock;
 use std::collections::HashMap;
 use crate::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,8 +16,9 @@ use crate::state::{AppState, MetricsHistory, ScanSummary};
 
 type St<'a> = State<'a, Arc<AppState>>;
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+/// Chạy việc nặng ngoài luồng cửa sổ. Việc đó sập thì giao diện nhận một lỗi đọc được, không chờ mãi.
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|_| tr!("errors.internal"))
 }
 
 // ---------------------------------------------------------------------------
@@ -134,10 +137,9 @@ pub async fn leftovers_forget(name: String) -> Result<(), String> {
 static APPS_MEASURE: std::sync::Mutex<Option<Arc<AtomicBool>>> = std::sync::Mutex::new(None);
 
 fn stop_apps_measure(next: Option<Arc<AtomicBool>>) {
-    if let Ok(mut g) = APPS_MEASURE.lock() {
-        if let Some(old) = std::mem::replace(&mut *g, next) {
-            old.store(true, Ordering::Relaxed);
-        }
+    let mut g = lock(&APPS_MEASURE);
+    if let Some(old) = std::mem::replace(&mut *g, next) {
+        old.store(true, Ordering::Relaxed);
     }
 }
 
@@ -220,9 +222,7 @@ pub async fn scan(state: St<'_>) -> Result<ScanResult, String> {
     blocking(move || {
         let r = scan::run();
         st.set_tracked(&r.startup, &r.services);
-        if let Ok(mut s) = st.scan_summary.lock() {
-            *s = ScanSummary::new(&r.startup, &r.services);
-        }
+        *lock(&st.scan_summary) = ScanSummary::new(&r.startup, &r.services);
         r
     })
     .await
@@ -244,7 +244,8 @@ pub async fn toggle_items(state: St<'_>, items: Vec<Item>, on: bool) -> Result<V
             .into_iter()
             .map(|it| {
                 let id = it.id.clone();
-                match actions::toggle(it, on) {
+                // mục này sập thì kết quả của các mục đã xong vẫn về tới giao diện
+                match caught(|| actions::toggle(it, on)).unwrap_or_else(|| Err(tr!("errors.internal"))) {
                     Ok(it) => {
                         st.note_item(&it);
                         ToggleRes { id, ok: true, item: Some(it), error: None }
@@ -271,7 +272,7 @@ fn svc_rounds<T: Send>(names: &[String], f: impl Fn(&str) -> Result<T, SvcErr> +
     let mut out: Vec<Option<Result<T, SvcErr>>> = names.iter().map(|_| None).collect();
     let mut todo: Vec<usize> = (0..names.len()).collect();
     while !todo.is_empty() {
-        let done = util::parallel(&todo, 8, |&i| f(&names[i]));
+        let done = util::parallel(&todo, 8, |&i| caught(|| f(&names[i])).unwrap_or_else(|| Err(tr!("errors.internal").into())));
         let progress = done.iter().any(Result::is_ok);
         let mut again = Vec::new();
         for (i, r) in todo.into_iter().zip(done) {
@@ -480,14 +481,12 @@ static SYSINFO: LazyLock<std::sync::Mutex<Option<SystemInfoOut>>> = LazyLock::ne
 #[tauri::command]
 pub async fn system_info(refresh: Option<bool>) -> Result<SystemInfoOut, String> {
     if refresh != Some(true) {
-        if let Some(v) = SYSINFO.lock().ok().and_then(|g| g.clone()) {
+        if let Some(v) = lock(&SYSINFO).clone() {
             return Ok(v);
         }
     }
     let v = blocking(|| SystemInfoOut { base: metrics::system_info(), gpus: gpu::adapter_info() }).await?;
-    if let Ok(mut g) = SYSINFO.lock() {
-        *g = Some(v.clone());
-    }
+    *lock(&SYSINFO) = Some(v.clone());
     Ok(v)
 }
 
@@ -909,20 +908,47 @@ pub struct DiskAsk {
     focus: Option<String>,
 }
 
-/// Giữ lượt trả lời của một cuộc trò chuyện (mỗi cuộc một lượt), kèm nút Dừng của lượt đó.
-fn begin_turn(st: &AppState, chat_id: &str) -> Result<ai::Stop, String> {
-    let mut m = st.ai_cancel.lock().map_err(|e| e.to_string())?;
+/// Giữ lượt trả lời của một cuộc trò chuyện (mỗi cuộc một lượt).
+fn begin_turn(st: &Arc<AppState>, chat_id: &str) -> Result<Turn, String> {
+    let mut m = lock(&st.ai_cancel);
     if m.contains_key(chat_id) {
         return Err(tr!("ai.err.busy"));
     }
     let stop = ai::Stop::default();
     m.insert(chat_id.to_owned(), stop.clone());
-    Ok(stop)
+    Ok(Turn { st: st.clone(), chat_id: chat_id.to_owned(), stop })
 }
 
-fn end_turn(st: &AppState, chat_id: &str) {
-    if let Ok(mut m) = st.ai_cancel.lock() {
-        m.remove(chat_id);
+/// Lượt trả lời đang chạy của một cuộc trò chuyện, kèm nút Dừng của nó. Bỏ đi là lượt đã xong, hỏi tiếp được (kể cả khi nó sập giữa chừng).
+struct Turn {
+    st: Arc<AppState>,
+    chat_id: String,
+    stop: ai::Stop,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        lock(&self.st.ai_cancel).remove(&self.chat_id);
+    }
+}
+
+/// Chạy một lượt trả lời. Sự kiện kết thúc chỉ phát sau khi đã nhả lượt, để giao diện gửi tiếp ngay được; `answer` sập giữa chừng thì
+/// giao diện vẫn nhận một sự kiện lỗi.
+fn run_turn(turn: Turn, emit: &dyn Fn(ai::AiEvent), answer: impl FnOnce(&dyn Fn(ai::AiEvent))) {
+    let chat_id = turn.chat_id.clone();
+    let end: std::sync::Mutex<Option<ai::AiEvent>> = std::sync::Mutex::new(None);
+    let ran = caught(|| {
+        answer(&|e| match e {
+            ai::AiEvent::Done { .. } | ai::AiEvent::Error { .. } => *lock(&end) = Some(e),
+            other => emit(other),
+        })
+    });
+    drop(turn);
+    let end = lock(&end).take();
+    match (end, ran) {
+        (Some(e), _) => emit(e),
+        (None, None) => emit(ai::AiEvent::Error { chat_id, message: tr!("errors.internal"), save_error: None }),
+        (None, Some(())) => {}
     }
 }
 
@@ -940,38 +966,24 @@ pub async fn ai_send(
 ) -> Result<(), String> {
     let st = state.inner().clone();
     // giữ lượt TRƯỚC khi đọc cấu hình: bấm Dừng ngay sau khi gửi vẫn tìm thấy lượt này
-    let stop = begin_turn(&st, &chat_id)?;
+    let turn = begin_turn(&st, &chat_id)?;
+    let stop = turn.stop.clone();
     // trợ lý hay hỏi số liệu đang chạy: từ mẫu kế tiếp monitor giữ sẵn, công cụ khỏi phải tự đo
     st.want_live();
-    let config = match blocking(|| ai::load_config()?.prepare_send()).await.and_then(|c| c) {
-        Ok(c) => c,
-        Err(e) => {
-            end_turn(&st, &chat_id);
-            return Err(e);
-        }
+    let config = blocking(|| ai::load_config()?.prepare_send()).await??;
+    let send = move |e: ai::AiEvent| {
+        let _ = app.emit("ai", e);
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || run_turn(turn, &send, |emit| {
         let context = if config.include_context() {
             // trợ lý tự tra cứu được thì không gửi tên các mục khởi động ở mỗi câu hỏi
             st.context_text(!config.tools())
         } else {
             None
         };
-        // Giữ lại sự kiện kết thúc cho tới khi đã giải phóng lượt, để client gửi tiếp ngay được.
-        let terminal: std::sync::Mutex<Option<ai::AiEvent>> = std::sync::Mutex::new(None);
-        let emit = |e: ai::AiEvent| match e {
-            ai::AiEvent::Done { .. } | ai::AiEvent::Error { .. } => {
-                if let Ok(mut t) = terminal.lock() {
-                    *t = Some(e);
-                }
-            }
-            other => {
-                let _ = app.emit("ai", other);
-            }
-        };
         // tóm tắt ổ đĩa tính trên luồng nền này (vài ms, chỉ đi các nhánh lớn)
         let disk = disk.and_then(|d| {
-            let scan = st.du.lock().ok().and_then(|g| g.clone())?;
+            let scan = lock(&st.du).clone()?;
             Some(scan.ai_summary(d.focus.as_deref()))
         });
         let mut blocks: Vec<(&str, String)> = Vec::new();
@@ -1002,21 +1014,16 @@ pub async fn ai_send(
         if let Some(question) = &replaces {
             st.chats.forget_unanswered(&chat_id, question);
         }
-        st.chats.send(config, &chat_id, &text, context, &blocks, Some(kit), &stop, &emit);
-        end_turn(&st, &chat_id);
-        if let Some(e) = terminal.into_inner().ok().flatten() {
-            let _ = app.emit("ai", e);
-        }
-    });
+        st.chats.send(config, &chat_id, &text, context, &blocks, Some(kit), &stop, emit);
+    }));
     Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn ai_cancel(state: St<'_>, chat_id: String) {
-    if let Ok(m) = state.ai_cancel.lock() {
-        if let Some(stop) = m.get(&chat_id) {
-            stop.stop();
-        }
+    let m = lock(&state.ai_cancel);
+    if let Some(stop) = m.get(&chat_id) {
+        stop.stop();
     }
 }
 
@@ -1061,9 +1068,7 @@ pub async fn ai_chat_delete(state: St<'_>, chat_id: String) -> Result<(), String
 /// "Xoá tất cả": huỷ mọi lượt đang chạy, quên mọi cuộc trong RAM, xoá mọi cuộc đã lưu. Trả số cuộc đã xoá.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn ai_chats_clear(state: St<'_>) -> Result<usize, String> {
-    if let Ok(m) = state.ai_cancel.lock() {
-        m.values().for_each(ai::Stop::stop);
-    }
+    lock(&state.ai_cancel).values().for_each(ai::Stop::stop);
     let st = state.inner().clone();
     blocking(move || st.chats.delete_all_saved(true)).await?
 }
@@ -1074,7 +1079,7 @@ pub async fn ai_chats_clear(state: St<'_>) -> Result<usize, String> {
 use crate::core::{du, shell};
 
 fn du_current(state: &AppState) -> Option<Arc<du::Scan>> {
-    state.du.lock().ok().and_then(|g| g.clone())
+    lock(&state.du).clone()
 }
 
 #[tauri::command]
@@ -1087,7 +1092,7 @@ pub async fn du_drives() -> Result<Vec<du::Drive>, String> {
 fn du_begin(st: &AppState, id: u64, root: &str) -> Result<Option<Arc<du::Scan>>, String> {
     let scan = du::Scan::start_page(id, root, du_current(st).as_deref())?;
     let old = {
-        let mut g = st.du.lock().map_err(|_| tr!("errors.lock"))?;
+        let mut g = lock(&st.du);
         if st.du_seq.load(Ordering::SeqCst) != id {
             scan.close();
             return Ok(None);
@@ -1126,7 +1131,7 @@ pub async fn du_start(app: AppHandle, state: St<'_>, root: String) -> Result<Opt
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn du_progress(state: St<'_>) -> Option<du::Progress> {
-    state.du.lock().ok().and_then(|g| g.as_ref().map(|s| s.progress()))
+    du_current(&state).map(|s| s.progress())
 }
 
 /// Con của nhiều thư mục cùng lúc (các nút đang mở) – một lần gọi mỗi nhịp làm mới. null = lần quét `scan` không còn.
@@ -1156,7 +1161,7 @@ pub fn du_cancel(state: St<'_>) {
 pub async fn du_close(state: St<'_>) -> Result<(), String> {
     // lần bắt đầu còn đang mở thư mục thì bỏ luôn
     state.du_seq.fetch_add(1, Ordering::SeqCst);
-    let taken = state.du.lock().ok().and_then(|mut g| g.take());
+    let taken = lock(&state.du).take();
     // huỷ + giải phóng cây (hàng chục MB) ở luồng nền
     blocking(move || {
         if let Some(s) = taken {
@@ -1597,23 +1602,20 @@ pub async fn env_restore(id: u64, old: Option<String>) -> Result<crate::core::en
 #[tauri::command]
 pub async fn ports_list(state: St<'_>, udp: bool) -> Result<crate::core::ports::PortsOut, String> {
     let st = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let t = std::time::Instant::now();
         let mut uses = crate::core::ports::list(udp)?;
         let mut pids: Vec<u32> = uses.iter().map(|u| u.pid).collect();
         pids.sort_unstable();
         pids.dedup();
-        if let Ok(mut g) = st.port_pids.lock() {
-            *g = (std::time::Instant::now(), pids);
-        }
+        *lock(&st.port_pids) = (std::time::Instant::now(), pids);
         let pending = fill_port_procs(&st, &mut uses);
         if pending {
             st.wake(); // đo ngay để lần hỏi sau có CPU
         }
         Ok(crate::core::ports::PortsOut { uses, took_ms: t.elapsed().as_secs_f64() * 1000.0, pending })
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 /// Điền tên / CPU / RAM của tiến trình giữ cổng từ lần đo gần nhất của monitor. PID chưa có ở đó (hoặc lần đo đã cũ: PID có thể đã sang
@@ -1622,7 +1624,8 @@ fn fill_port_procs(st: &AppState, uses: &mut [crate::core::ports::PortUse]) -> b
     use crate::core::procs::{lookup, Lookup, ProcStatic};
     let block = |p: &ProcStatic| if p.own { "own" } else { crate::core::trust::end_block(p.pid, &p.name, &p.exe) };
     let mut todo: Vec<u32> = Vec::new();
-    if let Ok(pp) = st.port_procs.lock() {
+    {
+        let pp = lock(&st.port_procs);
         let fresh = pp.0.is_some_and(|t| t.elapsed().as_millis() < crate::state::PORT_WATCH_MS);
         for u in uses.iter_mut() {
             match pp.1.get(&u.pid).filter(|_| fresh) {
@@ -1672,7 +1675,7 @@ pub async fn port_probe(port: u16) -> Result<&'static str, String> {
 /// Mở http://localhost:<port> trong trình duyệt mặc định.
 #[tauri::command]
 pub async fn open_port(port: u16) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::core::ports::open_local(port)).await.map_err(|e| e.to_string())?
+    blocking(move || crate::core::ports::open_local(port)).await?
 }
 
 /// Mở công cụ quản trị của Windows (services / tasks / startup_folder). Chỉ nhận tên trong danh sách cho phép; mở bằng
@@ -1692,17 +1695,17 @@ impl crate::core::agent_tools::AppData for AppView {
     fn history(&self, minutes: u32) -> Option<String> {
         let keep = self.0.history_ms.load(Ordering::Relaxed);
         let total = self.0.total_mem.load(Ordering::Relaxed);
-        let names = self.0.names.lock().ok()?;
-        self.0.history.lock().ok()?.summary(chrono::Utc::now().timestamp_millis(), minutes, keep, total, &names)
+        let names = lock(&self.0.names);
+        lock(&self.0.history).summary(chrono::Utc::now().timestamp_millis(), minutes, keep, total, &names)
     }
 
     fn live(&self) -> Option<Arc<crate::core::live::Live>> {
         self.0.want_live();
-        self.0.live.lock().ok()?.clone()
+        lock(&self.0.live).clone()
     }
 
     fn disk_summary(&self, focus: Option<&str>) -> Option<String> {
-        let scan = self.0.du.lock().ok().and_then(|g| g.clone())?;
+        let scan = lock(&self.0.du).clone()?;
         Some(scan.ai_summary(focus))
     }
 
@@ -1737,14 +1740,40 @@ mod tests {
     /// Lượt của một cuộc được giữ ngay khi gửi: gửi chồng thì báo bận, bấm Dừng trước khi đọc xong cấu hình vẫn có tác dụng.
     #[test]
     fn a_chat_has_one_turn_and_stop_works_at_once() {
-        let st = AppState::new();
+        let st = Arc::new(AppState::new());
         let turn = begin_turn(&st, "a").unwrap();
         assert!(begin_turn(&st, "a").is_err());
         let other = begin_turn(&st, "b").unwrap();
         st.ai_cancel.lock().unwrap()["a"].stop();
-        assert!(turn.is_set() && !other.is_set());
-        end_turn(&st, "a");
-        assert!(!begin_turn(&st, "a").unwrap().is_set(), "lượt mới không mang cờ cũ");
+        assert!(turn.stop.is_set() && !other.stop.is_set());
+        drop(turn);
+        assert!(!begin_turn(&st, "a").unwrap().stop.is_set(), "lượt mới không mang cờ cũ");
+    }
+
+    /// Lượt trả lời sập giữa chừng: giao diện nhận đúng một sự kiện lỗi, và lúc nhận được thì đã hỏi tiếp được.
+    #[test]
+    fn a_turn_that_crashes_ends_with_an_error_and_frees_the_chat() {
+        let st = Arc::new(AppState::new());
+        let seen = Mutex::new(Vec::new());
+        let emit = |e: ai::AiEvent| {
+            let free = begin_turn(&st, "a").is_ok();
+            seen.lock().unwrap().push((serde_json::to_value(&e).unwrap()["kind"].clone(), free));
+        };
+        run_turn(begin_turn(&st, "a").unwrap(), &emit, |emit| {
+            emit(ai::AiEvent::Thinking { chat_id: "a".into() });
+            panic!("thử sập giữa lượt");
+        });
+        run_turn(begin_turn(&st, "a").unwrap(), &emit, |emit| emit(ai::AiEvent::Error { chat_id: "a".into(), message: "x".into(), save_error: None }));
+        assert_eq!(*seen.lock().unwrap(), [("thinking".into(), false), ("error".into(), true), ("error".into(), true)]);
+    }
+
+    #[test]
+    fn a_crash_in_heavy_work_becomes_a_readable_error() {
+        let r: Result<(), String> = tauri::async_runtime::block_on(blocking(|| panic!("thử sập")));
+        assert_eq!(r, Err(tr!("errors.internal")));
+        let names = ["a", "sập", "b"].map(String::from);
+        let r = svc_rounds(&names, |n| if n == "sập" { panic!("thử sập") } else { Ok(()) });
+        assert_eq!(r.iter().map(Result::is_ok).collect::<Vec<_>>(), [true, false, true]);
     }
 
     /// Thư mục gõ sai không làm mất kết quả đang hiện; lần bắt đầu cũ xong sau thì bị bỏ, không đè lên lần mới hơn.

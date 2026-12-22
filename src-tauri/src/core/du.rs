@@ -17,10 +17,12 @@
 
 mod mft;
 
+use super::crash::caught;
+use super::util::lock;
 use std::ffi::c_void;
 use crate::tr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -593,9 +595,6 @@ fn read_fraction(total: u64, read: u64, done: bool) -> Option<f32> {
     (total > 0 && !done).then(|| (read as f32 / total as f32).min(1.0))
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 #[derive(Serialize, Clone)]
 pub struct Progress {
@@ -732,6 +731,53 @@ fn saved_drive_path(root: &str, visible: u32, saved: &[(char, String)]) -> Optio
     Some(format!("{}{}", remote.trim_end_matches('\\'), root[2..].trim_end_matches('\\')))
 }
 
+/// Lần quét kết thúc khi giá trị này bị bỏ đi, kể cả khi luồng quét sập.
+struct End<'a>(&'a Scan);
+
+impl Drop for End<'_> {
+    fn drop(&mut self) {
+        self.0.elapsed_ms.store(self.0.started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        self.0.done.store(true, Ordering::Release);
+    }
+}
+
+/// Một thư mục đang được liệt kê (đã tính trong `Queue::busy`). Bỏ đi: giao việc mới tìm được và trả lượt.
+struct Turn<'a> {
+    scan: &'a Scan,
+    jobs: Vec<Job>,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut q = lock(&self.scan.queue);
+        let more = self.jobs.len();
+        q.jobs.append(&mut self.jobs);
+        q.busy -= 1;
+        if q.busy == 0 && q.jobs.is_empty() {
+            self.scan.wake.notify_all(); // hết việc: cho mọi luồng thoát
+        } else {
+            // chỉ đánh thức đủ số luồng cho việc mới (tránh đánh thức cả đàn)
+            for _ in 0..more.min(MAX_WORKERS) {
+                self.scan.wake.notify_one();
+            }
+        }
+    }
+}
+
+/// Test: thư mục tên này làm sập luồng đang liệt kê nó.
+#[cfg(test)]
+const CRASH_DIR: &str = "làm-sập-luồng-quét";
+
+/// Bộ đệm mỗi luồng quét dùng lại cho mọi thư mục.
+struct Scratch {
+    buf: Vec<u64>,
+    /// tên các thư mục con, nằm liền nhau (không cấp phát mỗi tên)
+    names: Vec<u16>,
+    /// (chỗ bắt đầu trong `names`, độ dài, thời điểm sửa, cờ)
+    subs: Vec<(usize, usize, i64, u8)>,
+    name: String,
+}
+
 impl Scan {
     /// Bắt đầu quét `root` ở nền; trả về ngay.
     pub fn start(id: u64, root: &str) -> Result<Arc<Scan>, String> {
@@ -837,8 +883,10 @@ impl Scan {
             Mft::Drive => mft::drive(&self.root),
             Mft::Folder => mft::drive(&self.root).or_else(|| mft::folder(&self.root)),
         };
+        // dù phần nào bên dưới sập thì lần quét vẫn phải được báo là xong, không thì trang Ổ cứng chờ mãi
+        let _end = End(&self);
         if let Some(at) = place {
-            match mft::scan(&self, &at, n) {
+            match caught(|| mft::scan(&self, &at, n)).unwrap_or_else(|| Err("đọc MFT bị sập".into())) {
                 Ok(tree) => {
                     let r = *tree.get(0);
                     self.files.store(u64::from(r.files), Ordering::Relaxed);
@@ -846,8 +894,6 @@ impl Scan {
                     self.bytes.store(r.size, Ordering::Relaxed);
                     *lock(&self.tree) = tree;
                     self.settle();
-                    self.elapsed_ms.store(self.started.elapsed().as_millis() as u64, Ordering::Relaxed);
-                    self.done.store(true, Ordering::Release);
                     return;
                 }
                 Err(e) => {
@@ -868,8 +914,6 @@ impl Scan {
                 let _ = std::thread::Builder::new().name("du-worker".into()).stack_size(256 * 1024).spawn_scoped(sc, move || me.work());
             }
         });
-        self.elapsed_ms.store(self.started.elapsed().as_millis() as u64, Ordering::Relaxed);
-        self.done.store(true, Ordering::Release);
     }
 
     fn take(&self) -> Option<Job> {
@@ -897,72 +941,71 @@ impl Scan {
             SetThreadErrorMode(SEM_FAILCRITICALERRORS, std::ptr::null_mut());
         }
         let _cloud = Placeholders::show();
-        let mut buf = vec![0u64; BUF_U64];
-        // thư mục con của thư mục đang liệt kê: tên nằm liền trong một bộ đệm dùng lại (không cấp phát mỗi tên)
-        let mut sub_names: Vec<u16> = Vec::new();
-        let mut subs: Vec<(usize, usize, i64, u8)> = Vec::new();
-        let mut name = String::new();
+        let mut old = Scratch { buf: vec![0u64; BUF_U64], names: Vec::new(), subs: Vec::new(), name: String::new() };
         while let Some(job) = self.take() {
-            let mut path = job.path;
-            path.push(0);
-            subs.clear();
-            sub_names.clear();
-            let (mut nf, mut sz, mut al) = (0u32, 0u64, 0u64);
-            let res = list_dir(&path, &mut buf, |e| {
-                if e.attrs & ATTR_DIRECTORY != 0 {
-                    subs.push((sub_names.len(), e.name.len(), e.mtime, e.dir_flags()));
-                    sub_names.extend_from_slice(e.name);
-                } else {
-                    nf += 1;
-                    sz += e.counted();
-                    al += e.alloc;
-                }
-            });
-            path.pop();
-            if res.is_err() {
+            let id = job.id;
+            let mut turn = Turn { scan: self, jobs: Vec::new() };
+            if caught(|| self.list(job, &mut turn.jobs, &mut old)).is_none() {
+                // thư mục làm sập luồng thì tính như thư mục không đọc được, phần còn lại của ổ vẫn quét tiếp
                 self.errors.fetch_add(1, Ordering::Relaxed);
-            }
-            self.files.fetch_add(u64::from(nf), Ordering::Relaxed);
-            self.bytes.fetch_add(sz, Ordering::Relaxed);
-            self.dirs.fetch_add(1, Ordering::Relaxed);
-
-            let mut jobs = Vec::new();
-            {
                 let mut t = lock(&self.tree);
-                // thư mục đã bị xoá khỏi cây trong lúc quét: bỏ kết quả
-                if !t.detached(job.id) {
-                    let id = job.id;
-                    if res.is_err() {
-                        t.get_mut(id).flags |= F_DENIED;
-                    }
-                    t.bubble(id, sz, al, nf, subs.len() as u32, false);
-                    t.get_mut(id).flags |= F_LISTED;
-                    for &(start, len, mtime, flags) in &subs {
-                        let w = &sub_names[start..start + len];
-                        name.clear();
-                        name.extend(char::decode_utf16(w.iter().copied()).map(|r| r.unwrap_or('\u{FFFD}')));
-                        let cid = t.add(id, &name, secs(mtime), flags);
-                        if flags & F_CLOSED == 0 {
-                            t.get_mut(id).left += 1;
-                            jobs.push(Job { id: cid, path: join_w(&path, w) });
-                        }
-                    }
+                if !t.detached(id) {
+                    t.get_mut(id).flags |= F_DENIED | F_LISTED;
                     t.finish(id);
                 }
             }
-            let mut q = lock(&self.queue);
-            let more = jobs.len();
-            q.jobs.append(&mut jobs);
-            q.busy -= 1;
-            if q.busy == 0 && q.jobs.is_empty() {
-                self.wake.notify_all(); // hết việc: cho mọi luồng thoát
+        }
+    }
+
+    /// Liệt kê một thư mục rồi ghi vào cây; mỗi thư mục con là một việc mới trong `jobs`.
+    fn list(&self, job: Job, jobs: &mut Vec<Job>, old: &mut Scratch) {
+        let Scratch { buf, names, subs, name } = old;
+        let mut path = job.path;
+        path.push(0);
+        subs.clear();
+        names.clear();
+        let (mut nf, mut sz, mut al) = (0u32, 0u64, 0u64);
+        let res = list_dir(&path, buf, |e| {
+            if e.attrs & ATTR_DIRECTORY != 0 {
+                subs.push((names.len(), e.name.len(), e.mtime, e.dir_flags()));
+                names.extend_from_slice(e.name);
             } else {
-                // chỉ đánh thức đủ số luồng cho việc mới (tránh đánh thức cả đàn)
-                for _ in 0..more.min(MAX_WORKERS) {
-                    self.wake.notify_one();
-                }
+                nf += 1;
+                sz += e.counted();
+                al += e.alloc;
+            }
+        });
+        path.pop();
+        #[cfg(test)]
+        assert!(!String::from_utf16_lossy(&path).ends_with(CRASH_DIR), "thử sập khi quét");
+        if res.is_err() {
+            self.errors.fetch_add(1, Ordering::Relaxed);
+        }
+        self.files.fetch_add(u64::from(nf), Ordering::Relaxed);
+        self.bytes.fetch_add(sz, Ordering::Relaxed);
+        self.dirs.fetch_add(1, Ordering::Relaxed);
+
+        let id = job.id;
+        let mut t = lock(&self.tree);
+        if t.detached(id) {
+            return; // thư mục đã bị xoá khỏi cây trong lúc quét: bỏ kết quả
+        }
+        if res.is_err() {
+            t.get_mut(id).flags |= F_DENIED;
+        }
+        t.bubble(id, sz, al, nf, subs.len() as u32, false);
+        t.get_mut(id).flags |= F_LISTED;
+        for &(start, len, mtime, flags) in subs.iter() {
+            let w = &names[start..start + len];
+            name.clear();
+            name.extend(char::decode_utf16(w.iter().copied()).map(|r| r.unwrap_or('\u{FFFD}')));
+            let cid = t.add(id, name, secs(mtime), flags);
+            if flags & F_CLOSED == 0 {
+                t.get_mut(id).left += 1;
+                jobs.push(Job { id: cid, path: join_w(&path, w) });
             }
         }
+        t.finish(id);
     }
 
     pub fn cancel(&self) {
@@ -2089,6 +2132,27 @@ mod tests {
         let f = list_files(root.join("a").to_str().unwrap(), 10).unwrap();
         assert_eq!((f.total, f.items[0].name.as_str(), f.items[0].size), (1, "x.bin", 3000));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Một thư mục làm sập luồng quét: chỉ nó không có số liệu, phần còn lại vẫn quét hết và lần quét vẫn báo xong.
+    #[test]
+    fn a_folder_that_crashes_a_worker_does_not_hang_the_scan() {
+        let root = tmp("sap");
+        for i in 0..12 {
+            std::fs::create_dir_all(root.join(format!("{i}/con"))).unwrap();
+            std::fs::write(root.join(format!("{i}/con/x.bin")), vec![0u8; 100]).unwrap();
+            std::fs::create_dir_all(root.join(format!("{i}/{CRASH_DIR}"))).unwrap();
+        }
+        let s = Scan::start(1, root.to_str().unwrap()).unwrap();
+        let t = Instant::now();
+        while !s.is_done() {
+            assert!(t.elapsed().as_secs() < 20, "lần quét bị treo");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let r = s.children(0, "size", true, 100).unwrap();
+        assert!(r.node.done && r.children.iter().all(|c| c.done), "không thư mục nào còn ở trạng thái đang đo");
+        assert_eq!((r.node.size, r.node.files, s.progress().errors), (1200, 12, 12));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// Mọi thư mục của cây: (đường dẫn, size, alloc, tệp, thư mục con), sắp theo đường dẫn.

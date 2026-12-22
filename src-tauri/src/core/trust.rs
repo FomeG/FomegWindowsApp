@@ -10,7 +10,7 @@ use std::sync::{LazyLock, Mutex};
 use windows::core::GUID;
 use windows::Win32::Security::Cryptography::{CertGetNameStringW, CERT_CONTEXT, CERT_NAME_ATTR_TYPE};
 
-use super::util::{self, owner_sid, stamp, wide, windir};
+use super::util::{self, lock, owner_sid, stamp, wide, windir};
 use super::Item;
 use super::track::GENERIC_HOSTS;
 
@@ -113,13 +113,12 @@ pub fn ms_file(path: &str) -> bool {
     }
     let Some(at) = stamp(path) else { return false };
     let key = path.to_lowercase();
-    if let Some((_, ok)) = SEEN.lock().ok().and_then(|m| m.get(&key).copied()).filter(|(s, _)| *s == at) {
+    let seen = lock(&SEEN).get(&key).copied();
+    if let Some((_, ok)) = seen.filter(|(s, _)| *s == at) {
         return ok;
     }
     let ok = package_of(&key).is_some_and(|p| ms_package(&p)) || owner_sid(path).as_deref() == Some(TRUSTED_INSTALLER) || ms_signed(path);
-    if let Ok(mut m) = SEEN.lock() {
-        m.insert(key, (at, ok));
-    }
+    lock(&SEEN).insert(key, (at, ok));
     ok
 }
 

@@ -47,6 +47,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Faint text and switches that are off are easier to see** in both the dark and the light theme.
 - **Search ignores accents.** Typing "tep tam" also finds "Tệp tạm", on every page with a search box.
 - **The first start follows Windows.** On a new PC the app picks Vietnamese when Windows has Vietnamese or the time zone is Vietnam’s, otherwise English, and the light or dark theme Windows uses. PCs that already use the app keep their settings.
+- **One failing part no longer closes the whole app.** When reading an app, a folder or a service fails in an unexpected way, only that task reports an error (details in Settings → Logs) and the rest goes on. The numbers in Performance and Processes start again by themselves after a few seconds.
 
 ### Fixed
 
@@ -156,6 +157,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Sizes and times use the number style of the language.** Sizes just under the next unit no longer show as "1,024 KB", and times on the refresh button use a comma when the app is in Vietnamese.
 - **The Memory icon shows on Windows 10.** It used to be an empty box.
 - **English page names match the sidebar.** Startup, Disk and Cleanup had different titles on their pages. Available memory is no longer called "free", and an app without usage records says "No recent use seen" instead of "Not used recently".
+- **Lists that were incomplete without saying so.** When some services, scheduled tasks or Microsoft Store apps cannot be read, the Startup, Services and Apps pages now say that the list is incomplete.
 
 ### Security
 

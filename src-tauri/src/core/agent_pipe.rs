@@ -99,12 +99,27 @@ fn serve(name: &str, app: Arc<dyn AppData + Send + Sync>) -> Result<(), String> 
         }
         // pipe vừa tạo, chuyển quyền sở hữu handle cho File (tự đóng khi client xong)
         let file = unsafe { File::from_raw_handle(h.0) };
-        let (app, active) = (app.clone(), active.clone());
-        active.fetch_add(1, Ordering::SeqCst);
+        let (app, seat) = (app.clone(), Seat::take(&active));
         let _ = std::thread::Builder::new().name("agent-pipe-client".into()).spawn(move || {
+            let _seat = seat;
             let _ = client(file, &*app);
-            active.fetch_sub(1, Ordering::SeqCst);
         });
+    }
+}
+
+/// Một chỗ đang dùng trong `MAX_CLIENTS`; bỏ đi là trả chỗ (client đóng, luồng sập, hoặc Windows không cấp được luồng).
+struct Seat(Arc<AtomicUsize>);
+
+impl Seat {
+    fn take(active: &Arc<AtomicUsize>) -> Self {
+        active.fetch_add(1, Ordering::SeqCst);
+        Seat(active.clone())
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -269,6 +284,19 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         panic!("không nối được pipe");
+    }
+
+    #[test]
+    fn a_seat_is_given_back_even_when_its_client_crashes() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let seat = Seat::take(&active);
+        assert_eq!(active.load(Ordering::SeqCst), 1);
+        let _ = std::thread::spawn(move || {
+            let _seat = seat;
+            panic!("thử sập khi phục vụ client");
+        })
+        .join();
+        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 
     /// Đủ chỗ cho nhiều phiên agent cùng lúc; hết chỗ thì biết là app bận chứ không phải app đóng; có chỗ trống lại nối được.

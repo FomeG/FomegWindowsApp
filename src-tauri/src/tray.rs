@@ -21,6 +21,7 @@
 // - Cửa sổ chính được tạo ẨN (`visible: false` trong tauri.conf.json); mở bình thường thì `setup` hiện nó ngay. Mở cùng
 //   Windows (`--autostart`, core/autostart.rs) thì cửa sổ nằm ẩn ở khay tới khi người dùng mở (giao diện chưa vẽ gì).
 // - Bản `--autostart` mở sau khi app đã chạy thì thoát lặng lẽ, không bật cửa sổ của bản đang chạy lên.
+use crate::core::util::lock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Arc;
 
@@ -152,7 +153,7 @@ fn keep_icon(app: AppHandle) {
 fn hold_for_jobs(app: &AppHandle) -> bool {
     static ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let Some(what) = jobs::busy() else { return false };
-    let Ok(mut asked) = ASKED.lock() else { return false };
+    let mut asked = lock(&ASKED);
     if asked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(30)) {
         return false;
     }

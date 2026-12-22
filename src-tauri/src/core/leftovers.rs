@@ -13,6 +13,7 @@
 //!
 //! Chỉ đọc. Xoá thư mục đi qua `du_delete_paths` (Thùng rác hoặc vĩnh viễn theo lựa chọn của người dùng, chặn thư mục
 //! hệ thống); thư mục cài đặt khai là thư mục chung (`install_shared`) không bao giờ cho tích; gỡ gói qua `remove_packages`.
+use super::util::lock;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use crate::tr;
@@ -582,9 +583,7 @@ fn measure(v: &mut [Found], budget: Duration, stop: &AtomicBool) {
                         apps::remember_walk(p, &w);
                         w
                     });
-                    if let Ok(mut r) = res.lock() {
-                        r.push((*i, w));
-                    }
+                    lock(&res).push((*i, w));
                 }
             });
         }
@@ -617,14 +616,12 @@ static CTX: Mutex<Option<Arc<Ctx>>> = Mutex::new(None);
 
 /// Bỏ dữ liệu dùng chung (vừa xoá / gỡ gì đó).
 pub fn invalidate() {
-    if let Ok(mut g) = CTX.lock() {
-        *g = None;
-    }
+    *lock(&CTX) = None;
 }
 
 fn ctx(list: &[App]) -> Arc<Ctx> {
     let gen = apps::generation();
-    let mut g = CTX.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = lock(&CTX);
     if let Some(c) = g.as_ref().filter(|c| c.gen == gen && c.at.elapsed() < CTX_TTL) {
         return c.clone();
     }
@@ -747,7 +744,7 @@ fn complete(unread: &[String]) -> bool {
 
 /// Gọi sau mỗi lần đọc danh sách: app có lần trước mà nay không còn -> ghi là đã gỡ.
 pub fn note_seen(list: &apps::ListOut) {
-    let _g = HISTORY.lock();
+    let _g = lock(&HISTORY);
     let now: Vec<Ident> = list.apps.iter().map(Ident::of).collect();
     log_history((|| {
         let (seen, removed) = update_history(load(seen_path())?, load(removed_path())?, now, &list.unread, chrono::Utc::now().timestamp_millis());
@@ -815,7 +812,7 @@ pub fn note_removed(app: &App) {
     if i.web {
         return;
     }
-    let _g = HISTORY.lock();
+    let _g = lock(&HISTORY);
     log_history(load::<Vec<Ident>>(removed_path()).and_then(|mut h| {
         add_removed(&mut h, vec![i], chrono::Utc::now().timestamp_millis());
         save(removed_path(), &h)
@@ -824,7 +821,7 @@ pub fn note_removed(app: &App) {
 
 /// Quên một app đã gỡ (người dùng bấm "Bỏ qua").
 pub fn forget(name: &str) -> Result<(), String> {
-    let _g = HISTORY.lock();
+    let _g = lock(&HISTORY);
     let mut h: Vec<Ident> = load(removed_path()).map_err(|e| e.to_string())?;
     h.retain(|x| x.name != name);
     save(removed_path(), &h).map_err(|e| e.to_string())
@@ -1056,16 +1053,14 @@ static SHOWN_UNREAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Gọi sau khi đưa kết quả tìm lên màn hình (`related` / `scan`).
 pub fn remember_shown() {
-    if let Ok(mut g) = SHOWN_UNREAD.lock() {
-        *g = apps::list().unread;
-    }
+    *lock(&SHOWN_UNREAD) = apps::list().unread;
 }
 
 /// Danh sách trên màn hình có thể đã cũ (cài lại app trong lúc popup mở, trình gỡ chạy lâu): đọc lại danh sách ứng dụng
 /// và trả lý do không được xoá của từng dòng (None = xoá được).
 pub fn recheck(picks: &[Pick]) -> Vec<Option<String>> {
     let read = apps::list_with(true);
-    let shown = SHOWN_UNREAD.lock().map(|g| g.clone()).unwrap_or_default();
+    let shown = lock(&SHOWN_UNREAD).clone();
     if read.unread.iter().any(|u| !shown.contains(u)) {
         return picks.iter().map(|_| Some(tr!("leftovers.err.list_incomplete"))).collect();
     }

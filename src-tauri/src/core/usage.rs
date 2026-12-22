@@ -6,6 +6,7 @@
 //!   và lần mở cuối. Không cần Admin.
 //!
 //! Đọc một lần (~5–20 ms), giữ 60 s. Dùng cho trang Ứng dụng, bộ tool của trợ lý (ứng dụng, khởi động, dịch vụ).
+use super::util::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -36,7 +37,8 @@ static CACHE: LazyLock<Mutex<Cached>> = LazyLock::new(|| Mutex::new(None));
 
 /// Bản đọc gần nhất (≤ 60 s).
 pub fn get() -> Arc<Usage> {
-    if let Ok(g) = CACHE.lock() {
+    {
+        let g = lock(&CACHE);
         if let Some((t, u)) = g.as_ref() {
             if t.elapsed() < TTL {
                 return u.clone();
@@ -44,9 +46,7 @@ pub fn get() -> Arc<Usage> {
         }
     }
     let u = Arc::new(read());
-    if let Ok(mut g) = CACHE.lock() {
-        *g = Some((Instant::now(), u.clone()));
-    }
+    *lock(&CACHE) = Some((Instant::now(), u.clone()));
     u
 }
 

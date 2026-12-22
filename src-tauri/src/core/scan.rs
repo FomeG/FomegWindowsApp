@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 use crate::tr;
 
+use super::crash::caught;
 use super::services::{self, SvcInfo};
 use super::util::{cached_ms_paths, cached_publisher, exe_path, is_ms_publisher, on_network, publisher, saved_network_drives};
 use super::{track, trust};
@@ -63,16 +64,21 @@ pub fn run() -> ScanResult {
     match task {
         Ok(((v, r), ms)) => {
             startup.extend(v);
-            if let Err(e) = r {
-                res.warnings.push(format!("Scheduled Task: {e}"));
+            match r {
+                Ok(0) => {}
+                Ok(n) => res.warnings.push(tr!("startup.scan.warn_task_folders", n = n)),
+                Err(e) => res.warnings.push(format!("Scheduled Task: {e}")),
             }
             res.timings.push(("Scheduled Task".into(), ms));
         }
         Err(_) => res.warnings.push(tr!("startup.scan.err_tasks")),
     }
     let svcs: Vec<SvcInfo> = match svc {
-        Ok((Ok(v), ms)) => {
+        Ok((Ok((v, missing)), ms)) => {
             res.timings.push((tr!("startup.scan.t_services"), ms));
+            if missing > 0 {
+                res.warnings.push(tr!("startup.scan.warn_services_missing", n = missing));
+            }
             v
         }
         Ok((Err(e), _)) => {
@@ -167,6 +173,7 @@ pub fn run() -> ScanResult {
 }
 
 /// Chạy `f` cho từng đường dẫn trên vài luồng.
+/// Một tệp làm sập `f` thì chỉ tệp đó không có thông tin.
 fn in_parallel(paths: &[String], f: impl Fn(&str) + Sync) {
     if paths.is_empty() {
         return;
@@ -175,7 +182,11 @@ fn in_parallel(paths: &[String], f: impl Fn(&str) + Sync) {
     let f = &f;
     std::thread::scope(|s| {
         for part in paths.chunks(paths.len().div_ceil(threads)) {
-            s.spawn(move || part.iter().for_each(|p| f(p)));
+            s.spawn(move || {
+                for p in part {
+                    caught(|| f(p));
+                }
+            });
         }
     });
 }

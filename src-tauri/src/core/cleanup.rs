@@ -18,12 +18,14 @@
 //   tính chỉ đọc (FileDispositionInfoEx), không được thì bỏ thuộc tính chỉ đọc rồi xoá kiểu cũ;
 // - tuỳ chọn "giữ tệp mới" (< 24 giờ) để không phá bộ cài đang chạy.
 
+use super::crash::caught;
+use super::util::lock;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{c_void, OsString};
 use crate::tr;
 use std::os::windows::ffi::OsStringExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::sync::{mpsc, Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -466,6 +468,15 @@ impl Drop for Busy<'_> {
     }
 }
 
+/// Bật cờ và đánh thức luồng đang chờ nó, khi ra khỏi phạm vi bằng bất kỳ cách nào.
+struct SetOnDrop<'a>(&'a AtomicBool, &'a std::thread::Thread);
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+        self.1.unpark(); // đừng đợi hết chu kỳ
+    }
+}
+
 /// Bỏ `Cleaner` (bộ riêng của một lượt trợ lý / MCP) thì thôi đo, không để các luồng đọc đĩa tiếp.
 impl Drop for Cleaner {
     fn drop(&mut self) {
@@ -506,14 +517,13 @@ impl Cleaner {
             }
         }
         let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
-        if let Ok(mut p) = self.plan.lock() {
+        {
+            let mut p = lock(&self.plan);
             let now = Instant::now();
             *p = Some(Plan { id, created: now, scanned: now, items: items.clone() });
         }
         if left > 0 {
-            if let Ok(mut g) = self.measure.lock() {
-                *g = Some(m.clone());
-            }
+            *lock(&self.measure) = Some(m.clone());
             let plan = self.plan.clone();
             let _ = std::thread::Builder::new().name("clean-wait".into()).stack_size(128 * 1024).spawn(move || {
                 for _ in 0..left {
@@ -521,7 +531,7 @@ impl Cleaner {
                     if m.cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Ok(mut g) = plan.lock() else { break };
+                    let mut g = lock(&plan);
                     let Some(p) = g.as_mut().filter(|p| p.id == id) else { break };
                     let it = &mut p.items[i as usize];
                     if !it.pending {
@@ -538,7 +548,7 @@ impl Cleaner {
     }
 
     fn stop_measure(&self) {
-        if let Some(m) = self.measure.lock().ok().and_then(|mut g| g.take()) {
+        if let Some(m) = lock(&self.measure).take() {
             m.cancel.store(true, Ordering::Relaxed);
         }
     }
@@ -552,7 +562,7 @@ impl Cleaner {
         let _busy = self.enter()?;
         let t0 = Instant::now();
         let mut targets: Vec<ItemOut> = {
-            let g = self.plan.lock().map_err(|e| e.to_string())?;
+            let g = lock(&self.plan);
             let Some(plan) = g.as_ref().filter(|p| p.id == id && p.created.elapsed() <= PLAN_LIFETIME) else {
                 return Err(tr!("cleanup.err.stale"));
             };
@@ -563,8 +573,8 @@ impl Cleaner {
             return Err(tr!("cleanup.err.none_selected"));
         }
         // Tạm dừng lượt đo nền. Các mục khác tiếp tục đo từ chỗ cũ sau khi dọn.
-        let measure = self.measure.lock().ok().and_then(|g| g.clone());
-        let _paused = measure.as_ref().and_then(|m| m.io.write().ok());
+        let measure = lock(&self.measure).clone();
+        let _paused = measure.as_ref().map(|m| m.io.write().unwrap_or_else(PoisonError::into_inner));
         let _privileges = Privileges::on();
         let recent_after = now_ms() - RECENT_MS;
         // thư mục gốc được chọn của từng mục (mục chọn một phần: chỉ các chỉ số hợp lệ)
@@ -616,21 +626,21 @@ impl Cleaner {
         let (counts, errors, recycle) = std::thread::scope(|s| {
             let rh = has_recycle.then(|| s.spawn(empty_recycle));
             let reporter = s.spawn(|| {
-                progress(&snapshot("delete"));
+                let _ = caught(|| progress(&snapshot("delete")));
                 while !done.load(Ordering::Acquire) {
                     std::thread::park_timeout(PROGRESS_EVERY);
                     if !done.load(Ordering::Acquire) {
-                        progress(&snapshot("delete"));
+                        let _ = caught(|| progress(&snapshot("delete")));
                     }
                 }
             });
+            // luồng báo tiến độ chờ `done`: phần xoá có sập cũng phải báo xong, không thì cả lượt dọn đứng mãi ở đây
+            let _done = SetOnDrop(&done, reporter.thread());
             let (c, e) = Deleter::run(targets.len(), &roots, recent_after, keep_recent, &tally);
-            let r = rh.and_then(|h| h.join().ok());
-            done.store(true, Ordering::Release);
-            reporter.thread().unpark(); // đừng đợi hết chu kỳ
+            let r = rh.map(|h| h.join().unwrap_or_else(|_| ItemResult { id: RECYCLE_ID.into(), error: Some(tr!("errors.internal")), ..Default::default() }));
             (c, e, r)
         });
-        progress(&snapshot("measure"));
+        let _ = caught(|| progress(&snapshot("measure")));
         let mut recycle = recycle;
         let results: Vec<ItemResult> = targets
             .iter()
@@ -665,7 +675,8 @@ impl Cleaner {
             t.files = s.files;
             t.error = err;
         }
-        if let Ok(mut g) = self.plan.lock() {
+        {
+            let mut g = lock(&self.plan);
             if let Some(p) = g.as_mut().filter(|p| p.id == id) {
                 for (i, x) in p.items.iter_mut().enumerate() {
                     if let Some(t) = targets.iter().find(|t| t.id == x.id) {
@@ -683,17 +694,17 @@ impl Cleaner {
 
     /// Lần quét gần nhất đã bao lâu, None nếu chưa quét.
     pub fn scan_age(&self) -> Option<Duration> {
-        self.plan.lock().ok()?.as_ref().map(|p| p.scanned.elapsed())
+        lock(&self.plan).as_ref().map(|p| p.scanned.elapsed())
     }
 
     /// Số mục của lần quét gần nhất còn đang đo.
     pub fn pending(&self) -> usize {
-        self.plan.lock().ok().and_then(|g| g.as_ref().map(|p| p.items.iter().filter(|x| x.pending).count())).unwrap_or(0)
+        lock(&self.plan).as_ref().map_or(0, |p| p.items.iter().filter(|x| x.pending).count())
     }
 
     /// Tóm tắt lần quét gần nhất cho trợ lý AI (khối `<cleanup>`), None nếu chưa quét.
     pub fn ai_summary(&self) -> Option<String> {
-        let g = self.plan.lock().ok()?;
+        let g = lock(&self.plan);
         let plan = g.as_ref()?;
         Some(summary(&plan.items, plan.scanned))
     }
@@ -846,16 +857,16 @@ fn discover(f: &Folders, admin: bool) -> Vec<ItemOut> {
             s.spawn(|| {
                 let mut buf = vec![0u64; du::BUF_U64];
                 let mut lbuf = vec![0u64; 1024];
-                // and_then nhận guard theo giá trị -> khoá được trả ngay, các luồng không chờ nhau
-                while let Some((path, comps)) = queue.lock().ok().and_then(|mut q| q.pop()) {
-                    let found = find_caches(&path, comps, &skip, until, &mut buf, &mut lbuf);
-                    if let Ok(mut h) = hits.lock() {
-                        h.extend(found);
+                loop {
+                    let next = lock(&queue).pop(); // khoá trả ngay ở đây, không giữ trong lúc tìm
+                    let Some((path, comps)) = next else { break };
+                    if let Some(found) = caught(|| find_caches(&path, comps, &skip, until, &mut buf, &mut lbuf)) {
+                        lock(&hits).extend(found);
                     }
                 }
             });
         }
-        apps.join().unwrap_or_default()
+        apps.join().unwrap_or_default() // không có danh sách thì nhóm cache chỉ mang tên thư mục
     });
     let matcher = super::leftovers::AppMatcher::new(&installed);
 
@@ -959,10 +970,8 @@ fn discover(f: &Folders, admin: bool) -> Vec<ItemOut> {
             s.spawn(|| {
                 let mut buf = vec![0u64; 2048];
                 while let Some((id, dirs, keys)) = need.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Some(exe) = find_exe(dirs, keys, &mut buf) {
-                        if let Ok(mut v) = found.lock() {
-                            v.push((id.clone(), exe));
-                        }
+                    if let Some(exe) = caught(|| find_exe(dirs, keys, &mut buf)).flatten() {
+                        lock(&found).push((id.clone(), exe));
                     }
                 }
             });
@@ -1224,22 +1233,21 @@ impl Measure {
 
     /// Bỏ phần đo cũ của một mục đã đo lại. Chỉ gọi khi các luồng đo đang tạm dừng.
     fn discard(&self, i: u32) {
-        if let Ok(mut q) = self.queue.lock() {
-            let n = q.stacks[i as usize].len();
-            q.stacks[i as usize].clear();
-            q.turn.retain(|&queued| queued != i);
-            self.outstanding.fetch_sub(n, Ordering::AcqRel);
-        }
+        let mut q = lock(&self.queue);
+        let n = q.stacks[i as usize].len();
+        q.stacks[i as usize].clear();
+        q.turn.retain(|&queued| queued != i);
+        self.outstanding.fetch_sub(n, Ordering::AcqRel);
     }
 
     fn work(&self, done: &mpsc::Sender<u32>) {
         let mut buf = vec![0u64; du::BUF_U64];
         loop {
-            let Ok(io) = self.io.read() else { return };
+            let io = self.io.read().unwrap_or_else(PoisonError::into_inner);
             if self.cancel.load(Ordering::Relaxed) {
                 return;
             }
-            let job = self.queue.lock().ok().and_then(|mut q| q.take());
+            let job = lock(&self.queue).take();
             let Some((i, dir, root, part)) = job else {
                 drop(io);
                 if self.outstanding.load(Ordering::Acquire) == 0 {
@@ -1249,41 +1257,27 @@ impl Measure {
                 continue;
             };
             let idx = i as usize;
-            let mut sz = Size::default();
-            let mut subs = Vec::new();
-            let recent_after = self.recent_after;
-            let r = du::list_dir(&nul(&dir), &mut buf, |e| {
-                if e.attrs & ATTR_REPARSE != 0 {
-                    return;
-                }
-                if e.attrs & ATTR_DIRECTORY != 0 {
-                    subs.push(format!("{dir}\\{}", String::from_utf16_lossy(e.name)));
-                } else {
-                    sz.bytes += e.size;
-                    sz.files += 1;
-                    sz.newest = sz.newest.max(e.mtime);
-                    if e.touched() >= recent_after {
-                        sz.recent_bytes += e.size;
-                        sz.recent_files += 1;
+            let unread = || *lock(&self.errors[idx]) = Some(tr!("cleanup.err.partial_read"));
+            let (sz, subs) = match caught(|| self.list(&dir, &mut buf)) {
+                Some((r, sz, subs)) => {
+                    if r.is_err_and(|e| root && e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) {
+                        unread();
                     }
+                    (sz, subs)
                 }
-            });
-            if let (true, Err(e)) = (root, r) {
-                if e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND {
-                    if let Ok(mut g) = self.errors[idx].lock() {
-                        *g = Some(tr!("cleanup.err.partial_read"));
-                    }
+                // sập ở thư mục này: tính như không đọc được; các bộ đếm bên dưới vẫn phải về 0 vì có người đang chờ
+                None => {
+                    unread();
+                    Default::default()
                 }
-            }
+            };
             // thêm việc con TRƯỚC khi trả việc này, để bộ đếm không về 0 sớm
             if !subs.is_empty() {
                 self.left[idx].fetch_add(subs.len(), Ordering::AcqRel);
                 self.outstanding.fetch_add(subs.len(), Ordering::AcqRel);
-                if let Ok(mut q) = self.queue.lock() {
-                    q.give(i, part, subs);
-                }
+                lock(&self.queue).give(i, part, subs);
             }
-            if let Some(slot) = self.sizes[idx].lock().ok().as_deref_mut().and_then(|v| v.get_mut(part as usize)) {
+            if let Some(slot) = lock(&self.sizes[idx]).get_mut(part as usize) {
                 slot.add(&sz);
             }
             self.outstanding.fetch_sub(1, Ordering::AcqRel);
@@ -1293,13 +1287,37 @@ impl Measure {
         }
     }
 
+    /// Các tệp nằm ngay trong `dir` (cộng lại) và các thư mục con của nó.
+    fn list(&self, dir: &str, buf: &mut [u64]) -> (Result<(), u32>, Size, Vec<String>) {
+        let mut sz = Size::default();
+        let mut subs = Vec::new();
+        let r = du::list_dir(&nul(dir), buf, |e| {
+            if e.attrs & ATTR_REPARSE != 0 {
+                return;
+            }
+            if e.attrs & ATTR_DIRECTORY != 0 {
+                subs.push(format!("{dir}\\{}", String::from_utf16_lossy(e.name)));
+            } else {
+                sz.bytes += e.size;
+                sz.files += 1;
+                sz.newest = sz.newest.max(e.mtime);
+                if e.touched() >= self.recent_after {
+                    sz.recent_bytes += e.size;
+                    sz.recent_files += 1;
+                }
+            }
+        });
+        crash_here(dir);
+        (r, sz, subs)
+    }
+
     /// Chép số liệu đã đo xong vào mục.
     fn fill(&self, i: usize, it: &mut ItemOut) {
         it.pending = false;
         if it.id == RECYCLE_ID {
             return;
         }
-        let per: Vec<Size> = self.sizes[i].lock().map(|g| g.clone()).unwrap_or_default();
+        let per: Vec<Size> = lock(&self.sizes[i]).clone();
         let mut s = Size::default();
         for x in &per {
             s.add(x);
@@ -1317,7 +1335,7 @@ impl Measure {
         it.recent_files = s.recent_files;
         it.newest = s.newest;
         if it.error.is_none() {
-            it.error = self.errors[i].lock().ok().and_then(|g| g.clone());
+            it.error = lock(&self.errors[i]).clone();
         }
     }
 }
@@ -1544,7 +1562,7 @@ static PRIVILEGES: Mutex<usize> = Mutex::new(0);
 
 impl Privileges {
     fn on() -> Self {
-        let mut n = PRIVILEGES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut n = lock(&PRIVILEGES);
         if *n == 0 {
             Self::set(true);
         }
@@ -1559,7 +1577,7 @@ impl Privileges {
 
 impl Drop for Privileges {
     fn drop(&mut self) {
-        let mut n = PRIVILEGES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut n = lock(&PRIVILEGES);
         *n -= 1;
         if *n == 0 {
             Self::set(false);
@@ -1753,39 +1771,50 @@ impl Deleter<'_> {
         let mut buf = vec![0u64; 2048]; // 16 KB / lần gọi
         let mut entries: Vec<(Vec<u16>, u32, u64, i64)> = Vec::new();
         loop {
-            let Some(w) = self.queue.lock().ok().and_then(|mut q| q.pop()) else {
+            let next = lock(&self.queue).pop();
+            let Some(w) = next else {
                 if self.outstanding.load(Ordering::Acquire) == 0 {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             };
-            match w {
-                Work::List(node) => self.list(node, &mut buf, &mut entries),
-                Work::Open { parent, name, touched } => {
-                    let child = open_child(parent.h.0, &name, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE, SHARE_ALL, OPT_DIRECTORY_FILE)
-                        .filter(|h| attrs_of(h.0).is_some_and(|a| a & ATTR_REPARSE == 0));
-                    match child {
-                        Some(h) => {
-                            let item = parent.item;
-                            let node = Arc::new(DirNode { h, parent: Some(parent), pending: AtomicUsize::new(1), remove: !self.keep_recent || touched < self.recent_after, item });
-                            self.list(node, &mut buf, &mut entries);
-                        }
-                        None => {
-                            self.add(parent.item, &Counts { skipped: 1, ..Default::default() });
-                            finish(parent);
-                        }
-                    }
-                }
+            let item = match &w {
+                Work::List(node) => node.item,
+                Work::Open { parent, .. } => parent.item,
+            };
+            // một thư mục làm sập luồng: để nguyên nó (và thư mục cha), dọn tiếp phần còn lại
+            if caught(|| self.step(w, &mut buf, &mut entries)).is_none() {
+                self.add(item, &Counts { skipped: 1, ..Default::default() });
             }
             self.outstanding.fetch_sub(1, Ordering::AcqRel);
         }
     }
 
-    fn add(&self, item: usize, c: &Counts) {
-        if let Ok(mut g) = self.counts[item].lock() {
-            g.add(c);
+    fn step(&self, w: Work, buf: &mut [u64], entries: &mut Vec<(Vec<u16>, u32, u64, i64)>) {
+        match w {
+            Work::List(node) => self.list(node, buf, entries),
+            Work::Open { parent, name, touched } => {
+                crash_here(&String::from_utf16_lossy(&name));
+                let child = open_child(parent.h.0, &name, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE, SHARE_ALL, OPT_DIRECTORY_FILE)
+                    .filter(|h| attrs_of(h.0).is_some_and(|a| a & ATTR_REPARSE == 0));
+                match child {
+                    Some(h) => {
+                        let item = parent.item;
+                        let node = Arc::new(DirNode { h, parent: Some(parent), pending: AtomicUsize::new(1), remove: !self.keep_recent || touched < self.recent_after, item });
+                        self.list(node, buf, entries);
+                    }
+                    None => {
+                        self.add(parent.item, &Counts { skipped: 1, ..Default::default() });
+                        finish(parent);
+                    }
+                }
+            }
         }
+    }
+
+    fn add(&self, item: usize, c: &Counts) {
+        lock(&self.counts[item]).add(c);
         self.tally.files.fetch_add(c.removed + c.skipped + c.kept_recent, Ordering::Relaxed);
         self.tally.bytes.fetch_add(c.bytes, Ordering::Relaxed);
         self.tally.item.store(item, Ordering::Relaxed);
@@ -1828,9 +1857,7 @@ impl Deleter<'_> {
         if !subs.is_empty() {
             node.pending.fetch_add(subs.len(), Ordering::AcqRel);
             self.outstanding.fetch_add(subs.len(), Ordering::AcqRel);
-            if let Ok(mut q) = self.queue.lock() {
-                q.extend(subs);
-            }
+            lock(&self.queue).extend(subs);
         }
         finish(node);
     }
@@ -1849,6 +1876,14 @@ fn finish(node: Arc<DirNode>) {
         }
         cur = n.parent.clone();
     }
+}
+
+/// Test: thư mục tên này làm sập luồng đang xử lý nó.
+#[cfg(test)]
+const CRASH_DIR: &str = "làm-sập-luồng-dọn";
+fn crash_here(_dir: &str) {
+    #[cfg(test)]
+    assert!(!_dir.ends_with(CRASH_DIR), "thử sập ở {_dir}");
 }
 
 fn is_temp_name(path: &str) -> bool {
@@ -2131,6 +2166,31 @@ mod tests {
         assert!(other.join("other.tmp").is_file());
         drop(recent_locked);
         drop(old_locked);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Một thư mục làm sập luồng dọn và luồng đo: nó còn nguyên và được báo là chưa dọn hết, phần khác vẫn dọn xong, lượt dọn vẫn kết thúc.
+    #[test]
+    fn a_folder_that_crashes_a_worker_is_kept_and_the_run_still_ends() {
+        let root = tmp("sap");
+        for i in 0..8 {
+            for d in ["a", CRASH_DIR] {
+                fs::create_dir_all(root.join(format!("{i}/{d}"))).unwrap();
+                fs::write(root.join(format!("{i}/{d}/x.tmp")), b"12345").unwrap();
+            }
+        }
+        let path = root.to_str().unwrap().to_owned();
+        let cleaner = Cleaner::default();
+        let it = row("x".into(), "temp", "x".into(), String::new(), vec![path], "safe", false, None);
+        *cleaner.plan.lock().unwrap() = Some(Plan { id: 1, created: Instant::now(), scanned: Instant::now(), items: vec![it] });
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || tx.send(cleaner.apply(1, &["x".into()], &HashMap::new(), false, |_| panic!("thử sập khi báo tiến độ"))));
+        let out = rx.recv_timeout(Duration::from_secs(20)).expect("lượt dọn bị treo hoặc sập").unwrap();
+        assert_eq!((out.results[0].removed, out.results[0].skipped), (8, 8));
+        assert!(!out.items[0].pending && out.items[0].error.is_some(), "phần không đo được phải được nói ra");
+        for i in 0..8 {
+            assert!(root.join(format!("{i}/{CRASH_DIR}/x.tmp")).is_file() && !root.join(format!("{i}/a")).exists());
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 

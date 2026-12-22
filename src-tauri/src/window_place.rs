@@ -2,6 +2,7 @@
 // cỡ bình thường được giữ riêng cả khi cửa sổ đang phóng to hay thu nhỏ.
 // - Ghi 1 giây sau lần kéo / đổi cỡ cuối cùng, trên luồng riêng, chỉ khi có thay đổi: tắt máy lúc cửa sổ đang mở cũng không mất.
 // - Đặt lại khi cửa sổ còn ẩn, rồi đưa vào trong vùng làm việc của màn hình đang có (rút màn hình phụ, đổi độ phân giải).
+use crate::core::util::lock;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
@@ -72,9 +73,7 @@ pub fn restore(window: HWND) {
         }
     }
     MAXIMIZE.store(p.max, Ordering::Relaxed);
-    if let Ok(mut s) = SAVED.lock() {
-        *s = Some(p);
-    }
+    *lock(&SAVED) = Some(p);
 }
 
 /// true đúng một lần: lần trước cửa sổ đang phóng to.
@@ -94,7 +93,7 @@ fn fit(r: RECT, work: RECT) -> RECT {
 
 /// Cửa sổ vừa dời hoặc đổi cỡ. Gọi rất dày khi đang kéo nên chỉ ghi lại thời điểm.
 pub fn changed() {
-    let Ok(mut c) = CHANGED.lock() else { return };
+    let mut c = lock(&CHANGED);
     if c.replace(Instant::now()).is_some() {
         return;
     }
@@ -102,7 +101,7 @@ pub fn changed() {
     let _ = std::thread::Builder::new().name("window-place".into()).spawn(|| {
         loop {
             std::thread::sleep(QUIET);
-            let Ok(mut c) = CHANGED.lock() else { return };
+            let mut c = lock(&CHANGED);
             if c.is_none_or(|t| t.elapsed() >= QUIET) {
                 *c = None;
                 break;
@@ -120,7 +119,7 @@ fn save() {
     let r = wp.rcNormalPosition;
     let max = wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || wp.flags.contains(WPF_RESTORETOMAXIMIZED);
     let now = Place { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top, max };
-    let Ok(mut saved) = SAVED.lock() else { return };
+    let mut saved = lock(&SAVED);
     if *saved == Some(now) {
         return;
     }

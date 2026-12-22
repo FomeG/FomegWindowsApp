@@ -18,7 +18,7 @@
 //   đầu từ bản ghi của thư mục đó. Tệp có tên đầu tiên nằm NGOÀI thư mục thì vẫn được tính ở (những) tên nằm trong.
 //
 // Đọc thẳng đĩa nên thay đổi trong vài giây gần nhất (NTFS chưa ghi xuống) có thể chưa thấy. Mọi chỗ đọc bản ghi
-// đều kiểm tra biên (bản phát hành dùng panic = abort): bản ghi hỏng thì bỏ qua, không bao giờ làm app thoát.
+// đều kiểm tra biên: bản ghi hỏng thì bỏ qua, không làm hỏng cả lần đọc.
 
 use std::collections::HashMap;
 use std::ffi::c_void;

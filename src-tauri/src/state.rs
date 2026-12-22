@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::core::live::Live;
 use crate::core::track::{matcher, Matcher};
-use crate::core::util::ago;
+use crate::core::util::{ago, lock};
 use crate::core::{ai, Item};
 
 /// 15 phút gần nhất giữ đủ mọi mẫu; cũ hơn gộp mỗi ô 5 s (giữ giá trị cao nhất). sys.svelte.js gộp y như vậy.
@@ -482,22 +482,18 @@ impl AppState {
 
     /// Nhờ monitor chia sẻ mẫu của nó trong vài phút tới (đang có người hỏi trợ lý / MCP).
     pub fn want_live(&self) {
-        if let Ok(mut until) = self.live_until.lock() {
-            *until = Some(Instant::now() + LIVE_KEEP);
-        }
+        *lock(&self.live_until) = Some(Instant::now() + LIVE_KEEP);
     }
 
     /// Ảnh chụp cho phần "tình trạng máy" gửi trợ lý; số cũ (cửa sổ ẩn, tạm dừng) thì nói rõ cũ bao lâu. `names` = kèm tên các mục
     /// khởi động đang bật (trợ lý tự tra được thì không cần: tool `startup_items` cho danh sách mới).
     pub fn context_text(&self, names: bool) -> Option<String> {
-        let (at, mut text) = self.context.lock().ok()?.clone()?;
+        let (at, mut text) = lock(&self.context).clone()?;
         let age = at.elapsed().as_secs();
         if age > 30 {
             text.insert_str(0, &format!("(Số đo cách đây {}, không phải lúc này.)\n", ago(age)));
         }
-        if let Ok(sum) = self.scan_summary.lock() {
-            text.push_str(&sum.text(names));
-        }
+        text.push_str(&lock(&self.scan_summary).text(names));
         Some(text)
     }
 
@@ -507,18 +503,14 @@ impl AppState {
             .chain(b.iter())
             .filter_map(|it| matcher(it).map(|m| Tracked { id: it.id.clone(), m }))
             .collect();
-        if let Ok(mut t) = self.tracked.lock() {
-            *t = v;
-        }
+        *lock(&self.tracked) = v;
         self.reset_ram.store(true, Ordering::SeqCst);
         self.wake();
     }
 
     /// Một mục khởi động / dịch vụ vừa được đọc lại sau thao tác.
     pub fn note_item(&self, it: &Item) {
-        if let Ok(mut s) = self.scan_summary.lock() {
-            s.note(it);
-        }
+        lock(&self.scan_summary).note(it);
         if it.kind == "Service" || it.kind == "Svc" {
             self.update_service(&it.key1, it.pid);
         }
@@ -528,7 +520,8 @@ impl AppState {
     pub fn update_service(&self, name: &str, pid: u32) {
         let n = name.to_lowercase();
         let ids = [format!("Service:{n}|"), format!("Svc:{n}|")];
-        if let Ok(mut t) = self.tracked.lock() {
+        {
+            let mut t = lock(&self.tracked);
             t.retain(|x| !ids.contains(&x.id));
             if pid > 0 {
                 for id in ids {
@@ -549,16 +542,15 @@ impl AppState {
     }
 
     pub fn wake(&self) {
-        if let Ok(w) = self.wake.lock() {
-            if let Some(tx) = w.as_ref() {
-                let _ = tx.try_send(());
-            }
+        let w = lock(&self.wake);
+        if let Some(tx) = w.as_ref() {
+            let _ = tx.try_send(());
         }
     }
 
     /// Lịch sử dạng cột (metrics_history); `since` = chỉ các điểm t > since.
     pub fn history_columns(&self, since: i64) -> MetricsHistory {
-        self.history.lock().map(|h| h.columns(since)).unwrap_or_default()
+        lock(&self.history).columns(since)
     }
 }
 

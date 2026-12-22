@@ -24,7 +24,7 @@ use winreg::enums::{RegType, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KE
 use winreg::{RegKey, RegValue};
 
 use super::secrets;
-use super::util::{self, reg_absent, reg_err};
+use super::util::{self, lock, reg_absent, reg_err};
 use crate::tr;
 
 #[link(name = "kernel32")]
@@ -415,7 +415,7 @@ fn remove_all(dir: &Path, names: &[&str]) -> std::io::Result<()> {
 
 /// Lúc mở app: mã hoá lịch sử do bản cũ ghi. Không được thì thôi, lần ghi sau làm lại.
 pub fn encrypt_old_history() {
-    let _g = WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = lock(&WRITE_LOCK);
     let Ok(dir) = history_dir() else { return };
     if dir.join(OLD_HISTORY).is_file() {
         if let Err(e) = read_history(&dir).map_err(|e| e.to_string()).and_then(|h| write_history(&dir, &h)) {
@@ -426,7 +426,7 @@ pub fn encrypt_old_history() {
 
 /// Xoá lịch sử (và mọi giá trị cũ trong đó). Các thay đổi trước đây không hoàn tác được nữa.
 pub fn clear_history() -> Result<(), String> {
-    let _g = WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = lock(&WRITE_LOCK);
     remove_all(&history_dir()?, &[HISTORY, OLD_HISTORY, "env_history.dat.bad", "env_history.json.bad"]).map_err(|e| tr!("env.err.history", error = e.to_string()))?;
     util::log_line("[Biến môi trường] đã xoá lịch sử hoàn tác");
     Ok(())
@@ -487,7 +487,7 @@ fn write(scope: &str, name: &str, new: Option<&Val>) -> Result<(), String> {
 /// Giữ WRITE_LOCK từ lúc đọc giá trị cũ tới lúc ghi xong. `base` = giá trị giao diện đang giữ (None = chưa có biến);
 /// `make` nhận giá trị đang có, trả giá trị mới.
 fn apply(scope: &str, name: &str, base: Option<&str>, undo_of: Option<u64>, make: impl FnOnce(Option<&Val>) -> Option<Val>) -> Result<Outcome, String> {
-    let _g = WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _g = lock(&WRITE_LOCK);
     let old = read_one(scope, name)?;
     if old.is_none() && scope == "system" && name.eq_ignore_ascii_case("PATH") {
         // Windows luôn có Path hệ thống: "không thấy" nghĩa là đọc hỏng, ghi lúc này sẽ thay cả Path

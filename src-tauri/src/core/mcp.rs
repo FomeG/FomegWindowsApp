@@ -7,6 +7,7 @@
 //
 // Cấu hình Claude Code:  claude mcp add fomeg-windows-app -- "C:\đường\dẫn\fomeg-windows-app-mcp.exe"
 
+use super::util::lock;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -151,7 +152,7 @@ static INSTALL: Mutex<()> = Mutex::new(());
 
 /// Giữ trong lúc giải exe (luồng lúc mở app, nút "Giải nén lại") hoặc hỏi nó có trên máy không: giữa hai lần đổi tên nó vắng mặt.
 pub fn install_lock() -> MutexGuard<'static, ()> {
-    INSTALL.lock().unwrap_or_else(|e| e.into_inner())
+    lock(&INSTALL)
 }
 
 /// Giải exe MCP nhúng trong app ra `installed_path()` nếu chưa có hoặc khác bản (app vừa cập nhật).
@@ -234,7 +235,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 fn reply<W: Write>(output: &Mutex<W>, r: &Value) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(r)?;
     line.push(b'\n');
-    let mut out = output.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = lock(output);
     out.write_all(&line)?;
     out.flush()
 }

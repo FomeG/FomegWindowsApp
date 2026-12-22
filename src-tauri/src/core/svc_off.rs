@@ -31,7 +31,7 @@ pub fn note(name: &str, off: bool) {
 }
 
 fn note_at(p: &Path, name: &str, off: bool) {
-    let _one = WRITING.lock();
+    let _one = util::lock(&WRITING);
     let mut v = read(p);
     let name = name.to_lowercase();
     if if off { v.insert(name) } else { v.remove(&name) } {

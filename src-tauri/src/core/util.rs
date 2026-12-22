@@ -229,14 +229,14 @@ pub(super) fn stamp(path: &str) -> Option<(u64, u64)> {
 
 pub fn cached_publisher(path: &str) -> Option<String> {
     let (m, s) = stamp(path)?;
-    let c = PUB_CACHE.lock().ok()?;
+    let c = lock(&PUB_CACHE);
     let e = c.map.get(&path.to_lowercase())?;
     (e.m == m && e.s == s).then(|| e.c.clone())
 }
 
 /// Các tệp trong cache tự khai là của Microsoft.
 pub fn cached_ms_paths() -> Vec<String> {
-    PUB_CACHE.lock().map(|c| c.map.iter().filter(|(_, e)| is_ms_publisher(&e.c)).map(|(p, _)| p.clone()).collect()).unwrap_or_default()
+    lock(&PUB_CACHE).map.iter().filter(|(_, e)| is_ms_publisher(&e.c)).map(|(p, _)| p.clone()).collect()
 }
 
 /// Đọc CompanyName từ version resource của file (có cache). Trống khi tệp nằm trên mạng (`Item.network` cho biết vì sao).
@@ -249,16 +249,15 @@ pub fn publisher(path: &str) -> String {
     }
     let v = company_name(path);
     if let Some((m, s)) = stamp(path) {
-        if let Ok(mut c) = PUB_CACHE.lock() {
-            c.map.insert(path.to_lowercase(), PubEntry { m, s, c: v.clone() });
-            c.dirty = true;
-        }
+        let mut c = lock(&PUB_CACHE);
+        c.map.insert(path.to_lowercase(), PubEntry { m, s, c: v.clone() });
+        c.dirty = true;
     }
     v
 }
 
 pub fn save_publisher_cache() {
-    let Ok(mut c) = PUB_CACHE.lock() else { return };
+    let mut c = lock(&PUB_CACHE);
     if !c.dirty {
         return;
     }
@@ -430,19 +429,18 @@ pub fn write_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Thư mục log người dùng chọn (Cài đặt → Nhật ký), lưu một dòng trong `<data_dir>\log_dir.txt`.
 /// Đọc một lần rồi giữ trong bộ nhớ; `set_log_dir` cập nhật cả hai. None = mặc định (data_dir).
-static LOG_DIR: std::sync::RwLock<Option<Option<PathBuf>>> = std::sync::RwLock::new(None);
+static LOG_DIR: std::sync::Mutex<Option<Option<PathBuf>>> = std::sync::Mutex::new(None);
 
 fn custom_log_dir() -> Option<PathBuf> {
-    if let Some(v) = LOG_DIR.read().ok().and_then(|g| g.clone()) {
+    let known = lock(&LOG_DIR).clone();
+    if let Some(v) = known {
         return v;
     }
     let v = data_dir()
         .and_then(|d| std::fs::read_to_string(d.join("log_dir.txt")).ok())
         .map(|s| PathBuf::from(s.trim()))
         .and_then(|p| resolve_log_dir(&p).ok());
-    if let Ok(mut g) = LOG_DIR.write() {
-        *g = Some(v.clone());
-    }
+    *lock(&LOG_DIR) = Some(v.clone());
     v
 }
 
@@ -556,9 +554,7 @@ pub fn set_log_dir(dir: Option<&str>) -> Result<(), String> {
             Err(e) => return Err(tr!("app.err.log_dir_reset", err = e.to_string())),
         },
     }
-    if let Ok(mut g) = LOG_DIR.write() {
-        *g = Some(new_dir);
-    }
+    *lock(&LOG_DIR) = Some(new_dir);
     if let (Some(o), Some(n)) = (old, log_path()) {
         if o != n && o.is_file() && !n.exists() && std::fs::copy(&o, &n).is_ok() {
             let _ = std::fs::remove_file(&o);
@@ -783,18 +779,22 @@ pub fn reg_err(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::PermissionDenied { access_denied() } else { e.to_string() }
 }
 
+/// Khoá, kể cả khi một luồng đã sập trong lúc giữ khoá này (poison): việc còn lại của app vẫn chạy tiếp với dữ liệu đang có.
+pub fn lock<T: ?Sized>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Chạy `f` cho từng phần tử trên tối đa `max` luồng, trả kết quả theo đúng thứ tự. Luồng gọi cũng làm: Windows không cấp thêm được
 /// luồng thì việc vẫn xong, chỉ chậm hơn.
 pub fn parallel<T: Sync, R: Send>(items: &[T], max: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    // một phần tử làm `f` sập: phần còn lại không bị kéo theo, nhưng người gọi phải biết vì kết quả thiếu một dòng -> sập ở cuối
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out = std::sync::Mutex::new(Vec::with_capacity(items.len()));
     let work = || loop {
         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some(x) = items.get(i) else { break };
         let r = f(x);
-        if let Ok(mut v) = out.lock() {
-            v.push((i, r));
-        }
+        lock(&out).push((i, r));
     };
     std::thread::scope(|s| {
         for _ in 1..max.min(items.len()) {
