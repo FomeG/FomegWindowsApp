@@ -6,7 +6,9 @@ use std::sync::{LazyLock, Mutex};
 use crate::tr;
 
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{ERROR_INVALID_DRIVE, ERROR_NOT_READY, GENERIC_WRITE};
+use windows::Win32::Foundation::{LocalFree, ERROR_INVALID_DRIVE, ERROR_NOT_READY, GENERIC_WRITE, HLOCAL};
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::{IsValidSid, PSID};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 
@@ -420,6 +422,35 @@ pub fn ellipsis(s: &str, max: usize) -> std::borrow::Cow<'_, str> {
         Some((i, _)) => format!("{}…", &s[..i]).into(),
         None => s.into(),
     }
+}
+
+/// SID dạng chuỗi ("S-1-5-21-…"); None khi SID không hợp lệ.
+fn sid_string(sid: PSID) -> Option<String> {
+    if sid.0.is_null() || !unsafe { IsValidSid(sid) }.as_bool() {
+        return None;
+    }
+    let mut text = PWSTR::null();
+    unsafe { ConvertSidToStringSidW(sid, &mut text) }.ok()?;
+    // Windows cấp chuỗi bằng LocalAlloc
+    let s = unsafe { text.to_string() }.ok();
+    let _ = unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+    s
+}
+
+/// SID chủ sở hữu của một tệp / thư mục; None khi không đọc được.
+pub fn owner_sid(path: &str) -> Option<String> {
+    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    let w: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let (mut sid, mut sd) = (PSID::default(), PSECURITY_DESCRIPTOR::default());
+    let e = unsafe { GetNamedSecurityInfoW(PCWSTR(w.as_ptr()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, Some(&mut sid), None, None, None, &mut sd) };
+    if e.is_err() {
+        return None;
+    }
+    // `sid` trỏ vào bên trong `sd`: đổi ra chữ trước khi trả bộ nhớ
+    let s = sid_string(sid);
+    let _ = unsafe { LocalFree(Some(HLOCAL(sd.0))) };
+    s
 }
 
 /// Thông báo lỗi Windows dễ hiểu bằng tiếng Việt cho các mã hay gặp.

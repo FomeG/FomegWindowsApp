@@ -56,7 +56,7 @@ pub async fn apps_list(force: Option<bool>) -> Result<apps::ListOut, String> {
         }
         let r = apps::list_with(force == Some(true));
         // app có lần trước mà nay mất = đã gỡ (kể cả gỡ ngoài app) -> nhớ để tìm phần còn sót
-        crate::core::leftovers::note_seen(&r.apps);
+        crate::core::leftovers::note_seen(&r);
         r
     })
     .await
@@ -65,13 +65,45 @@ pub async fn apps_list(force: Option<bool>) -> Result<apps::ListOut, String> {
 /// Thư mục cài đặt + các thư mục liên quan của app (đã đo, ≤ ~5 s).
 #[tauri::command]
 pub async fn apps_related(id: String) -> Result<Vec<crate::core::leftovers::Found>, String> {
-    blocking(move || crate::core::leftovers::related(&id)).await?
+    blocking(move || {
+        let r = crate::core::leftovers::related(&id);
+        crate::core::leftovers::remember_shown();
+        r
+    })
+    .await?
 }
 
 /// Phần còn sót của các app đã gỡ + dữ liệu app Store mồ côi + WindowsApps (≤ ~15 s).
 #[tauri::command]
 pub async fn leftovers_scan() -> Result<crate::core::leftovers::ScanOut, String> {
-    blocking(crate::core::leftovers::scan).await
+    blocking(|| {
+        let r = crate::core::leftovers::scan();
+        crate::core::leftovers::remember_shown();
+        r
+    })
+    .await
+}
+
+/// Dọn các thư mục đã chọn (popup gỡ cài đặt, tab "Còn sót lại"): đọc lại danh sách ứng dụng trước, bỏ thư mục mà một app
+/// đang cài dùng (app vừa được cài lại…), rồi xoá như `du_delete_paths`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn leftovers_delete(state: St<'_>, items: Vec<crate::core::leftovers::Pick>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
+    let scan = state.du.lock().ok().and_then(|g| g.clone());
+    blocking(move || {
+        let (mut out, mut todo) = (Vec::new(), Vec::new());
+        for (p, no) in items.iter().zip(crate::core::leftovers::recheck(&items)) {
+            match no {
+                Some(e) => {
+                    util::log_line(&format!("[Còn sót] Không xoá {}: {e}", p.path));
+                    out.push(DuDeleted { path: p.path.clone(), ok: false, error: Some(e), inexact: false });
+                }
+                None => todo.push(p.path.clone()),
+            }
+        }
+        out.extend(delete_paths(scan.as_deref(), todo, permanent));
+        out
+    })
+    .await
 }
 
 /// Gỡ gói chỉ còn ở tài khoản khác (cho mọi tài khoản). Trả [{ name, ok, error }].
@@ -1018,56 +1050,58 @@ pub struct DuDeleted {
 }
 
 /// Xoá nhiều mục người dùng đã chọn (vào Thùng rác hoặc vĩnh viễn), trả kết quả từng mục và bỏ các mục
-/// đã xoá khỏi cây quét hiện tại. Một lần SHFileOperation cho cả nhóm; lỗi thì thử lại từng mục để biết mục nào hỏng.
+/// đã xoá khỏi cây quét hiện tại.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_delete_paths(state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
     let scan = state.du.lock().ok().and_then(|g| g.clone());
-    blocking(move || {
-        let mut out = Vec::with_capacity(paths.len());
-        // (đường dẫn, kích thước thật lấy TRƯỚC khi xoá) của các mục được phép xoá
-        let mut todo: Vec<(String, Option<du::EntryInfo>)> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for raw in paths.into_iter().take(200) {
-            let Some(path) = du::normalize_abs(&raw) else {
-                out.push(DuDeleted { path: raw, ok: false, error: Some(tr!("du.err.not_absolute")), inexact: false });
-                continue;
-            };
-            if let Some(e) = block_reason(&path) {
-                out.push(DuDeleted { path, ok: false, error: Some(e), inexact: false });
-                continue;
-            }
-            if !seen.insert(path.to_lowercase()) {
-                continue; // trùng: chỉ xoá / trừ một lần
-            }
-            match du::entry_info(&path) {
-                Some(i) => todo.push((path, Some(i))),
-                None => out.push(DuDeleted { path, ok: false, error: Some(tr!("du.err.gone")), inexact: false }),
+    blocking(move || delete_paths(scan.as_deref(), paths, permanent)).await
+}
+
+/// Một lần SHFileOperation cho cả nhóm; lỗi thì thử lại từng mục để biết mục nào hỏng.
+fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) -> Vec<DuDeleted> {
+    let mut out = Vec::with_capacity(paths.len());
+    // (đường dẫn, kích thước thật lấy TRƯỚC khi xoá) của các mục được phép xoá
+    let mut todo: Vec<(String, Option<du::EntryInfo>)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in paths.into_iter().take(200) {
+        let Some(path) = du::normalize_abs(&raw) else {
+            out.push(DuDeleted { path: raw, ok: false, error: Some(tr!("du.err.not_absolute")), inexact: false });
+            continue;
+        };
+        if let Some(e) = block_reason(&path) {
+            out.push(DuDeleted { path, ok: false, error: Some(e), inexact: false });
+            continue;
+        }
+        if !seen.insert(path.to_lowercase()) {
+            continue; // trùng: chỉ xoá / trừ một lần
+        }
+        match du::entry_info(&path) {
+            Some(i) => todo.push((path, Some(i))),
+            None => out.push(DuDeleted { path, ok: false, error: Some(tr!("du.err.gone")), inexact: false }),
+        }
+    }
+    let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
+    let batch = shell::delete(&all, permanent);
+    for (path, _) in &todo {
+        let mut error = None;
+        if shell::exists(path) && batch.is_err() {
+            // thử lại riêng mục này để lấy lỗi cụ thể (có thể xoá thêm được một phần)
+            if let Err(e) = shell::delete(std::slice::from_ref(path), permanent) {
+                error = Some(e);
             }
         }
-        let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
-        let batch = shell::delete(&all, permanent);
-        for (path, _) in &todo {
-            let mut error = None;
-            if shell::exists(path) && batch.is_err() {
-                // thử lại riêng mục này để lấy lỗi cụ thể (có thể xoá thêm được một phần)
-                if let Err(e) = shell::delete(std::slice::from_ref(path), permanent) {
-                    error = Some(e);
-                }
-            }
-            let ok = !shell::exists(path);
-            if !ok && error.is_none() {
-                error = Some(batch.as_ref().err().cloned().unwrap_or_else(|| tr!("du.err.not_deleted")));
-            }
-            out.push(DuDeleted { path: path.clone(), ok, error, inexact: false });
+        let ok = !shell::exists(path);
+        if !ok && error.is_none() {
+            error = Some(batch.as_ref().err().cloned().unwrap_or_else(|| tr!("du.err.not_deleted")));
         }
-        // cây quét: chỉ nhánh bị ảnh hưởng (mất hẳn -> trừ đúng số liệu; còn một phần -> đo lại riêng nhánh đó)
-        let inexact = du_sync_deleted(scan.as_deref(), &todo);
-        for d in out.iter_mut().filter(|d| inexact.iter().any(|p| p.eq_ignore_ascii_case(&d.path))) {
-            d.inexact = true;
-        }
-        out
-    })
-    .await
+        out.push(DuDeleted { path: path.clone(), ok, error, inexact: false });
+    }
+    // cây quét: chỉ nhánh bị ảnh hưởng (mất hẳn -> trừ đúng số liệu; còn một phần -> đo lại riêng nhánh đó)
+    let inexact = du_sync_deleted(scan, &todo);
+    for d in out.iter_mut().filter(|d| inexact.iter().any(|p| p.eq_ignore_ascii_case(&d.path))) {
+        d.inexact = true;
+    }
+    out
 }
 
 #[tauri::command(rename_all = "snake_case")]

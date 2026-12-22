@@ -334,14 +334,28 @@ Related folders and leftovers (`core/leftovers.rs`):
 
 ```
 apps_related({ id }) -> [Found]           // install folder first, then related folders, measured (≤ 5 s)
-leftovers_scan() -> { items: [Found], took_ms, removed_known, windowsapps_error: string|null }
+leftovers_scan() -> { items: [Found], took_ms, removed_known, windowsapps_error: string|null,
+                      incomplete /* part of the Uninstall registry could not be read: nothing is pre-checked */ }
 Found = { path, package: string|null, kind: 'folder'|'package'|'info', area, owner, reason, sure /* pre-check */,
           shared: string|null /* another installed app also matches */, bytes, files, newest, partial }
+leftovers_delete({ items: [{ path, owner, shared }], permanent }) -> [{ path, ok, error?, inexact? }]   // like du_delete_paths
 leftovers_remove_packages({ names }) -> [{ name, ok, error }]   // only packages NOT installed for this user; removed for all users
 leftovers_forget({ name }) -> ()          // drop a removed app from the history
 ```
 
-Folders are deleted with `du_delete_paths(paths, false)` (Recycle Bin). Uninstalling from the Apps page opens the shared
+An install folder declared in the registry (or guessed) that is a shared folder (drive roots, anything in `%SystemRoot%`,
+AppData / Programs / profile roots, Program Files / ProgramData / Users on any drive, Local / Roaming / LocalLow, OneDrive, Temp /
+Installer / Package Cache / Common Files, or names such as Documents, Desktop, Downloads, AppData; judged on both the spelling and
+the real path, so `/`, `.`/`..` and 8.3 names don't slip through) comes as `kind: 'info'` with a reason and can never be ticked
+(`leftovers::install_shared`); `leftovers_scan` never lists such a remembered install folder. An install folder that contains (or
+is) another installed app's install folder is also `kind: 'info'`, with that app in `shared`.
+
+Folders are deleted with `leftovers_delete(items, permanent)`: each item is the row as shown (`owner`, `shared`), `permanent` is
+`false` (Recycle Bin). The backend first re-reads the app list and refuses a folder that an installed app uses now and the row did not
+name (the app was installed again while the popup was open, another app lives inside it), and refuses everything when a part of the
+list that was readable when the rows were shown is not readable now. The rest goes through `du_delete_paths`' code and guard.
+`sure` needs an exact name match inside AppData and no other owner; folders protected by the delete guard or owned by
+TrustedInstaller are `kind: 'info'`. Uninstalling from the Apps page opens the shared
 `ActionReview` popup with kind `go_cai`; checked folders are deleted only after `app_uninstall.removed` is true.
 
 The backend re-reads every entry by `id`; the UI never sends paths or commands to run. AI: the `installed_apps` tool

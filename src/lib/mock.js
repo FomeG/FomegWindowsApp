@@ -832,7 +832,13 @@ export function createMockBackend() {
     { ...found(`${PF}\\WindowsApps\\Microsoft.MinecraftUWP_1.21.4401.0_x64__8wekyb3d8bbwe`, 'WindowsApps', 'Microsoft.MinecraftUWP', 'Chỉ còn cài cho tài khoản khác (hoặc tài khoản đã xoá) – gỡ sẽ gỡ cho mọi tài khoản', 1.1 * GB, { sure: false }), kind: 'package', package: 'Microsoft.MinecraftUWP_1.21.4401.0_x64__8wekyb3d8bbwe' },
     { ...found(`${PF}\\WindowsApps\\Microsoft.GamingApp_2409.1001.6.0_x64__8wekyb3d8bbwe`, 'WindowsApps', 'Microsoft.GamingApp', 'Bản cũ của app đang dùng – Windows tự dọn sau khi app khởi động lại', 180 * MB, { sure: false }), kind: 'info' },
   ];
-  handlers.leftovers_scan = async () => { await sleep(1400); return { items: clone(leftList), took_ms: 1380, removed_known: 4, windowsapps_error: null }; };
+  handlers.leftovers_scan = async () => { await sleep(1400); return { items: clone(leftList), took_ms: 1380, removed_known: 4, windowsapps_error: null, incomplete: false }; };
+  handlers.leftovers_delete = async ({ items, permanent }) => {
+    const res = await handlers.du_delete_paths({ paths: items.map((f) => f.path), permanent });
+    const gone = new Set(res.filter((x) => x.ok).map((x) => x.path.toLowerCase()));
+    leftList = leftList.filter((f) => !gone.has(f.path.toLowerCase()));
+    return res;
+  };
   handlers.leftovers_remove_packages = async ({ names }) => {
     await sleep(800);
     leftList = leftList.filter((f) => !names.includes(f.package));

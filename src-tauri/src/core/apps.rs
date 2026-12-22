@@ -82,6 +82,9 @@ pub struct ListOut {
     pub store_error: Option<String>,
     /// đọc được BAM / Prefetch (có quyền Admin) -> "chưa thấy dùng" đáng tin
     pub usage_full: bool,
+    /// tiền tố id của phần KHÔNG đọc được lần này ("w|m64|", "w|u|<khoá>", "s|"): app vắng mặt ở đó chưa chắc đã gỡ
+    #[serde(skip)]
+    pub unread: Vec<String>,
 }
 
 // ---------------- danh sách (có cache) ----------------
@@ -102,6 +105,7 @@ struct Cached {
     /// tên exe trong thư mục cài của từng app (cùng thứ tự `apps`)
     exes: Vec<Vec<String>>,
     store_error: Option<String>,
+    unread: Vec<String>,
     /// bản usage đã áp (địa chỉ Arc), khác -> tính lại lần dùng cuối
     usage: usize,
 }
@@ -141,11 +145,14 @@ pub fn list_with(force: bool) -> ListOut {
     let mut g = LIST.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = !force && g.as_ref().is_some_and(|c| c.stamp == st && c.at.elapsed() < LIST_TTL);
     if !fresh {
-        let mut apps = win32_apps();
+        let (mut apps, mut unread) = win32_apps();
         let store_error = store_apps(&mut apps).err();
+        if store_error.is_some() {
+            unread.push("s|".into());
+        }
         let exes = exe_lists(&apps);
         GEN.fetch_add(1, Ordering::Relaxed);
-        *g = Some(Cached { stamp: st, at: Instant::now(), apps, exes, store_error, usage: 0 });
+        *g = Some(Cached { stamp: st, at: Instant::now(), apps, exes, store_error, unread, usage: 0 });
     }
     let c = g.as_mut().expect("vừa gán");
     let uid = std::sync::Arc::as_ptr(&u) as usize;
@@ -153,7 +160,7 @@ pub fn list_with(force: bool) -> ListOut {
         apply_usage(&mut c.apps, &c.exes, &u);
         c.usage = uid;
     }
-    ListOut { apps: c.apps.clone(), took_ms: t0.elapsed().as_millis() as u64, store_error: c.store_error.clone(), usage_full: u.full }
+    ListOut { apps: c.apps.clone(), took_ms: t0.elapsed().as_millis() as u64, store_error: c.store_error.clone(), usage_full: u.full, unread: c.unread.clone() }
 }
 
 /// Một app trong danh sách đã nhớ (không đọc lại), nếu có.
@@ -204,6 +211,12 @@ fn open_root(hive: winreg::HKEY, flags: u32) -> Option<RegKey> {
     RegKey::predef(hive).open_subkey_with_flags(UNINSTALL, KEY_READ | flags).ok()
 }
 
+/// Lỗi mở khoá registry có nghĩa là khoá KHÔNG CÒN (không có tệp / đường dẫn, đang chờ xoá); lỗi khác (không đủ quyền,
+/// registry bận…) chỉ là chưa đọc được.
+fn key_gone(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(2 | 3 | 1018))
+}
+
 fn s(k: &RegKey, name: &str) -> String {
     k.get_value::<String, _>(name).map(|v| v.trim().trim_matches('\0').to_owned()).unwrap_or_default()
 }
@@ -229,12 +242,16 @@ fn icon_path(raw: &str) -> String {
     if l.ends_with(".exe") || l.ends_with(".ico") || l.ends_with(".dll") { p } else { String::new() }
 }
 
+/// Đoạn đường dẫn cho biết thư mục KHÔNG phải thư mục riêng của một app (Windows, Temp, bộ đệm cài đặt, Common Files…).
+/// So với đường dẫn chữ thường có thêm `\` ở cuối. Dùng cho thư mục suy ra (`guess_dir`) và thư mục cài đặt khai báo
+/// (`leftovers::install_shared`).
+pub(crate) const NOT_APP_DIR: &[&str] = &["\\windows\\", "\\temp\\", "\\package cache\\", "\\installer\\", "\\installshield installation information\\", "\\common files\\", "\\windowsapps\\"];
+
 /// Thư mục chứa tệp, nếu là thư mục riêng của app (không phải Windows, Temp, bộ đệm cài đặt, gốc Program Files…).
 fn guess_dir(file: &str) -> Option<String> {
     let dir = std::path::Path::new(file).parent()?.to_string_lossy().trim_end_matches('\\').to_owned();
     let l = format!("{}\\", dir.to_lowercase());
-    let bad = ["\\windows\\", "\\temp\\", "\\package cache\\", "\\installer\\", "\\installshield installation information\\", "\\common files\\"];
-    if dir.len() <= 3 || bad.iter().any(|b| l.contains(b)) || !measurable(&dir) || !std::path::Path::new(&dir).is_dir() {
+    if dir.len() <= 3 || NOT_APP_DIR.iter().any(|b| l.contains(b)) || !measurable(&dir) || !std::path::Path::new(&dir).is_dir() {
         return None;
     }
     Some(dir)
@@ -343,12 +360,29 @@ fn read_win32(code: &str, root: &RegKey, key: &str, scope: &'static str, arch: &
     })
 }
 
-fn win32_apps() -> Vec<App> {
-    let mut out = Vec::new();
+/// (danh sách, tiền tố id của phần không đọc được – xem `ListOut::unread`)
+fn win32_apps() -> (Vec<App>, Vec<String>) {
+    let (mut out, mut unread) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
     for (code, hive, flags, scope, arch) in ROOTS {
-        let Some(root) = open_root(hive, flags) else { continue };
-        for key in root.enum_keys().flatten() {
+        let root = match RegKey::predef(hive).open_subkey_with_flags(UNINSTALL, KEY_READ | flags) {
+            Ok(k) => k,
+            Err(e) => {
+                if !key_gone(&e) {
+                    unread.push(format!("w|{code}|"));
+                }
+                continue;
+            }
+        };
+        for key in root.enum_keys() {
+            let Ok(key) = key else {
+                unread.push(format!("w|{code}|"));
+                break;
+            };
+            if root.open_subkey_with_flags(&key, KEY_READ).is_err_and(|e| !key_gone(&e)) {
+                unread.push(format!("w|{code}|{key}"));
+                continue;
+            }
             if let Some(a) = read_win32(code, &root, &key, scope, arch) {
                 // cùng một app ghi ở cả hai view / hai lần: giữ một
                 if seen.insert((a.name.to_lowercase(), a.version.clone(), a.scope)) {
@@ -357,7 +391,7 @@ fn win32_apps() -> Vec<App> {
             }
         }
     }
-    out
+    (out, unread)
 }
 
 /// Đọc lại MỘT app theo id (lúc gỡ: không tin dữ liệu UI gửi lên).
@@ -368,11 +402,15 @@ fn find_win32(id: &str) -> Option<App> {
     read_win32(code, &open_root(hive, flags)?, key, scope, arch)
 }
 
+/// Còn khoá gỡ không. Chỉ "không tìm thấy" mới tính là đã gỡ; không đọc được thì coi là còn.
 fn win32_exists(id: &str) -> bool {
     let mut it = id.splitn(3, '|');
     let (Some("w"), Some(code), Some(key)) = (it.next(), it.next(), it.next()) else { return false };
     let Some((_, hive, flags, ..)) = ROOTS.into_iter().find(|r| r.0 == code) else { return false };
-    open_root(hive, flags).is_some_and(|r| r.open_subkey_with_flags(key, KEY_READ).is_ok())
+    match RegKey::predef(hive).open_subkey_with_flags(UNINSTALL, KEY_READ | flags).and_then(|r| r.open_subkey_with_flags(key, KEY_READ)) {
+        Ok(_) => true,
+        Err(e) => !key_gone(&e),
+    }
 }
 
 // ---------------- app Store (MSIX) ----------------
@@ -502,8 +540,17 @@ pub fn find(id: &str) -> Option<App> {
     }
 }
 
-fn store_exists(full: &str) -> bool {
-    store_package(full).is_some()
+/// Gói còn cài cho tài khoản này không; None = Windows không trả lời được (dịch vụ gói lỗi).
+fn store_exists(full: &str) -> Option<bool> {
+    use windows::core::HSTRING;
+    use windows::Management::Deployment::PackageManager;
+    let r = PackageManager::new().and_then(|pm| pm.FindPackageByUserSecurityIdPackageFullName(&HSTRING::new(), &HSTRING::from(full)));
+    match r {
+        Ok(_) => Some(true),
+        // không có gói = kết quả rỗng, windows-rs trả lỗi với mã S_OK
+        Err(e) if e.code().is_ok() => Some(false),
+        Err(_) => None,
+    }
 }
 
 // ---------------- dung lượng thật ----------------
@@ -678,7 +725,7 @@ pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> 
         let name2 = name.clone();
         std::thread::spawn(move || {
             let error = remove_package(&full).err();
-            let removed = !store_exists(&full);
+            let removed = store_exists(&full).map_or(error.is_none(), |there| !there);
             if let Ok(mut m) = SIZES.lock() {
                 m.clear();
             }
@@ -1073,7 +1120,7 @@ mod tests {
 
     /// Danh sách thật trên máy này (chỉ đọc) + đo vài thư mục.
     #[test]
-    fn real_list() {
+    fn machine_real_list() {
         let r = list();
         println!("{} app, {} ms, lỗi Store: {:?}", r.apps.len(), r.took_ms, r.store_error);
         assert!(!r.apps.is_empty());

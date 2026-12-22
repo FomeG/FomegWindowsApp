@@ -509,6 +509,8 @@ export function foundRow(f) {
     icon: 'folder',
     blocked: f.kind === 'info' ? f.reason : '',
     checked: f.kind !== 'info' && f.sure,
+    owner: f.owner,
+    shared: f.shared,
     size: f.bytes,
     side: `${f.partial ? '≥ ' : ''}${fmtBytes(f.bytes)}${f.newest ? ` · ${t('ai.review.uninstall.modified', { date: fmtMonth(f.newest) })}` : ''}`,
   };
@@ -529,7 +531,7 @@ const uninstall = {
   confirmLabel: (o, n) => (n ? t('ai.review.uninstall.confirm_n', cnt(n)) : t('ai.review.uninstall.confirm')),
   summary: (chosen) => t('ai.review.uninstall.summary', cnt(chosen.length, { size: fmtBytes(chosen.reduce((a, r) => a + (r.size || 0), 0)) })),
   async run(chosen) {
-    await apps.start(goApp, chosen.map((r) => ({ path: r.label, bytes: r.size || 0 })));
+    await apps.start(goApp, chosen.map((r) => ({ path: r.label, owner: r.owner, shared: r.shared, bytes: r.size || 0 })));
     return new Map(chosen.map((r) => [r.key, { ok: true }]));
   },
 };
