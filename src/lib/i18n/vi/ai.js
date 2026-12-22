@@ -202,6 +202,7 @@ export default {
   'ai.review.clean.opt_keep_recent': 'Giữ tệp mới (sửa trong 24 giờ qua)',
   'ai.review.clean.not_in_scan': 'Không có trong lần quét gần nhất',
   'ai.review.clean.empty': 'Đã trống, không có gì để dọn',
+  'ai.review.clean.now_empty': 'đã trống',
   'ai.review.clean.confirm': 'Dọn vĩnh viễn',
 
   // tat_khoi_dong

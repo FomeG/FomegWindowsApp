@@ -79,6 +79,17 @@ export default {
 
   'shell.confirm.title': 'Confirm',
   'shell.confirm.ok': 'OK',
+  'shell.confirm.hidden_one': '{n} of them is hidden by the filter or search.',
+  'shell.confirm.hidden_other': '{n} of them are hidden by the filter or search.',
+  'shell.confirm.hidden_tag': 'hidden',
+  'shell.confirm.more_one': 'and {n} more item',
+  'shell.confirm.more_other': 'and {n} more items',
+  'shell.hidden.n_one': '{n} hidden',
+  'shell.hidden.n_other': '{n} hidden',
+  'shell.hidden.chosen_one': '{n} selected item is hidden',
+  'shell.hidden.chosen_other': '{n} selected items are hidden',
+  'shell.hidden.show': 'Show',
+  'shell.hidden.tip': 'The filter or search hides these items, but they are still selected.',
 
   'shell.bulk.bar': 'Actions for selected items',
   'shell.bulk.selected': 'Selected',

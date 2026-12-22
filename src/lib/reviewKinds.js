@@ -157,8 +157,11 @@ const ports = {
 // ---------------- don_dep: dọn mục của trang Dọn dẹp ----------------
 // Dung lượng dọn được theo ô "giữ tệp mới" của popup (không theo cài đặt chung), cùng công thức với trang Dọn dẹp.
 const freeableFor = (it, keep) => cleanup.freeable(it, keep);
-/** Lần quét dọn dẹp cũ hơn mức này thì quét lại trước khi hiện đề xuất. Không ngắn hơn: quét lại làm mất phần chọn dở ở trang Dọn dẹp. */
+/** Lần quét dọn dẹp cũ hơn mức này thì quét lại trước khi hiện đề xuất. */
 const CLEAN_FRESH_MS = 5 * 60_000;
+/** Mục của hàng theo số liệu mới nhất: mục "đang đo" lúc mở popup đo xong sau đó vài giây. */
+const cleanItem = (r) => cleanup.items.find((it) => it.id === r.key) || r.it;
+const cleanSide = (it, keep) => (it.pending ? t('ai.review.measuring') : it.error && it.id === 'recycle' ? it.error : it.bytes === 0 ? t('ai.review.clean.now_empty') : t('ai.review.size_files', cnt(it.files, { size: fmtBytes(freeableFor(it, keep)) })));
 const clean = {
   // `quick`: mở từ widget "Dọn nhanh" của trang Tổng quan (không phải đề xuất của trợ lý)
   title: (r) => t(r?.quick ? 'dash.clean.popup_title' : 'ai.review.clean.title'),
@@ -168,11 +171,12 @@ const clean = {
   get options() { return [{ id: 'keepRecent', label: t('ai.review.clean.opt_keep_recent'), init: () => cleanup.keepRecent }]; },
   async load(items) {
     // dọn nhanh (`preset`): luôn quét lại (~1 s) để số liệu và danh sách đúng lúc bấm
-    if (cleanup.older(CLEAN_FRESH_MS) || items.some((x) => x.preset)) await cleanup.scan();
+    if (cleanup.error || cleanup.older(CLEAN_FRESH_MS) || items.some((x) => x.preset)) await cleanup.scan();
     const by = new Map(cleanup.items.map((it) => [it.id.toLowerCase(), it]));
     return items.map((x) => {
       const it = by.get(x.key);
-      const blocked = !it ? t('ai.review.clean.not_in_scan') : it.error && !it.paths.length && it.id !== 'recycle' ? it.error : !it.pending && it.bytes === 0 && !it.error ? t('ai.review.clean.empty') : '';
+      // không quét được thì số liệu đang giữ (nếu có) là số cũ: không cho dọn theo nó
+      const blocked = cleanup.error ? cleanup.error : !it ? t('ai.review.clean.not_in_scan') : it.error && !it.paths.length && it.id !== 'recycle' ? it.error : !it.pending && it.bytes === 0 && !it.error ? t('ai.review.clean.empty') : '';
       return {
         key: it?.id ?? x.key,
         label: it?.name ?? x.label,
@@ -188,21 +192,18 @@ const clean = {
         checked: !blocked && (x.preset ? !!it?.default_on : it?.safety !== 'caution'),
         // dung lượng thật sự dọn được (trừ tệp mới khi "giữ tệp mới", tệp khoá lần trước): cùng số với trang Dọn dẹp
         it,
-        size: it ? freeableFor(it, cleanup.keepRecent) : 0,
-        side: !it ? '' : it.pending ? t('ai.review.measuring') : t('ai.review.size_files', cnt(it.files, { size: fmtBytes(freeableFor(it, cleanup.keepRecent)) })),
+        side: it && !blocked ? cleanSide(it, cleanup.keepRecent) : '',
       };
     });
   },
   confirmLabel: (o, n) => t('ai.review.clean.confirm') + (n ? ` (${fmtInt(n)})` : ''),
-  // kích thước hiện theo ô "giữ tệp mới" của popup NGAY (không đóng băng lúc mở popup)
-  view(r, o) {
-    if (!r.it || r.it.pending || r.blocked) return r;
-    const size = freeableFor(r.it, !!o.keepRecent);
-    return { ...r, size, side: t('ai.review.size_files', cnt(r.it.files, { size: fmtBytes(size) })) };
-  },
+  // kích thước hiện theo ô "giữ tệp mới" của popup và số đo NGAY LÚC NÀY (không đóng băng lúc mở popup)
+  view: (r, o) => (r.it && !r.blocked ? { ...r, side: cleanSide(cleanItem(r), !!o.keepRecent) } : r),
   summary(chosen, o) {
-    const size = chosen.reduce((a, r) => a + (clean.view(r, o).size || 0), 0);
-    return t('ai.review.summary_items', cnt(chosen.length, { size: fmtBytes(size) }));
+    const its = chosen.map(cleanItem).filter(Boolean);
+    const size = fmtBytes(its.reduce((n, it) => n + freeableFor(it, !!o.keepRecent), 0));
+    // còn mục đang đo: đây mới là mức tối thiểu
+    return t('ai.review.summary_items', cnt(chosen.length, { size: its.some((it) => it.pending) ? `≥${size}` : size }));
   },
   async run(chosen, o) {
     // đề xuất của trợ lý = dọn CẢ mục như popup hiện, không theo lựa chọn một phần đang có ở trang

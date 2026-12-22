@@ -139,6 +139,7 @@ export default {
   'cleanup.tree.clean': 'Dọn phần đã chọn',
   'cleanup.tree.confirm_title': 'Dọn {name}?',
   'cleanup.tree.confirm_msg_other': 'Xoá vĩnh viễn nội dung bên trong {n} thư mục đã chọn (khoảng {size}); thư mục vẫn được giữ.',
+  'cleanup.tree.confirm_msg_pending_other': 'Xoá vĩnh viễn nội dung bên trong {n} thư mục đã chọn; thư mục vẫn được giữ. Dung lượng vẫn đang được đo.',
   'cleanup.ask.kind': 'Phần "{part}" của {name} [{id}] gồm những gì, dọn có an toàn không? Tự xem các thư mục: {paths}',
   'cleanup.ask.folder': 'Thư mục {path} (của {name}) chứa gì, dọn nội dung bên trong có an toàn không?',
   'cleanup.ask.file': 'Tệp {path} (trong dữ liệu của {name}) là gì, xoá có an toàn không?',

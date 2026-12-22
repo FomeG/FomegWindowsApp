@@ -9,6 +9,7 @@
   import { ai } from './ai.svelte.js';
   import ContextMenu from './ContextMenu.svelte';
   import { store } from './store.svelte.js';
+  import { toasts } from './toasts.svelte.js';
   import * as api from './api.js';
   import { fmtBytes, fmtInt, errText, copyText } from './format.js';
   import { t } from './i18n.svelte.js';
@@ -154,14 +155,25 @@
   }
 
   async function cleanSelected() {
-    if (!sel.size || busy) return;
+    const { id } = item;
+    if (!sel.size || busy || !(await cleanup.fresh())) return;
+    // vừa quét lại thì mục và các thư mục đã chọn có thể khác lúc bấm
+    const it = cleanup.items.find((x) => x.id === id);
+    const ks = it ? [...cleanup.selected(it)] : [];
+    if (!ks.length) return toasts.info(t('cleanup.toast.rescanned'), []);
+    const size = (k) => cleanup.partFreeable(it, k);
+    const n = { count: ks.length, n: fmtInt(ks.length) };
     const ok = await store.confirm({
-      title: t('cleanup.tree.confirm_title', { name: item.name }),
-      message: [t('cleanup.tree.confirm_msg', { count: sel.size, n: fmtInt(sel.size), size: fmtBytes(selBytes) }), t(cleanup.keepRecent ? 'cleanup.confirm.skip_keep' : 'cleanup.confirm.skip')].join(' '),
+      title: t('cleanup.tree.confirm_title', { name: it.name }),
+      message: [
+        it.pending ? t('cleanup.tree.confirm_msg_pending', n) : t('cleanup.tree.confirm_msg', { ...n, size: fmtBytes(ks.reduce((sum, k) => sum + size(k), 0)) }),
+        t(cleanup.keepRecent ? 'cleanup.confirm.skip_keep' : 'cleanup.confirm.skip'),
+      ].join(' '),
+      items: ks.map((k) => ({ label: it.paths[k], side: it.pending ? t('cleanup.cell.measuring') : fmtBytes(size(k)) })),
       okLabel: t('cleanup.confirm.ok'),
       danger: true,
     });
-    if (ok) await cleanup.clean([item.id]);
+    if (ok) await cleanup.clean([id]);
   }
 </script>
 

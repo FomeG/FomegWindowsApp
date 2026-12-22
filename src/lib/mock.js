@@ -1008,6 +1008,8 @@ export function createMockBackend() {
       if (cleanupId !== id) return;
       for (const x of cleanupItems) if (slow.has(x.id)) emit('cleanup_item', { scan: id, item: clone(x) });
     }, 2500);
+    // một mục đo xong ngay trước khi có câu trả lời (backend thật cũng có lúc như vậy)
+    emit('cleanup_item', { scan: id, item: clone(cleanupItems.find((x) => x.id === 'cache:gradle')) });
     return { id, admin: settings.is_admin, system_drive: 'C:', took_ms: 1830, items: full.map((x) => (slow.has(x.id) ? { ...x, bytes: 0, files: 0, recent_bytes: 0, recent_files: 0, newest: 0, pending: true } : clone(x))) };
   };
   handlers.cleanup_apply = async ({ id, items, keepRecent, parts = {} }) => {

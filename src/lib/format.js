@@ -106,6 +106,13 @@ export function errText(e) {
 export const ADMIN_MARK = '\u2063';
 export const needsAdmin = (text) => typeof text === 'string' && text.includes(ADMIN_MARK);
 
+/** Mã những mục đã chọn mà bảng không hiện (bộ lọc, ô tìm). `id`: mục -> mã, như mã của hàng trong bảng. */
+export function hiddenOf(chosen, rows, id = (x) => x.id) {
+  if (!chosen.length) return new Set();
+  const shown = new Set(rows.map((r) => r.id));
+  return new Set(chosen.map(id).filter((k) => !shown.has(k)));
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);

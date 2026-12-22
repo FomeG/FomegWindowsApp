@@ -92,6 +92,11 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Quét được ổ mạng ngay từ thẻ của nó.** Bấm vào ổ mạng ở trang Ổ cứng để quét, kể cả khi app chạy quyền Admin; ổ không trả lời thì có nút "Huỷ".
 - **Thư mục chứa tệp dùng chung không còn trông như trống.** Khi quét cả ổ, thư mục như `Windows\Fonts` có nhãn "dùng chung tệp" ghi số tệp và dung lượng đã tính ở thư mục khác.
 - **Không xoá nhầm mục nằm cạnh khi tên có dấu chấm hoặc khoảng trắng ở cuối.** Windows hiểu tên như vậy thành một mục khác, nên trang Ổ cứng vẫn hiện và đo mục đó nhưng không xoá, và nói rõ lý do.
+- **Hộp xác nhận kể tên những gì sẽ bị tác động.** Dọn dẹp, Còn sót lại, Dịch vụ và Khởi động liệt kê các mục đã chọn kèm dung lượng, và ghi rõ mục nào đang bị bộ lọc hoặc ô tìm ẩn. Dòng đếm của trang Dọn dẹp và tab Còn sót lại có nút "Hiện" để xem chúng.
+- **Dọn được cả khi kết quả quét đã cũ.** Để trang Dọn dẹp mở quá lâu rồi bấm Dọn, app quét lại trước rồi mới hỏi, thay vì hỏi xong mới báo lỗi; các thư mục bạn đã chọn lẻ vẫn được giữ.
+- **Mục dọn dẹp không còn kẹt ở "đang đo…".** Trang Dọn dẹp và popup dọn dẹp nhận số liệu ngay khi đo xong; tổng còn thiếu thì ghi dấu "≥".
+- **Thư mục tạm đã chuyển đi nơi khác được dọn.** Nếu biến `TEMP` của bạn trỏ tới chỗ như `D:\Temp`, trang Dọn dẹp tính cả thư mục đó. Thư mục là liên kết thì hiện lý do không dọn được ngay từ đầu.
+- **Sắp xếp theo Nhóm ở trang Dọn dẹp xếp đúng từng nhóm.** Các mục Lập trình và Khác trước đây nằm lẫn vào nhau.
 
 ### Bảo mật
 

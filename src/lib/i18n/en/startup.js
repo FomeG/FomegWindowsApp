@@ -98,8 +98,6 @@ export default {
   'startup.svc.confirm.start_other': 'Start these {n} services?',
   'startup.svc.confirm.stop_one': 'Stop this service? Programs that use it may stop working.',
   'startup.svc.confirm.stop_other': 'Stop these {n} services? Programs that use them may stop working.',
-  'startup.svc.confirm.more_one': 'and {n} more service',
-  'startup.svc.confirm.more_other': 'and {n} more services',
   'startup.svc.confirm.was_off_one': '{n} of them is disabled today and will be turned on again.',
   'startup.svc.confirm.was_off_other': '{n} of them are disabled today and will be turned on again.',
   'startup.confirm.disable_title': 'Disable startup items',
@@ -108,8 +106,6 @@ export default {
   'startup.confirm.restore_title': 'Enable an entry of the whole PC',
   'startup.confirm.restore': 'An older version of the app stored this entry where other programs can change it. Once enabled, the command below runs at sign-in for every account. Only enable it if you recognize the command.',
   'startup.confirm.restore_ok': 'Enable',
-  'startup.confirm.more_one': 'and {n} more item',
-  'startup.confirm.more_other': 'and {n} more items',
   'startup.svc.confirm.disable_one': 'Disable {count} service? A disabled service won\'t run even when an app needs it. If unsure, use "Manual".',
   'startup.svc.confirm.disable_other': 'Disable {count} services? A disabled service won\'t run even when an app needs it. If unsure, use "Manual".',
 

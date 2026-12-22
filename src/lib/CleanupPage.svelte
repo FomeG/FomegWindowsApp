@@ -10,7 +10,7 @@
   import { cleanup, GROUP_LABELS, SAFETY, partsText } from './cleanup.svelte.js';
   import { procs } from './procs.svelte.js';
   import * as api from './api.js';
-  import { collator, fmtBytes, fmtInt, errText } from './format.js';
+  import { collator, fmtBytes, fmtInt, errText, hiddenOf, needsAdmin } from './format.js';
   import { t } from './i18n.svelte.js';
   import { loadPref, savePref } from './prefs.svelte.js';
   import { toasts } from './toasts.svelte.js';
@@ -65,6 +65,7 @@
   const maxBytes = $derived(vis.reduce((max, it) => Math.max(max, cleanup.freeable(it)), 1));
   // tab = nhóm của backend (temp | system | cache = ứng dụng | dev | other), cộng "Tất cả" và "Đã chọn"
   const TABS = ['temp', 'system', 'cache', 'dev', 'other'];
+  const GROUP_ORDER = Object.fromEntries(TABS.map((g, i) => [g, i]));
   const inTab = (it, t) => t === 'all' || (t === 'chosen' ? cleanup.chosen.has(it.id) : it.group === t);
   const counts = $derived({
     all: vis.length,
@@ -80,17 +81,18 @@
     const list = vis.filter((it) => inTab(it, tab) && (!needle || it.name.toLowerCase().includes(needle) || it.id.includes(needle) || it.paths.some((p) => p.toLowerCase().includes(needle))));
     const { key, desc } = sort;
     const dir = desc ? -1 : 1;
-    const GORDER = { temp: 0, system: 1, cache: 2 };
+
     const num = (it) => it.pending ? -1 : key === 'bytes' ? cleanup.freeable(it) : it.files;
     const cmp =
       key === 'bytes' || key === 'files' ? (a, b) => (num(a) - num(b)) * dir || collator.compare(a.name, b.name)
-      : key === 'group' ? (a, b) => (GORDER[a.group] - GORDER[b.group]) * dir || b.bytes - a.bytes
+      : key === 'group' ? (a, b) => (GROUP_ORDER[a.group] - GROUP_ORDER[b.group]) * dir || b.bytes - a.bytes
       : key === 'safety' ? (a, b) => collator.compare(a.safety, b.safety) * dir || b.bytes - a.bytes
       : (a, b) => collator.compare(a.name, b.name) * dir;
     return list.sort(cmp);
   });
   const chosen = $derived(cleanup.chosenItems);
   const chosenSize = $derived(cleanup.chosenSize);
+  const hidden = $derived(hiddenOf(chosen, rows));
   const totalBytes = $derived(vis.reduce((n, it) => n + it.bytes, 0));
   const target = $derived(focusId ? vis.find((it) => it.id === focusId) || null : null);
   const busy = $derived(!!cleanup.phase);
@@ -101,9 +103,11 @@
   }
   const canPick = (it) => !(it.error && !it.paths.length && it.id !== 'recycle');
 
+  const chosenSide = (it) => (it.pending ? t('cleanup.cell.measuring') : it.id === 'recycle' && it.error ? '?' : fmtBytes(cleanup.chosenFreeable(it)));
   async function cleanNow() {
+    if (!chosen.length || busy || !(await cleanup.fresh())) return;
     const list = chosen;
-    if (!list.length || busy) return;
+    if (!list.length) return toasts.info(t('cleanup.toast.rescanned'), []);
     const recycle = list.some((it) => it.id === 'recycle');
     const ok = await store.confirm({
       title: t('cleanup.confirm.title', { count: list.length, n: fmtInt(list.length) }),
@@ -112,6 +116,7 @@
         t(cleanup.keepRecent ? 'cleanup.confirm.skip_keep' : 'cleanup.confirm.skip'),
         recycle ? t('cleanup.confirm.recycle') : '',
       ].filter(Boolean).join(' '),
+      items: list.map((it) => ({ label: it.name, side: chosenSide(it), tag: cleanup.parts.has(it.id) ? t('cleanup.cell.partial') : '', hidden: hidden.has(it.id) })),
       okLabel: t('cleanup.confirm.ok'),
       danger: true,
     });
@@ -203,6 +208,7 @@
 
     <p class="muted small count-line">
       {t('cleanup.count', { count: rows.length, n: rows.length })}
+      {#if hidden.size}· <span title={t('shell.hidden.tip')}>{t('shell.hidden.chosen', { count: hidden.size, n: fmtInt(hidden.size) })}</span> <button type="button" class="link-btn small" onclick={() => { tab = 'chosen'; q = ''; }}>{t('shell.hidden.show')}</button>{/if}
       {#if cleanup.pendingCount}· <span class="spin xs"></span> {t('cleanup.count.pending', { count: cleanup.pendingCount, n: fmtInt(cleanup.pendingCount) })}{/if}
       · {t('cleanup.count.cache_hint')}
       {#if !cleanup.admin}<AdminHint text={t('cleanup.count.admin')} />{/if}
@@ -217,12 +223,12 @@
           {#if cleanup.parts.has(it.id)}<span class="faint small nowrap" title={t('cleanup.cell.partial_tip')}>{t('cleanup.cell.partial')}</span>{/if}
         </span>
       {:else if key === 'group'}
-        <span class="muted ellipsis" title={it.kinds?.length ? partsText(it) : ''}>{it.kinds?.length ? partsText(it) : GROUP_LABELS[it.group]}</span>
+        <span class="muted ellipsis" title={GROUP_LABELS[it.group] + (it.kinds?.length ? `: ${partsText(it)}` : '')}>{t(`cleanup.tabs.${it.group}`)}{#if it.kinds?.length}<span class="faint">{' · '}{partsText(it)}</span>{/if}</span>
       {:else if key === 'bytes'}
         {#if it.pending}
           <span class="faint small"><span class="spin xs"></span> {t('cleanup.cell.measuring')}</span>
         {:else if it.error && !it.paths.length}
-          <span class="faint small ellipsis" title={it.error}>{it.id === 'recycle' ? it.error : t('cleanup.cell.need_admin')}</span>
+          <span class="faint small ellipsis" title={it.error}>{needsAdmin(it.error) ? t('cleanup.cell.need_admin') : it.error}</span>
         {:else}
           {@const bytes = cleanup.freeable(it)}
           <span class="size-cell" title={cleanup.retainedDetails(it).join('\n')}>

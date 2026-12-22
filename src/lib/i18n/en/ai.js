@@ -225,6 +225,7 @@ export default {
   'ai.review.clean.opt_keep_recent': 'Keep recent files (changed in the last 24 hours)',
   'ai.review.clean.not_in_scan': 'Not in the latest scan',
   'ai.review.clean.empty': 'Already empty, nothing to clean',
+  'ai.review.clean.now_empty': 'empty',
   'ai.review.clean.confirm': 'Clean permanently',
 
   // tat_khoi_dong

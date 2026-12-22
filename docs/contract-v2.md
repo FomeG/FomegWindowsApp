@@ -568,7 +568,8 @@ The backend re-reads every entry by `id`; the UI never sends paths or commands t
 | `cleanup_apply` | `{ id, items: string[], keepRecent: bool, parts?: { [itemId]: number[] } }` (`parts`: only these root indexes of `paths` are cleaned; other listed items are cleaned whole; bad indexes are ignored) | `{ results: [{ id, removed, skipped, skipped_bytes, skipped_recent_bytes, kept_recent, bytes, error? }], items: CleanItem[], took_ms }` (`items` = the cleaned items, re-measured) |
 
 Event `cleanup_item` → `{ scan, item: CleanItem }`: an item that was still `pending` when `cleanup_scan` returned has
-finished measuring. Ignore it if `scan` is not the current scan id.
+finished measuring. Ignore it if `scan` is not the current scan id. It can arrive BEFORE the answer of `cleanup_scan`, so the
+store keeps the events of a running scan and applies them once it knows the id.
 
 Event `cleanup_progress` (only while `cleanup_apply` runs, every 250 ms, skipped while the window is hidden; the
 `measure` step is always sent) → `{ stage: 'delete'|'measure', done_files, total_files, freed_bytes, total_bytes, item,
@@ -587,7 +588,12 @@ icon?: string }`.
   name when it could be matched (versions stripped), else the folder-based label.
 - Items that need admin (`windows_temp`, `windows_update`, `delivery_opt`) come back with no `paths` and an `error` when
   the app is not elevated. The UI hides `cache` items under 5 MB once measured.
-- `cleanup_apply` accepts only ids of the LATEST scan (≤ 30 min old) and never paths. It permanently deletes everything
+- A fixed folder that is a link or lies behind one is left out of `paths` when listed, with the reason in `error` (cleaning would
+  refuse it anyway). No `paths` left = the item can't be ticked.
+- `user_temp` also gets the folder the account's `TEMP` / `TMP` variable points to when it was moved: only a folder named Temp or
+  Tmp on a drive of this PC, never a drive root, a protected folder or one that overlaps another fixed location.
+- `cleanup_apply` accepts only ids of the LATEST scan (≤ 30 min old) and never paths. The UI scans again BEFORE asking when the scan is
+  over 25 min old (`cleanup.fresh()`), keeping partial choices by path, and never cleans a plan the user hasn't seen. It permanently deletes everything
   inside each path (the path itself is kept). Files that are open elsewhere, links (junction/symlink, never followed or
   removed), files without access, and (with `keepRecent`) files changed or created in the last 24 h are skipped silently and counted
   in `skipped` / `kept_recent`. `skipped_bytes` = size of the files that could not be deleted (in use, no access; not

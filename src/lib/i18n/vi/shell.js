@@ -89,6 +89,13 @@ export default {
   // ConfirmModal
   'shell.confirm.title': 'Xác nhận',
   'shell.confirm.ok': 'Đồng ý',
+  'shell.confirm.hidden_other': 'Trong đó {n} mục đang bị bộ lọc hoặc ô tìm ẩn.',
+  'shell.confirm.hidden_tag': 'đang ẩn',
+  'shell.confirm.more_other': 'và {n} mục khác',
+  'shell.hidden.n_other': '{n} đang ẩn',
+  'shell.hidden.chosen_other': '{n} mục đã chọn đang bị ẩn',
+  'shell.hidden.show': 'Hiện',
+  'shell.hidden.tip': 'Bộ lọc hoặc ô tìm đang ẩn các mục này, nhưng chúng vẫn được chọn.',
 
   // BulkBar + summarize()
   'shell.bulk.bar': 'Thao tác với mục đã chọn',

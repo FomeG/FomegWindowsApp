@@ -323,17 +323,18 @@ class Store {
     return ids;
   }
 
-  /** Từ 2 dịch vụ trở lên: hỏi trước, kể tên (một lần bấm ô đầu bảng chọn cả vài trăm dịch vụ). */
-  #askServices(list, okLabel, key, note = '') {
-    const SHOW = 8;
-    const rest = list.length - SHOW;
-    const names = list.slice(0, SHOW).map((s) => s.name).join(', ') + (rest > 0 ? ' ' + t('startup.svc.confirm.more', { count: rest, n: rest }) : '');
-    return this.confirm({ title: okLabel, message: [t(key, { count: list.length, n: list.length, mode: okLabel }), names, note].filter(Boolean).join('\n'), okLabel, danger: true });
+  /** Từ 2 dịch vụ trở lên: hỏi trước, kể tên (một lần bấm ô đầu bảng chọn cả vài trăm dịch vụ). hidden: Set mã các mục đang bị ẩn. */
+  #askServices(list, okLabel, key, hidden, note = '') {
+    return this.confirm({ title: okLabel, message: [t(key, { count: list.length, n: list.length, mode: okLabel }), note].filter(Boolean).join('\n'), items: this.#askItems(list, hidden), okLabel, danger: true });
+  }
+  #askItems(list, hidden) {
+    return list.map((s) => ({ label: s.name, side: s.key1 !== s.name ? s.key1 : '', hidden: hidden?.has(s.id) }));
   }
 
   /** svcs: mảng Svc item. mode: auto | delayed | demand | disabled.
-   *  confirmed: nơi gọi đã hỏi rồi. quiet: không báo toast. Trả Map tên dịch vụ -> lỗi | ''. */
-  async setMode(svcs, mode, { confirmed = false, quiet = false } = {}) {
+   *  confirmed: nơi gọi đã hỏi rồi. quiet: không báo toast. hidden: Set mã các mục đang bị bộ lọc ẩn (câu hỏi nêu rõ).
+   *  Trả Map tên dịch vụ -> lỗi | ''. */
+  async setMode(svcs, mode, { confirmed = false, quiet = false, hidden } = {}) {
     const results = new Map(svcs.filter((s) => s.start_type === mode).map((s) => [s.key1, '']));
     let list = svcs.filter((s) => !this.pending.has(s.id) && s.start_type !== mode);
     const errors = [];
@@ -351,11 +352,12 @@ class Store {
     }
     if (list.length > 1 && mode !== 'disabled' && !confirmed) {
       const off = list.filter((s) => s.start_type === 'disabled').length;
-      if (!(await this.#askServices(list, START_LABELS[mode], 'startup.svc.confirm.mode', off ? t('startup.svc.confirm.was_off', { count: off, n: off }) : ''))) return results;
+      if (!(await this.#askServices(list, START_LABELS[mode], 'startup.svc.confirm.mode', hidden, off ? t('startup.svc.confirm.was_off', { count: off, n: off }) : ''))) return results;
     } else if (mode === 'disabled' && !confirmed) {
       const yes = await this.confirm({
         title: t('startup.svc.confirm.title'),
         message: t('startup.svc.confirm.disable', { count: list.length }),
+        items: this.#askItems(list, hidden),
         okLabel: t('startup.svc.disable_hard'),
         danger: true,
       });
@@ -411,8 +413,8 @@ class Store {
     return results;
   }
 
-  /** action: start | stop. quiet: không báo toast. Trả Map tên dịch vụ -> lỗi | ''. */
-  async control(svcs, action, { confirmed = false, quiet = false } = {}) {
+  /** action: start | stop. quiet, hidden: như setMode. Trả Map tên dịch vụ -> lỗi | ''. */
+  async control(svcs, action, { confirmed = false, quiet = false, hidden } = {}) {
     const done = (s) => (action === 'start' ? s.state === 'running' : s.state === 'stopped');
     const results = new Map(svcs.filter(done).map((s) => [s.key1, '']));
     let list = svcs.filter((s) => !this.pending.has(s.id) && !done(s));
@@ -426,7 +428,7 @@ class Store {
       if (errors.length && !quiet) summarize(verb, t('startup.unit.services'), 0, errors);
       return results;
     }
-    if (list.length > 1 && !confirmed && !(await this.#askServices(list, verb, action === 'start' ? 'startup.svc.confirm.start' : 'startup.svc.confirm.stop'))) return results;
+    if (list.length > 1 && !confirmed && !(await this.#askServices(list, verb, action === 'start' ? 'startup.svc.confirm.start' : 'startup.svc.confirm.stop', hidden))) return results;
     const names = list.map((s) => s.key1);
     const ids = this.#svcPendingIds(names);
     this.#begin(ids);
@@ -502,9 +504,10 @@ class Store {
     try { await api.openLog(); } catch (e) { toasts.error(t('startup.err.open_log'), [errText(e)]); }
   }
 
-  /** opts: { title, message, okLabel, danger, checkLabel?, checked?, checkWarn?, checkDanger? }; message / okLabel có thể là
-   *  hàm (checked) -> chữ (đổi ngay khi tích). checked = giá trị đầu của ô; checkWarn = dòng cảnh báo khi tích; checkDanger =
-   *  nhãn đỏ khi tích. Có checkLabel thì trả về { ok, checked }. */
+  /** opts: { title, message, okLabel, danger, items?, checkLabel?, checked?, checkWarn?, checkDanger? }; message / okLabel có thể là
+   *  hàm (checked) -> chữ (đổi ngay khi tích). items = [{ label, side?, tag?, hidden? }]: những mục sẽ bị tác động, hộp thoại kể 6 mục
+   *  đầu (mục `hidden` = đang bị bộ lọc ẩn thì lên trước). checked = giá trị đầu của ô; checkWarn = dòng cảnh báo khi tích;
+   *  checkDanger = nhãn đỏ khi tích. Có checkLabel thì trả về { ok, checked }. */
   confirm(opts) {
     return new Promise((resolve) => {
       this.confirmState = {

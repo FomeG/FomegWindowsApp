@@ -5,7 +5,7 @@
   import { untrack, tick } from 'svelte';
   import { store } from './store.svelte.js';
   import { prefs } from './prefs.svelte.js';
-  import { KIND_LABELS, KIND_ORDER, SCOPE_LABELS, collator, haystack, scopeOf } from './format.js';
+  import { KIND_LABELS, KIND_ORDER, SCOPE_LABELS, collator, haystack, hiddenOf, scopeOf } from './format.js';
   import { InspState } from './inspector.svelte.js';
   import SplitView from './SplitView.svelte';
   import ItemInspector from './ItemInspector.svelte';
@@ -75,10 +75,8 @@
   async function disableSelected() {
     const list = selectedItems.filter((it) => it.on);
     if (list.length > 1) {
-      const SHOW = 8;
-      const rest = list.length - SHOW;
-      const names = list.slice(0, SHOW).map((it) => it.name).join(', ') + (rest > 0 ? ' ' + t('startup.confirm.more', { count: rest, n: rest }) : '');
-      const yes = await store.confirm({ title: t('startup.confirm.disable_title'), message: t('startup.confirm.disable', { count: list.length, n: list.length }) + '\n' + names, okLabel: t('startup.disable'), danger: true });
+      const items = list.map((it) => ({ label: it.name, hidden: hiddenSel.has(it.id) }));
+      const yes = await store.confirm({ title: t('startup.confirm.disable_title'), message: t('startup.confirm.disable', { count: list.length, n: list.length }), items, okLabel: t('startup.disable'), danger: true });
       if (!yes) return;
     }
     store.toggle(list, false);
@@ -104,6 +102,7 @@
   });
 
   const selectedItems = $derived(sel.size ? store.startup.filter((it) => sel.has(it.id)) : []);
+  const hiddenSel = $derived(hiddenOf(selectedItems, rows));
   const target = $derived(sel.size === 1 ? store.startupById.get(sel.values().next().value) || null : null);
 
   function onsort(key) {
@@ -244,7 +243,7 @@
       onopen={() => insp.open()}
     />
 
-    <BulkBar count={sel.size} onclear={() => sel.clear()}>
+    <BulkBar count={sel.size} hidden={hiddenSel.size} onclear={() => sel.clear()}>
       <button type="button" class="btn success" onclick={() => store.toggle(selectedItems, true)}><Icon name="power" size={14} /> {t('startup.enable')}</button>
       <button type="button" class="btn danger" onclick={disableSelected}><Icon name="power" size={14} /> {t('startup.disable')}</button>
     </BulkBar>

@@ -49,6 +49,7 @@ class Cleanup {
   progress = $state.raw(null);
   #hideTimer = 0;
   #run = null; // lần quét đang chạy
+  #early = []; // mục đo xong đến trước khi có câu trả lời của lần quét (chưa biết mã lần quét)
   #touched = new Set();
   #unlisten = null;
 
@@ -146,11 +147,27 @@ class Cleanup {
       this.parts = next;
     }
   }
-  /** Bỏ các lựa chọn một phần (quét lại / vừa dọn: chỉ số thư mục có thể đã đổi). */
-  #dropParts(ids = [...this.parts.keys()]) {
+  /** Bỏ các lựa chọn một phần của các mục vừa dọn. */
+  #dropParts(ids) {
     if (!ids.some((id) => this.parts.has(id))) return;
     const next = new Map(this.parts);
     for (const id of ids) if (next.delete(id)) this.chosen.delete(id);
+    this.parts = next;
+  }
+  /** Quét lại: chỉ số thư mục có thể đã đổi, nên các lựa chọn một phần được chuyển sang danh sách mới theo ĐƯỜNG DẪN. Thư mục không
+   *  còn thì bỏ, thư mục mới xuất hiện thì không tự chọn. */
+  #remapParts(items) {
+    if (!this.parts.size) return;
+    const old = new Map(this.items.map((it) => [it.id, it]));
+    const fresh = new Map(items.map((it) => [it.id, it]));
+    const next = new Map();
+    for (const [id, sel] of this.parts) {
+      const paths = new Set([...sel].map((k) => old.get(id)?.paths[k]?.toLowerCase()));
+      const it = fresh.get(id);
+      const ks = (it?.paths || []).flatMap((p, k) => (paths.has(p.toLowerCase()) ? [k] : []));
+      if (!ks.length) this.chosen.delete(id);
+      else if (ks.length < it.paths.length) next.set(id, new Set(ks));
+    }
     this.parts = next;
   }
   setMany(ids, on) {
@@ -167,6 +184,17 @@ class Cleanup {
     if (!this.scanId && !this.phase && !this.error) this.scan();
   }
 
+  /** Gọi trước khi hỏi "dọn?": lần quét đã cũ thì quét lại để câu hỏi nêu đúng số liệu và backend không từ chối. false = không quét
+   *  được (đã báo). Lựa chọn của người dùng được giữ, nhưng mục đã biến mất thì không: nơi gọi phải đọc lại lựa chọn. */
+  async fresh() {
+    if (this.phase === 'clean') return false;
+    if (!this.older(STALE_MS) && !this.phase) return true;
+    await this.scan();
+    if (!this.error) return true;
+    toasts.error(t('cleanup.toast.failed'), [this.error]);
+    return false;
+  }
+
   /** Quét lại; đang quét thì chờ chung lần đó. Đang dọn thì không quét. */
   scan() {
     if (this.phase === 'scan') return this.#run;
@@ -177,6 +205,7 @@ class Cleanup {
   async #read() {
     this.phase = 'scan';
     this.error = '';
+    this.#early = [];
     try {
       if (!this.#unlisten) this.#unlisten = await api.listen('cleanup_item', (e) => this.#update(e));
       const r = await api.cleanupScan();
@@ -185,7 +214,7 @@ class Cleanup {
       this.systemDrive = r.system_drive;
       this.tookMs = r.took_ms;
       this.scannedAt = Date.now();
-      this.#dropParts();
+      this.#remapParts(r.items);
       this.items = r.items;
       // icon thật của ứng dụng (exe / logo Store), lấy một lần, backend giữ bản nhớ
       procs.wantIcons(r.items.map((it) => it.icon).filter(Boolean));
@@ -195,10 +224,18 @@ class Cleanup {
       this.error = errText(e);
     } finally {
       this.phase = '';
+      const early = this.#early;
+      this.#early = [];
+      for (const e of early) this.#update(e);
     }
   }
 
-  #update({ scan, item }) {
+  #update(e) {
+    if (this.phase === 'scan') {
+      this.#early.push(e);
+      return;
+    }
+    const { scan, item } = e;
     if (scan !== this.scanId) return;
     const i = this.items.findIndex((x) => x.id === item.id);
     if (i < 0 || !this.items[i].pending) return;
@@ -223,9 +260,8 @@ class Cleanup {
     if (this.phase || !ids.length) return new Map();
     if (this.older(STALE_MS)) {
       // backend không nhận lần quét cũ quá 30 phút: quét lại và để người dùng xem số mới, không tự xoá theo số cũ
-      await this.scan();
+      if (await this.fresh()) toasts.info(t('cleanup.toast.rescanned'), []);
       const error = this.error || t('cleanup.toast.rescanned');
-      toasts.info(t('cleanup.toast.rescanned'), []);
       return new Map(ids.map((id) => [id, { id, error }]));
     }
     this.phase = 'clean';

@@ -5,7 +5,7 @@
   import { store } from './store.svelte.js';
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
-  import { collator, haystack, errText, START_ORDER, STATE_ORDER, START_LABELS, STATE_LABELS, CRITICAL } from './format.js';
+  import { collator, haystack, hiddenOf, errText, START_ORDER, STATE_ORDER, START_LABELS, STATE_LABELS, CRITICAL } from './format.js';
   import { t } from './i18n.svelte.js';
   import { InspState } from './inspector.svelte.js';
   import SplitView from './SplitView.svelte';
@@ -92,6 +92,7 @@
   });
 
   const selectedSvcs = $derived(sel.size ? store.services.filter((s) => sel.has(s.id)) : []);
+  const hidden = $derived(hiddenOf(selectedSvcs, rows));
   const target = $derived(sel.size === 1 ? store.servicesById.get(sel.values().next().value) || null : null);
 
   function onsort(key) {
@@ -203,13 +204,13 @@
       onopen={() => insp.open()}
     />
 
-    <BulkBar count={sel.size} onclear={() => sel.clear()}>
-      <button type="button" class="btn success" onclick={() => store.setMode(selectedSvcs, 'auto')}>{START_LABELS.auto}</button>
-      <button type="button" class="btn" onclick={() => store.setMode(selectedSvcs, 'demand')}>{START_LABELS.demand}</button>
-      <button type="button" class="btn danger" onclick={() => store.setMode(selectedSvcs, 'disabled')}>{t('startup.svc.disable_hard')}</button>
+    <BulkBar count={sel.size} hidden={hidden.size} onclear={() => sel.clear()}>
+      <button type="button" class="btn success" onclick={() => store.setMode(selectedSvcs, 'auto', { hidden })}>{START_LABELS.auto}</button>
+      <button type="button" class="btn" onclick={() => store.setMode(selectedSvcs, 'demand', { hidden })}>{START_LABELS.demand}</button>
+      <button type="button" class="btn danger" onclick={() => store.setMode(selectedSvcs, 'disabled', { hidden })}>{t('startup.svc.disable_hard')}</button>
       <span class="sep"></span>
-      <button type="button" class="btn" onclick={() => store.control(selectedSvcs, 'start')}><Icon name="play" size={13} /> {t('startup.svc.start')}</button>
-      <button type="button" class="btn" onclick={() => store.control(selectedSvcs, 'stop')}><Icon name="stop" size={13} /> {t('startup.svc.stop')}</button>
+      <button type="button" class="btn" onclick={() => store.control(selectedSvcs, 'start', { hidden })}><Icon name="play" size={13} /> {t('startup.svc.start')}</button>
+      <button type="button" class="btn" onclick={() => store.control(selectedSvcs, 'stop', { hidden })}><Icon name="stop" size={13} /> {t('startup.svc.stop')}</button>
     </BulkBar>
   {/snippet}
 

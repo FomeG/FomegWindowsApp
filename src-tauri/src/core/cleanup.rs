@@ -361,7 +361,7 @@ const GENERIC: &[&str] = &["user data", "default", "profiles", "local", "roaming
 #[derive(Clone, Serialize)]
 pub struct ItemOut {
     pub id: String,
-    /// temp | system | cache
+    /// temp | system | cache | dev | other
     pub group: &'static str,
     pub name: String,
     pub note: String,
@@ -774,8 +774,9 @@ fn is_cache(parents: &[String], name: &str) -> bool {
 /// Bước 1: danh sách mục (chưa có kích thước). Tìm cache theo tên thư mục, có hạn giờ `DISCOVER_MS`.
 fn discover(f: &Folders, admin: bool) -> Vec<ItemOut> {
     let until = Instant::now() + Duration::from_millis(DISCOVER_MS);
+    let moved = moved_temp(f);
     // vị trí đã có mục riêng (và chương trình đã cài) -> không tìm cache trong đó
-    let mut skip: HashSet<String> = FIXED.iter().flat_map(|x| x.roots.iter().filter_map(|&(b, r)| f.join(b, r))).map(|s| s.to_lowercase()).collect();
+    let mut skip: HashSet<String> = FIXED.iter().flat_map(|x| x.roots.iter().filter_map(|&(b, r)| f.join(b, r))).chain(moved.clone()).map(|s| s.to_lowercase()).collect();
     for (b, r) in [(Base::Local, "Programs"), (Base::Local, "Microsoft\\WindowsApps"), (Base::Local, "Packages")] {
         if let Some(p) = f.join(b, r) {
             skip.insert(p.to_lowercase());
@@ -834,15 +835,7 @@ fn discover(f: &Folders, admin: bool) -> Vec<ItemOut> {
     });
     let matcher = super::leftovers::AppMatcher::new(&installed);
 
-    let mut items: Vec<ItemOut> = FIXED
-        .iter()
-        .map(|d| {
-            let need_admin = d.admin && !admin;
-            let paths = if need_admin { Vec::new() } else { d.roots.iter().filter_map(|&(b, r)| f.join(b, r)).collect() };
-            let error = need_admin.then(|| tr!("cleanup.err.need_admin"));
-            row(d.id.into(), d.group, tr!(d.name), tr!(d.note), paths, d.safety, d.on, error)
-        })
-        .collect();
+    let mut items: Vec<ItemOut> = FIXED.iter().map(|d| fixed_row(d, f, admin, &moved)).collect();
     let (rb, err) = query_recycle();
     let mut recycle = row(RECYCLE_ID.into(), "system", tr!("cleanup.recycle.name"), tr!("cleanup.recycle.note"), Vec::new(), "caution", false, err);
     recycle.bytes = rb.bytes;
@@ -969,6 +962,54 @@ fn discover(f: &Folders, admin: bool) -> Vec<ItemOut> {
     caches.sort_by_cached_key(|c| c.name.to_lowercase());
     items.extend(caches);
     items
+}
+
+/// Mục của một vị trí cố định. Thư mục mà lúc dọn sẽ bị từ chối (là liên kết hoặc nằm sau liên kết) thì bỏ ngay ở đây kèm lý do:
+/// đo và chọn sẵn nó chỉ để lần nào bấm Dọn cũng báo lỗi. Không còn thư mục nào thì giao diện không cho chọn mục.
+fn fixed_row(d: &Fixed, f: &Folders, admin: bool, moved_temp: &[String]) -> ItemOut {
+    if d.admin && !admin {
+        return row(d.id.into(), d.group, tr!(d.name), tr!(d.note), Vec::new(), d.safety, d.on, Some(tr!("cleanup.err.need_admin")));
+    }
+    let mut paths: Vec<String> = d.roots.iter().filter_map(|&(b, r)| f.join(b, r)).collect();
+    if d.id == "user_temp" {
+        paths.extend_from_slice(moved_temp);
+    }
+    let mut error = None;
+    paths.retain(|p| match open_root(p) {
+        Err(e @ (RootErr::Protected | RootErr::Link | RootErr::ViaLink)) => {
+            error = Some(e.text());
+            false
+        }
+        _ => true, // chưa có, hoặc chưa mở được (thiếu quyền, đang bận): bước đo và bước dọn tự báo
+    });
+    row(d.id.into(), d.group, tr!(d.name), tr!(d.note), paths, d.safety, d.on, error)
+}
+
+/// Thư mục tạm mà người dùng đã chuyển đi nơi khác (biến TEMP / TMP của tài khoản), để dọn cùng mục tệp tạm.
+fn moved_temp(f: &Folders) -> Vec<String> {
+    let Ok(env) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey_with_flags("Environment", winreg::enums::KEY_READ) else { return Vec::new() };
+    let values: Vec<String> = ["TEMP", "TMP"].iter().filter_map(|n| env.get_value::<String, _>(n).ok()).map(|v| super::util::expand_env(&v)).collect();
+    extra_temp(f, &values)
+}
+
+/// Chỉ nhận thư mục chắc chắn là nơi chứa tệp tạm: tên là Temp / Tmp, trên ổ của máy này, không phải gốc ổ hay thư mục hệ thống, và
+/// chưa nằm trong (hay bao trùm) một vị trí đã có.
+fn extra_temp(f: &Folders, values: &[String]) -> Vec<String> {
+    let mut known: Vec<String> = FIXED.iter().flat_map(|x| x.roots.iter().filter_map(|&(b, r)| f.join(b, r))).map(|p| long_path(&p).to_lowercase()).collect();
+    let mut out = Vec::new();
+    for v in values {
+        // loại ổ hỏi trước: chạm vào một ổ mạng mất kết nối có thể treo hàng chục giây
+        let local = |p: &String| p.get(1..3) == Some(":\\") && p.chars().next().is_some_and(|c| super::util::drive_is_network(c) == Some(false));
+        let Some(p) = du::normalize_abs(v).filter(local).map(|p| long_path(&p)) else { continue };
+        let low = p.to_lowercase();
+        let inside = |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|r| r.starts_with('\\'));
+        if !is_temp_name(&p) || du::protected(&p) || known.iter().any(|k| inside(&low, k) || inside(k, &low)) {
+            continue;
+        }
+        known.push(low);
+        out.push(p);
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1665,7 +1706,7 @@ impl Deleter<'_> {
             match open_root(path) {
                 Ok(Some(h)) => work.push(Work::List(Arc::new(DirNode { h, parent: None, pending: AtomicUsize::new(1), remove: false, item: *item }))),
                 Ok(None) => {}
-                Err(e) => errors[*item] = Some(e),
+                Err(e) => errors[*item] = Some(e.text()),
             }
         }
         let d = Deleter {
@@ -1786,27 +1827,51 @@ fn finish(node: Arc<DirNode>) {
     }
 }
 
+fn is_temp_name(path: &str) -> bool {
+    path.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("temp") || n.eq_ignore_ascii_case("tmp"))
+}
+
+/// Vì sao một thư mục gốc không dọn được.
+enum RootErr {
+    Protected,
+    Open,
+    Link,
+    ViaLink,
+}
+
+impl RootErr {
+    fn text(&self) -> String {
+        match self {
+            RootErr::Protected => tr!("cleanup.err.protected"),
+            RootErr::Open => tr!("cleanup.err.open_dir"),
+            RootErr::Link => tr!("cleanup.err.is_link"),
+            RootErr::ViaLink => tr!("cleanup.err.via_link"),
+        }
+    }
+}
+
 /// Mở gốc để dọn: Ok(None) = không tồn tại. Gốc phải là thư mục thật và đường dẫn thật đúng như mong đợi
 /// (không đi qua liên kết nào).
-fn open_root(root: &str) -> Result<Option<Handle>, String> {
+fn open_root(root: &str) -> Result<Option<Handle>, RootErr> {
     let root = root.trim_end_matches('\\');
-    if du::protected(root) || root.len() < 8 {
-        return Err(tr!("cleanup.err.protected"));
+    // đường dẫn quá ngắn là thư mục ngay dưới gốc ổ: chỉ nhận thư mục tạm (`D:\Temp`, xem `extra_temp`)
+    if du::protected(root) || (root.len() < 8 && !is_temp_name(root)) {
+        return Err(RootErr::Protected);
     }
     let Some(h) = open_dir_path(root) else {
         return match unsafe { GetLastError() } {
             ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(None),
-            _ => Err(tr!("cleanup.err.open_dir")),
+            _ => Err(RootErr::Open),
         };
     };
     let a = attrs_of(h.0).unwrap_or(0);
     if a & ATTR_DIRECTORY == 0 || a & ATTR_REPARSE != 0 {
-        return Err(tr!("cleanup.err.is_link"));
+        return Err(RootErr::Link);
     }
     // so với tên đầy đủ: gốc lấy từ TEMP có thể là tên 8.3 (RUNNER~1) dù không đi qua liên kết nào
     let want = long_path(root);
     if !final_path(h.0).is_some_and(|p| p.trim_end_matches('\\').eq_ignore_ascii_case(want.trim_end_matches('\\'))) {
-        return Err(tr!("cleanup.err.via_link"));
+        return Err(RootErr::ViaLink);
     }
     Ok(Some(h))
 }
@@ -2185,6 +2250,55 @@ mod tests {
         assert_eq!(hits.len(), 1, "chỉ App\\logs: {hits:?}");
         assert_eq!(hits[0].2, "log");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Temp là liên kết sang chỗ khác: lúc dọn sẽ bị từ chối, nên không đo, không chọn sẵn mà nói lý do ngay.
+    #[test]
+    fn linked_fixed_folders_are_refused_when_listed() {
+        let dir = tmp("linked");
+        let base = dir.join("Local");
+        let real = dir.join("elsewhere");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&real).unwrap();
+        let f = Folders { local: Some(base.to_string_lossy().into()), local_low: None, roaming: None, profile: None, program_data: None, windows: None };
+        let d = &FIXED[0];
+        assert_eq!(d.id, "user_temp");
+        // chưa có thư mục Temp: mục vẫn hiện, 0 B
+        let it = fixed_row(d, &f, false, &[]);
+        assert!(it.error.is_none() && it.paths.len() == 1);
+        let link = base.join("Temp");
+        let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&real).output().map(|o| o.status.success()).unwrap_or(false);
+        if ok {
+            let it = fixed_row(d, &f, false, &[]);
+            assert!(it.error.is_some() && it.paths.is_empty(), "{:?}", it.paths);
+            fs::remove_dir(&link).unwrap();
+            // cả thư mục mẹ là liên kết (AppData chuyển sang ổ khác)
+            fs::create_dir_all(real.join("Temp")).unwrap();
+            fs::remove_dir(&base).unwrap();
+            assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&base).arg(&real).output().unwrap().status.success());
+            let it = fixed_row(d, &f, false, &[]);
+            assert!(it.error.is_some() && it.paths.is_empty(), "{:?}", it.paths);
+            // thư mục tạm đã chuyển đi vẫn dọn được, kèm lời nhắc về thư mục kia
+            let moved = dir.join("Tmp");
+            fs::create_dir_all(&moved).unwrap();
+            let moved = long_path(&moved.to_string_lossy());
+            let it = fixed_row(d, &f, false, std::slice::from_ref(&moved));
+            assert!(it.error.is_some() && it.paths == [moved]);
+            fs::remove_dir(&base).unwrap();
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn moved_temp_is_accepted_only_when_it_is_a_temp_folder() {
+        let sd = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let f = Folders { local: Some(format!("{sd}\\Users\\A\\AppData\\Local")), local_low: None, roaming: None, profile: None, program_data: None, windows: Some(format!("{sd}\\Windows")) };
+        let get = |v: &[&str]| extra_temp(&f, &v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(get(&[&format!("{sd}\\Temp"), &format!("{sd}/temp/"), &format!("{sd}\\zz-khong-co\\TMP")]), [format!("{sd}\\Temp"), format!("{sd}\\zz-khong-co\\TMP")]);
+        for v in [format!("{sd}\\Users\\A\\AppData\\Local\\Temp"), format!("{sd}\\Users\\A\\AppData\\Local\\Temp\\temp"), format!("{sd}\\Windows\\Temp"), format!("{sd}\\"), format!("{sd}\\Data"), r"\\may\chung\Temp".into(), "Temp".into(), String::new()] {
+            assert!(get(&[&v]).is_empty(), "{v}");
+        }
+        assert!(is_temp_name(r"D:\Tmp") && !is_temp_name(r"D:\Temp2"));
     }
 
     /// Quét thật trên máy này (chỉ đọc): in số liệu và thời gian. Tối đa 2 phút cho mọi mục đang đo.

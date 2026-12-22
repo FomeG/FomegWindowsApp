@@ -92,6 +92,11 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Network drives can be scanned from their card.** Click a network drive on the Disk page to scan it, also while the app runs as administrator; if the drive doesn't answer, there is a "Cancel" button.
 - **Folders with shared files no longer look empty.** In a whole-drive scan, folders such as `Windows\Fonts` get a "shares files" label with the number and size of the files counted in another folder.
 - **No more deleting the wrong item when a name ends in a dot or a space.** Windows takes such a name for another item, so the Disk page still shows and measures it but doesn't delete it, and says why.
+- **Confirmations name what they will touch.** Cleanup, Leftovers, Services and Startup list the selected items with their sizes and mark the ones hidden by the filter or search. The count line of the Cleanup page and the Leftovers tab has a "Show" link to reveal them.
+- **Cleaning works when the scan is old.** If the Cleanup page has been open for too long and you click Clean, the app scans again first and then asks, instead of asking and then failing; folders you picked one by one stay picked.
+- **Cleanup items no longer get stuck on "measuring…".** The Cleanup page and the cleanup popup take the numbers as soon as they are ready; a total that is still incomplete is marked with "≥".
+- **A Temp folder you moved is cleaned.** If your `TEMP` variable points to a place such as `D:\Temp`, the Cleanup page includes that folder. A folder that is a link shows from the start why it can't be cleaned.
+- **Sorting the Cleanup page by Group keeps each group together.** Developer and Other items used to be mixed.
 
 ### Security
 

@@ -11,7 +11,7 @@
   import { apps, leftId, isStale, ago, isStoreArea, KIND_LABELS } from './apps.svelte.js';
   import { procs } from './procs.svelte.js';
   import * as api from './api.js';
-  import { collator, fmtBytes, fmtInt, copyText, errText } from './format.js';
+  import { collator, fmtBytes, fmtInt, copyText, errText, hiddenOf } from './format.js';
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
   import { InspState } from './inspector.svelte.js';
   import { toasts } from './toasts.svelte.js';
@@ -114,6 +114,7 @@
   const totalBytes = $derived((apps.sizeV, apps.list.reduce((n, a) => n + Math.max(0, sizeOf(a)), 0)));
   const leftChosen = $derived((apps.left || []).filter((f) => f.kind !== 'info' && apps.leftChosen.has(leftId(f))));
   const leftChosenBytes = $derived(leftChosen.reduce((n, f) => n + f.bytes, 0));
+  const leftHidden = $derived(hiddenOf(leftChosen, leftRows, leftId));
   const leftTotal = $derived((apps.left || []).filter((f) => f.kind !== 'info').reduce((n, f) => n + f.bytes, 0));
   const target = $derived(focusId ? apps.list.find((a) => a.id === focusId) || null : null);
   const leftTarget = $derived(leftFocus ? (apps.left || []).find((f) => leftId(f) === leftFocus) || null : null);
@@ -230,7 +231,7 @@
         {/if}
         {#if isLeft}
           <RefreshButton onclick={() => apps.scanLeft()} busy={apps.leftLoading} disabled={apps.leftBusy} label={t('apps.left.rescan')} busyLabel={t('apps.left.scanning')} info={apps.left ? `${(apps.leftInfo.took_ms / 1000).toFixed(1)} s` : ''} title={t('apps.left.rescan_tip')} />
-          <button type="button" class="btn danger solid" onclick={() => apps.cleanLeft()} disabled={apps.leftBusy || !leftChosen.length} title={prefs.leftoverMode === 'permanent' ? t('apps.left.clean_tip_permanent') : t('apps.left.clean_tip')}>
+          <button type="button" class="btn danger solid" onclick={() => apps.cleanLeft(leftHidden)} disabled={apps.leftBusy || !leftChosen.length} title={prefs.leftoverMode === 'permanent' ? t('apps.left.clean_tip_permanent') : t('apps.left.clean_tip')}>
             <Glyph name="delete" size={12} /> {apps.leftBusy ? t('apps.left.cleaning') : leftChosen.length ? t('apps.left.clean_n', { n: fmtInt(leftChosen.length), count: leftChosen.length }) : t('apps.left.clean')}
           </button>
         {:else}
@@ -252,6 +253,7 @@
     {#if isLeft}
       <p class="muted small count-line">
         {t('apps.left.count', { n: fmtInt(leftRows.length), count: leftRows.length })}
+        {#if leftHidden.size}· <span title={t('shell.hidden.tip')}>{t('shell.hidden.chosen', { count: leftHidden.size, n: fmtInt(leftHidden.size) })}</span> <button type="button" class="link-btn small" onclick={() => (q = '')}>{t('shell.hidden.show')}</button>{/if}
         {#if apps.leftLoading}· <span class="spin xs"></span> {t('apps.left.searching')}{/if}
         {#if apps.left}· {t('apps.left.remembered', { n: fmtInt(apps.leftInfo.removed_known), count: apps.leftInfo.removed_known })}{/if}
         {#if apps.leftInfo.incomplete}· <span class="warn-text" title={t('apps.left.incomplete_tip')}>{t('apps.left.incomplete')}</span>{/if}

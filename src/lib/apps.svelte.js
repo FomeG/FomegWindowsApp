@@ -263,8 +263,8 @@ class Apps {
   }
 
   /** Dọn các mục đã chọn: thư mục -> Thùng rác hoặc xoá vĩnh viễn (ô trong popup xác nhận, giá trị đầu theo Cài đặt),
-   *  gói WindowsApps của tài khoản khác -> gỡ qua Windows. */
-  async cleanLeft() {
+   *  gói WindowsApps của tài khoản khác -> gỡ qua Windows. hidden: Set mã các mục đang bị ô tìm ẩn. */
+  async cleanLeft(hidden) {
     const list = (this.left || []).filter((f) => this.leftChosen.has(leftId(f)) && f.kind !== 'info');
     if (!list.length || this.leftBusy) return;
     const folders = list.filter((f) => f.kind === 'folder');
@@ -279,6 +279,7 @@ class Apps {
         pkgs.length ? t('apps.left.confirm.packages', { n: fmtInt(pkgs.length), count: pkgs.length }) : '',
         t('apps.left.confirm.total', { size: fmtBytes(bytes) }),
       ].filter(Boolean).join(' '),
+      items: list.map((f) => ({ label: f.path, side: fmtBytes(f.bytes), hidden: hidden?.has(leftId(f)) })),
       okLabel: (perm) => (perm ? t('apps.left.clean_permanent') : t('apps.left.clean')),
       danger: true,
       // chỉ thư mục mới có hai cách dọn; gói luôn do Windows gỡ
