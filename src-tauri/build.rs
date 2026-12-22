@@ -1,8 +1,9 @@
 // Bản release nhúng manifest đòi quyền Admin. Bản debug (cargo tauri dev / build --debug)
 // dùng asInvoker để chạy được không cần UAC; đặt FOMEG_NO_ADMIN=1 để build release không đòi Admin.
 //
-// Nhúng MCP: nếu đã có <workspace>/target/release/fomeg-windows-app-mcp.exe (npm run build:mcp, chạy tự động trước `npm run tauri build`)
-// thì bật cfg `embed_mcp` để main.rs nhúng nó vào exe của app.
+// Nhúng MCP: bản release luôn nhúng <workspace>/target/mcp-embed/fomeg-windows-app-mcp.exe (scripts/build-mcp.mjs chép vào đó; tự chạy
+// trước `npm run tauri build`). Chưa có thì tạo tệp rỗng = không nhúng. Không khai rerun-if-changed cho tệp này: rustc tự theo dõi qua
+// include_bytes!, MCP đổi thì chỉ build lại exe của app (theo dõi ở đây thì cả thư viện và mọi test phải biên dịch lại).
 fn main() {
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=app-dev.manifest");
@@ -13,17 +14,15 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(embed_mcp)");
     let release = std::env::var("PROFILE").as_deref() == Ok("release");
     if release {
-        let target = std::env::var_os("CARGO_TARGET_DIR")
-            .map(std::path::PathBuf::from)
-            // workspace ở gốc repo (Cargo.toml cấp trên): target/ nằm cạnh src-tauri/
-            .unwrap_or_else(|| std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("..").join("target"));
-        let mcp = target.join("release").join("fomeg-windows-app-mcp.exe");
-        // luôn theo dõi tệp (kể cả khi chưa có): build:mcp tạo ra nó sau -> build script chạy lại và nhúng
-        println!("cargo:rerun-if-changed={}", mcp.display());
-        if mcp.is_file() {
-            println!("cargo:rustc-cfg=embed_mcp");
-            println!("cargo:rustc-env=FOMEG_MCP_EXE={}", mcp.display());
+        // workspace ở gốc repo: target/ nằm cạnh src-tauri/ (cùng cách tính với scripts/build-mcp.mjs)
+        let root = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
+        let dir = root.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into())).join("mcp-embed");
+        let mcp = dir.join("fomeg-windows-app-mcp.exe");
+        if !mcp.is_file() {
+            std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&mcp, b"")).expect("không tạo được target/mcp-embed");
         }
+        println!("cargo:rustc-cfg=embed_mcp");
+        println!("cargo:rustc-env=FOMEG_MCP_EXE={}", mcp.display());
     }
     let admin = release && std::env::var_os("FOMEG_NO_ADMIN").is_none();
     let manifest = if admin { include_str!("app.manifest") } else { include_str!("app-dev.manifest") };

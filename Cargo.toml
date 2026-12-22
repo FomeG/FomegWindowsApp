@@ -19,3 +19,13 @@ inherits = "release"
 lto = false
 codegen-units = 16
 strip = false
+# test bắt panic (và không phải biên dịch mọi thư viện hai lần: harness của test luôn cần unwind); báo lỗi khi phép tính tràn số
+panic = "unwind"
+overflow-checks = true
+
+# Hằng ngày (tauri dev, npm test): chỉ giữ số dòng cho mã của mình, thư viện không kèm thông tin gỡ lỗi -> link nhanh hơn, target/ nhỏ hơn.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
