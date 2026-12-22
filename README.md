@@ -269,6 +269,7 @@ Mọi thay đổi trên máy đều phải qua một bước xác nhận: hộp 
   - Trang Dọn dẹp chỉ xoá bên trong các thư mục nó đã quét và giữ lại thư mục gốc. Trang chỉ nhận mục từ lần quét mới nhất, không nhận đường dẫn tuỳ ý.
 - **Gỡ ứng dụng:**
   - Thư mục liên quan chỉ được dọn sau khi ứng dụng đã gỡ xong. Mặc định vào Thùng rác; xoá vĩnh viễn chỉ khi ô "Xoá vĩnh viễn" đang được tích lúc bạn xác nhận.
+  - Ngay trước khi dọn, app đọc lại danh sách ứng dụng: thư mục mà một ứng dụng đang cài dùng (kể cả vừa được cài lại) được giữ lại.
   - Thư mục dùng chung với ứng dụng khác không được chọn sẵn. Thư mục cài đặt khai là thư mục chung (AppData, Program Files, Documents…) hoặc có ứng dụng khác cài bên trong không tích được.
   - Thư mục trong WindowsApps chỉ được báo cáo, app không xoá tay.
 - **Biến môi trường:**

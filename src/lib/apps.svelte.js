@@ -42,13 +42,14 @@ class Apps {
   /** thư mục liên quan theo id app: null = đang tìm; relV tăng khi có kết quả */
   related = new Map();
   relV = $state(0);
-  /** thư mục sẽ dọn khi app gỡ xong: id -> { folders: [{ path, bytes }], permanent } (cách dọn chốt lúc bấm xác nhận) */
+  /** thư mục sẽ dọn khi app gỡ xong: id -> { folders: [{ path, owner, shared, bytes }], permanent } (cách dọn chốt lúc bấm xác nhận) */
   #pending = new Map();
   // phần còn sót (tab "Còn sót lại")
   left = $state.raw(null);
   leftLoading = $state(false);
   leftError = $state('');
-  leftInfo = $state.raw({ took_ms: 0, removed_known: 0, windowsapps_error: null });
+  leftInfo = $state.raw({ took_ms: 0, removed_known: 0, windowsapps_error: null, incomplete: false });
+  #leftAt = 0;
   leftChosen = new SvelteSet();
   leftBusy = $state(false);
   #gen = 0;
@@ -196,7 +197,7 @@ class Apps {
    *  thì coi như xong. */
   async #cleanAfter(name, folders, permanent) {
     try {
-      const res = await api.duDeletePaths(folders.map((f) => f.path), permanent);
+      const res = await api.leftoversDelete(folders.map(pick), permanent);
       const gone = (x) => x.ok || GONE.test(x.error || '');
       const fail = res.filter((x) => !gone(x));
       const okPaths = new Set(res.filter(gone).map((x) => x.path.toLowerCase()));
@@ -230,16 +231,29 @@ class Apps {
   }
 
   // ---------- phần còn sót ----------
+  /** Mở tab: lần đầu (hoặc vừa gỡ một app) thì quét; kết quả quá 2 phút thì quét lại ngầm (app có thể vừa được cài lại). */
+  openLeft() {
+    if (!this.left || Date.now() - this.#leftAt > 120_000) this.scanLeft();
+  }
+
   async scanLeft() {
     if (this.leftLoading) return;
     this.leftLoading = true;
     this.leftError = '';
     try {
       const r = await api.leftoversScan();
+      // quét lại: giữ mục người dùng đã tự tích / bỏ tích, miễn mục đó vẫn như lúc trước
+      const mine = new Map((this.left || []).filter((f) => this.leftChosen.has(leftId(f)) !== f.sure).map((f) => [leftId(f), f]));
+      const picked = r.items.filter((f) => {
+        if (f.kind === 'info') return false;
+        const old = mine.get(leftId(f));
+        return old && old.sure === f.sure && old.shared === f.shared ? !f.sure : f.sure;
+      });
       this.left = r.items;
       this.leftInfo = r;
+      this.#leftAt = Date.now();
       this.leftChosen.clear();
-      for (const f of r.items) if (f.sure && f.kind !== 'info') this.leftChosen.add(leftId(f));
+      for (const f of picked) this.leftChosen.add(leftId(f));
     } catch (e) {
       this.leftError = errText(e);
     } finally {
@@ -277,7 +291,7 @@ class Apps {
     const errs = [];
     try {
       if (folders.length) {
-        for (const x of await api.duDeletePaths(folders.map((f) => f.path), permanent)) {
+        for (const x of await api.leftoversDelete(folders.map(pick), permanent)) {
           if (x.ok || GONE.test(x.error || '')) done.add(x.path.toLowerCase());
           else errs.push(`${x.path}: ${x.error}`);
         }
@@ -332,6 +346,9 @@ export function ago(ms, now = Date.now()) {
   if (d < 730) return t('apps.ago.months', { count: Math.floor(d / 30) });
   return t('apps.ago.years', { count: Math.floor(d / 365) });
 }
+
+/** Mục gửi cho backend khi dọn: đúng những gì dòng đó đang hiện. */
+const pick = (f) => ({ path: f.path, owner: f.owner || '', shared: f.shared || null });
 
 /** Khoá một mục còn sót: tên gói (gói WindowsApps) hoặc đường dẫn. */
 export const leftId = (f) => f.package || f.path;

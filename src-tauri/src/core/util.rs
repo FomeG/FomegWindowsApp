@@ -483,6 +483,22 @@ fn sid_string(sid: PSID) -> Option<String> {
     s
 }
 
+/// SID chủ sở hữu của một tệp / thư mục; None khi không đọc được.
+pub fn owner_sid(path: &str) -> Option<String> {
+    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    let w: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let (mut sid, mut sd) = (PSID::default(), PSECURITY_DESCRIPTOR::default());
+    let e = unsafe { GetNamedSecurityInfoW(PCWSTR(w.as_ptr()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, Some(&mut sid), None, None, None, &mut sd) };
+    if e.is_err() {
+        return None;
+    }
+    // `sid` trỏ vào bên trong `sd`: đổi ra chữ trước khi trả bộ nhớ
+    let s = sid_string(sid);
+    let _ = unsafe { LocalFree(Some(HLOCAL(sd.0))) };
+    s
+}
+
 /// SID của tài khoản trong một token đã mở với TOKEN_QUERY (người gọi đóng token).
 fn token_user_sid(token: HANDLE) -> Result<String, String> {
     // bộ đệm căn chỉnh đủ cho TOKEN_USER + SID

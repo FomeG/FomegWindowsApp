@@ -457,9 +457,11 @@ Related folders and leftovers (`core/leftovers.rs`):
 
 ```
 apps_related({ id }) -> [Found]           // install folder first, then related folders, measured (≤ 5 s)
-leftovers_scan() -> { items: [Found], took_ms, removed_known, windowsapps_error: string|null }
+leftovers_scan() -> { items: [Found], took_ms, removed_known, windowsapps_error: string|null,
+                      incomplete /* part of the Uninstall registry could not be read: nothing is pre-checked */ }
 Found = { path, package: string|null, kind: 'folder'|'package'|'info', area, owner, reason, sure /* pre-check */,
           shared: string|null /* another installed app also matches */, bytes, files, newest, partial }
+leftovers_delete({ items: [{ path, owner, shared }], permanent }) -> [{ path, ok, error?, inexact? }]   // like du_delete_paths
 leftovers_remove_packages({ names }) -> [{ name, ok, error }]   // only packages NOT installed for this user; removed for all users
 leftovers_forget({ name }) -> ()          // drop a removed app from the history
 ```
@@ -471,7 +473,12 @@ the real path, so `/`, `.`/`..` and 8.3 names don't slip through) comes as `kind
 (`leftovers::install_shared`); `leftovers_scan` never lists such a remembered install folder. An install folder that contains (or
 is) another installed app's install folder is also `kind: 'info'`, with that app in `shared`.
 
-Folders are deleted with `du_delete_paths(paths, permanent)`, where `permanent` is the user's choice. The UI setting
+Folders are deleted with `leftovers_delete(items, permanent)`: each item is the row as shown (`owner`, `shared`), `permanent` is
+the user's choice. The backend first re-reads the app list and refuses a folder that an installed app uses now and the row did not
+name (the app was installed again while the popup was open, another app lives inside it), and refuses everything when a part of the
+list that was readable when the rows were shown is not readable now. The rest goes through `du_delete_paths`' code and guard.
+`sure` needs an exact name match inside AppData and no other owner; folders protected by the delete guard or owned by
+TrustedInstaller are `kind: 'info'`. The UI setting
 `ui:leftoverMode` (`'recycle'` default → `false`, `'permanent'` → `true`; Settings → Các trang → "Dọn thư mục liên quan sau khi
 gỡ") gives the first value of a per-run checkbox. Uninstalling from the Apps page opens the shared `ActionReview` popup with kind
 `go_cai`. Its option "Xoá vĩnh viễn (không qua Thùng rác)" is shown whenever a folder can be selected (Store apps included) and

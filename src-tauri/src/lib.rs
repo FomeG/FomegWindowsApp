@@ -164,6 +164,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::apps_open,
             commands::apps_related,
             commands::leftovers_scan,
+            commands::leftovers_delete,
             commands::leftovers_remove_packages,
             commands::leftovers_forget,
             commands::cleanup_scan,

@@ -521,6 +521,8 @@ export function foundRow(f) {
     icon: 'folder',
     blocked: f.kind === 'info' ? f.reason : '',
     checked: f.kind !== 'info' && f.sure,
+    owner: f.owner,
+    shared: f.shared,
     size: f.bytes,
     side: `${f.partial ? '≥ ' : ''}${fmtBytes(f.bytes)}${f.newest ? ` · ${t('ai.review.uninstall.modified', { date: fmtMonth(f.newest) })}` : ''}`,
   };
@@ -559,7 +561,7 @@ const uninstall = {
   },
   async run(chosen, o) {
     // cách dọn chốt lúc bấm xác nhận (không đọc lại Cài đặt khi gỡ xong)
-    await apps.start(goApp, chosen.map((r) => ({ path: r.label, bytes: r.size || 0 })), { permanent: !!o.permanent && chosen.length > 0 });
+    await apps.start(goApp, chosen.map((r) => ({ path: r.label, owner: r.owner, shared: r.shared, bytes: r.size || 0 })), { permanent: !!o.permanent && chosen.length > 0 });
     return new Map(chosen.map((r) => [r.key, { ok: true }]));
   },
 };

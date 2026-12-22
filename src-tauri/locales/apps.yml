@@ -84,6 +84,12 @@ leftovers.reason.old_install:
 leftovers.reason.removed_on:
   vi: '%{reason} (đã gỡ %{date})'
   en: '%{reason} (uninstalled %{date})'
+leftovers.reason.changed_after:
+  vi: '%{reason} · có tệp mới ngày %{date}, có thể chương trình khác còn dùng'
+  en: '%{reason} · has files from %{date}, another program may still use it'
+leftovers.reason.protected:
+  vi: 'Thư mục của Windows hoặc dùng chung – không dọn'
+  en: 'Folder of Windows or a shared one – not cleaned'
 leftovers.reason.orphan_store_data:
   vi: 'Dữ liệu của app Store không còn cài cho tài khoản này'
   en: 'Data of a Store app no longer installed for this account'
@@ -102,6 +108,12 @@ leftovers.reason.wa_old_version:
 leftovers.reason.wa_orphan:
   vi: 'Không còn gói nào dùng – tác vụ dọn của Windows sẽ xoá; không nên xoá tay'
   en: 'No package uses it – a Windows cleanup task will delete it; do not delete it by hand'
+leftovers.err.now_used:
+  vi: 'Ứng dụng đang cài %{name} dùng thư mục này nên không xoá.'
+  en: 'The installed app %{name} uses this folder, so it was not deleted.'
+leftovers.err.list_incomplete:
+  vi: 'Không đọc được đủ danh sách ứng dụng nên chưa xoá. Hãy quét lại rồi thử tiếp.'
+  en: 'The app list could not be read completely, so nothing was deleted. Scan again and retry.'
 leftovers.err.package_mine:
   vi: 'Gói này đang cài cho tài khoản của bạn – gỡ ở danh sách ứng dụng.'
   en: 'This package is installed for your account – uninstall it from the app list.'

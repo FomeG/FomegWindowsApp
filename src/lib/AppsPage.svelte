@@ -63,7 +63,11 @@
 
   // mở tab "Còn sót lại" lần đầu (hoặc sau khi vừa gỡ một app) -> quét
   $effect(() => {
-    if (isLeft && apps.left === null && !apps.leftLoading && !apps.leftError) untrack(() => apps.scanLeft());
+    if (isLeft && apps.left === null && !apps.leftLoading && !apps.leftError) untrack(() => apps.openLeft());
+  });
+  // mở lại tab: kết quả đã cũ thì quét lại ngầm
+  $effect(() => {
+    if (isLeft) untrack(() => apps.left && apps.openLeft());
   });
 
   const fmtDay = (ms) => (ms ? new Date(ms).toLocaleDateString(i18n.intl, { day: '2-digit', month: '2-digit', year: 'numeric' }) : '–');
@@ -249,6 +253,7 @@
         {t('apps.left.count', { n: fmtInt(leftRows.length), count: leftRows.length })}
         {#if apps.leftLoading}· <span class="spin xs"></span> {t('apps.left.searching')}{/if}
         {#if apps.left}· {t('apps.left.remembered', { n: fmtInt(apps.leftInfo.removed_known), count: apps.leftInfo.removed_known })}{/if}
+        {#if apps.leftInfo.incomplete}· <span class="warn-text" title={t('apps.left.incomplete_tip')}>{t('apps.left.incomplete')}</span>{/if}
         {#if apps.leftInfo.windowsapps_error}· <span class="warn-text" title={apps.leftInfo.windowsapps_error}>{t('apps.left.windowsapps_error')}</span>{/if}
         <!-- cách dọn thư mục theo Cài đặt → Các trang (mỗi lần dọn vẫn đổi được trong popup xác nhận) -->
         {#if prefs.leftoverMode === 'permanent'}· <span class="warn-text">{t('apps.left.to_permanent')}</span>{:else}· {t('apps.left.to_recycle')}{/if}

@@ -178,6 +178,8 @@ export default {
   'apps.left.remembered_one': 'remembering {n} uninstalled app',
   'apps.left.remembered_other': 'remembering {n} uninstalled apps',
   'apps.left.windowsapps_error': "Can't read WindowsApps (admin rights needed)",
+  'apps.left.incomplete': "The app list couldn't be read completely, so nothing is preselected",
+  'apps.left.incomplete_tip': 'An installed app may still use one of these folders. Click Rescan to read the list again.',
   'apps.left.to_recycle': 'Folders are moved to the Recycle Bin',
   'apps.left.to_permanent': 'Folders are deleted permanently (change in Settings → Pages)',
   'apps.left.prefix.info': 'View only · ',

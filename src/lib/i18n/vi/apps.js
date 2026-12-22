@@ -170,6 +170,8 @@ export default {
   'apps.left.searching': 'đang tìm và đo…',
   'apps.left.remembered': 'nhớ {n} ứng dụng đã gỡ',
   'apps.left.windowsapps_error': 'Không xem được WindowsApps (cần quyền Admin)',
+  'apps.left.incomplete': 'Chưa đọc được đủ danh sách ứng dụng nên không chọn sẵn mục nào',
+  'apps.left.incomplete_tip': 'Có thể một ứng dụng đang cài vẫn dùng một trong các thư mục này. Bấm Quét lại để đọc lại danh sách.',
   'apps.left.to_recycle': 'Thư mục dọn vào Thùng rác',
   'apps.left.to_permanent': 'Thư mục bị xoá vĩnh viễn (đổi ở Cài đặt → Các trang)',
   'apps.left.prefix.info': 'Chỉ xem · ',
