@@ -203,6 +203,67 @@ fn build_menu(hwnd: HWND, path: &str, app_items: &[(&str, &str)], shift: bool) -
 /// Ok(true) = xong hết; Ok(false) = có mục bị huỷ / bỏ qua (Không / Bỏ qua / Huỷ trong hộp thoại của Windows, vd.
 /// "quá lớn cho Thùng rác, xoá vĩnh viễn?", hoặc Windows tự bỏ qua khi có FOF_NOCONFIRMATION); Err = lỗi đã dịch.
 pub fn delete(paths: &[String], permanent: bool) -> Result<bool, String> {
+    if !crate::is_elevated() {
+        return delete_now(paths, permanent);
+    }
+    // quyền Admin xoá được cả ngoài phạm vi của tài khoản: giữ chặt thư mục chứa từng mục cho tới khi xoá xong
+    let held = hold_all(paths)?;
+    let real: Vec<String> = held.iter().map(|h| h.path.clone()).collect();
+    delete_now(&real, permanent)
+}
+
+/// Một mục sắp xoá: đường dẫn thật, và thư mục chứa nó đang được mở mà không chia sẻ quyền xoá. Trong lúc đó không ai đổi tên hay thay được
+/// thư mục ấy (và các thư mục chứa nó), nên đường dẫn vẫn chỉ đúng chỗ người dùng đã xác nhận.
+struct Held {
+    path: String,
+    _parent: std::fs::File,
+}
+
+fn hold_all(paths: &[String]) -> Result<Vec<Held>, String> {
+    let paths: Vec<String> = paths
+        .iter()
+        .map(|p| {
+            let n = super::du::normalize_abs(p).unwrap_or_else(|| p.clone());
+            super::du::long_name(n.strip_prefix(r"\\?\").unwrap_or(&n).trim_end_matches('\\'))
+        })
+        .collect();
+    let lower: Vec<String> = paths.iter().map(|p| p.to_lowercase()).collect();
+    paths
+        .iter()
+        .zip(&lower)
+        // mục nằm trong một mục khác cũng được chọn: mất theo nó, và giữ thư mục chứa nó thì mục kia không xoá được
+        .filter(|(_, l)| !lower.iter().any(|o| l.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with('\\'))))
+        .map(|(p, _)| hold(p).ok_or_else(|| if gone(p) { tr!("shell.err.not_found") } else { tr!("shell.err.admin_link", p = p) }))
+        .collect()
+}
+
+/// None = đường dẫn đi qua một liên kết (junction, symlink, ổ ánh xạ), không biết được đường dẫn thật, hoặc là thư mục được bảo vệ.
+fn hold(path: &str) -> Option<Held> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        GetFinalPathNameByHandleW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS,
+    };
+    let p = Path::new(path);
+    let parent = std::fs::OpenOptions::new()
+        .access_mode((FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES).0)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(p.parent()?)
+        .ok()?;
+    let mut buf = vec![0u16; 32_768];
+    let n = unsafe { GetFinalPathNameByHandleW(HANDLE(parent.as_raw_handle()), &mut buf, GETFINALPATHNAMEBYHANDLE_FLAGS(0)) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let real = String::from_utf16_lossy(&buf[..n]);
+    let real = real.strip_prefix(r"\\?\").unwrap_or(&real).trim_end_matches('\\');
+    let real = format!("{real}\\{}", p.file_name()?.to_string_lossy());
+    (real.to_lowercase() == path.to_lowercase() && !super::du::delete_blocked(&real)).then_some(Held { path: real, _parent: parent })
+}
+
+fn delete_now(paths: &[String], permanent: bool) -> Result<bool, String> {
     if paths.is_empty() {
         return Ok(true);
     }
@@ -496,6 +557,38 @@ verbs: {verbs:?}");
         assert!(delete(std::slice::from_ref(&p), true).unwrap());
         assert!(!exists(&p));
         assert!(delete(std::slice::from_ref(&p), true).is_err(), "xoá đường dẫn không tồn tại phải báo lỗi");
+    }
+
+    /// Phần chỉ chạy ở phiên quyền Admin (`hold_all`), gọi thẳng nên kiểm được ở quyền thường.
+    #[test]
+    fn admin_delete_uses_the_real_path_and_holds_the_parent() {
+        let base = std::env::temp_dir().join(format!("fomeg-shell-hold-{}", std::process::id()));
+        let (real, link) = (base.join("that"), base.join("lien-ket"));
+        std::fs::create_dir_all(real.join("a").join("b")).unwrap();
+        std::fs::write(real.join("a").join("b").join("x.txt"), b"x").unwrap();
+        let s = |p: &Path| super::super::du::long_name(p.to_str().unwrap());
+        let (a, b) = (s(&real.join("a")), s(&real.join("a").join("b")));
+
+        let held = hold_all(&[b.clone(), a.clone()]).unwrap();
+        assert_eq!(held.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), [a.as_str()], "mục con nằm trong mục cha đã chọn");
+        assert!(std::fs::rename(&real, base.join("khac")).is_err(), "đang giữ: không đổi tên được");
+        assert!(delete_now(std::slice::from_ref(&held[0].path), true).unwrap(), "giữ thư mục chứa nó mà vẫn xoá được");
+        assert!(!exists(&a));
+        drop(held);
+
+        std::fs::create_dir_all(real.join("a")).unwrap();
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&real).output().is_ok_and(|o| o.status.success());
+        if made {
+            assert!(hold_all(&[link.join("a").to_str().unwrap().to_owned()]).is_err(), "đi qua liên kết");
+            let l = s(&link);
+            assert_eq!(hold_all(std::slice::from_ref(&l)).unwrap()[0].path, l, "xoá chính liên kết thì được");
+        }
+        assert!(hold_all(&[super::super::util::windir()]).is_err(), "thư mục hệ thống");
+        let slashes = s(&real.join("a")).replace('\\', "/");
+        assert_eq!(hold_all(&[slashes]).unwrap()[0].path, s(&real.join("a")), "cách viết khác của cùng đường dẫn");
+        assert_eq!(hold_all(&[s(&base.join("khong-co").join("x"))]).err(), Some(tr!("shell.err.not_found")));
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

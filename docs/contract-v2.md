@@ -347,6 +347,8 @@ and Package Cache with their contents. A path on the system drive whose real nam
 `DE_OPCANCELLED` (0x75) / `ERROR_CANCELLED` (0x4C7) = aborted, which is not an error; other codes = a translated error. With the
 Recycle Bin, Windows itself asks before permanently deleting an item that is too big for the bin or is on a drive without one.
 Yes deletes it permanently; No / Cancel keeps it. Junctions / symlinks inside a deleted folder are removed as links, never followed.
+In an elevated app the parent folders are held open until Windows is done, and a path that goes through a link or a mapped drive is
+refused with `shell.err.admin_link`.
 
 **Tree sync after delete (`du_delete`, `du_delete_paths`, `du_sync_paths`).** The backend updates the current scan tree itself, right after
 Windows finishes, so the UI only refreshes its view and never rescans. `du_delete` and `du_delete_paths` take each item's size

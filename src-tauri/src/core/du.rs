@@ -1598,15 +1598,20 @@ pub fn delete_warning(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Tên thật của một mục: thư mục cha theo đường dẫn thật (liên kết -> đích, 8.3 -> tên dài) + tên dài của chính nó
-/// (không đi theo liên kết nếu mục đó là liên kết: xoá liên kết là hợp lệ).
-fn real_name(p: &str) -> Option<String> {
+/// Tên dài của từng thành phần (`NGUYEN~1` -> `Nguyen Van A`); không đổi liên kết. Không đọc được thì trả nguyên văn.
+pub(super) fn long_name(p: &str) -> String {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetLongPathNameW;
     let w: Vec<u16> = p.encode_utf16().chain([0]).collect();
     let mut buf = vec![0u16; 32_768];
     let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut buf)) } as usize;
-    let long = if n > 0 && n < buf.len() { String::from_utf16_lossy(&buf[..n]) } else { p.to_owned() };
+    if n > 0 && n < buf.len() { String::from_utf16_lossy(&buf[..n]) } else { p.to_owned() }
+}
+
+/// Tên thật của một mục: thư mục cha theo đường dẫn thật (liên kết -> đích, 8.3 -> tên dài) + tên dài của chính nó
+/// (không đi theo liên kết nếu mục đó là liên kết: xoá liên kết là hợp lệ).
+fn real_name(p: &str) -> Option<String> {
+    let long = long_name(p);
     let path = std::path::Path::new(&long);
     let parent = std::fs::canonicalize(path.parent()?).ok()?;
     let parent = parent.to_string_lossy();

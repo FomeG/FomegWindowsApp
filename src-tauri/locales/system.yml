@@ -24,6 +24,9 @@ shell.err.in_use:
 shell.err.not_found:
   vi: 'Không tìm thấy đường dẫn (có thể đã bị xoá).'
   en: 'Path not found (it may have been deleted).'
+shell.err.admin_link:
+  vi: 'App đang chạy với quyền Quản trị nên không xoá qua liên kết thư mục hay ổ ánh xạ, và không xác nhận được vị trí thật của: %{p}. Hãy xoá từ cửa sổ quyền thường, hoặc mở đúng thư mục thật rồi xoá.'
+  en: 'The app is running as administrator, so it does not delete through folder links or mapped drives, and could not confirm the real location of: %{p}. Delete it from a normal-rights window, or open the real folder and delete it there.'
 shell.err.delete_code:
   vi: 'Windows báo lỗi khi xoá (mã %{code}).'
   en: 'Windows reported an error while deleting (code %{code}).'
