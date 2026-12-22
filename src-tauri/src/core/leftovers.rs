@@ -1335,7 +1335,7 @@ mod rules {
         assert!(h.is_none() && now.len() == 3);
         // gỡ thật
         let (now, h) = update_history(now, vec![], vec![a.clone(), st2.clone()], &[], 7);
-        assert_eq!(names(&h), [py2.name.clone()]);
+        assert_eq!(names(&h), [py2.name.as_str()]);
         assert_eq!(h.as_ref().unwrap()[0].removed_at, 7);
         assert_eq!(now.len(), 2);
         // không đọc được kho Store: app Store vẫn được nhớ, chưa tính là gỡ
