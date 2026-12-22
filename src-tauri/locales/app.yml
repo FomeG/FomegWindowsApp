@@ -33,6 +33,13 @@ app.err.relaunch_admin:
 app.err.no_window:
   vi: 'Không lấy được cửa sổ: %{e}'
   en: 'Could not get the window: %{e}'
+# hộp thoại khi app sập (core/crash.rs)
+app.crash.body:
+  vi: 'App gặp lỗi và phải đóng.'
+  en: 'The app ran into an error and has to close.'
+app.crash.log:
+  vi: 'Chi tiết đã được ghi vào %{path}.'
+  en: 'Details were written to %{path}.'
 app.tray.show:
   vi: 'Mở cửa sổ'
   en: 'Open'

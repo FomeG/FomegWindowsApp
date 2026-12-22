@@ -48,6 +48,8 @@ pub fn run(mcp_exe: &'static [u8]) {
     if !cfg!(debug_assertions) {
         crate::core::autostart::harden_env();
     }
+    // mở cùng Windows và chưa hiện cửa sổ lần nào: sập thì chỉ ghi log
+    crate::core::crash::install(|| tray::launch_state() == (true, false));
     // Bộ gỡ NSIS (hooks.nsh): chỉ xoá tác vụ "Chạy app cùng Windows" của mọi tài khoản rồi thoát (không cửa sổ, không mutex).
     if std::env::args_os().skip(1).any(|a| a == crate::core::autostart::REMOVE_ARG) {
         crate::core::autostart::uninstall_cleanup();
