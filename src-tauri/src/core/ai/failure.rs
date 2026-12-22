@@ -8,6 +8,7 @@ use ureq::http::HeaderMap;
 use ureq::Timeout;
 
 use super::Provider;
+use crate::core::util;
 use crate::tr;
 
 /// Số lần gửi lại tối đa cho một vòng, và thời gian chờ khi máy chủ không nói rõ.
@@ -33,11 +34,30 @@ pub(super) struct Failure {
     pub again: Again,
     /// Nội dung lỗi máy chủ trả về, chữ thường.
     body: String,
+    /// Loại lỗi cho log.txt. Không bao giờ có chữ của máy chủ (nó có thể chép lại câu hỏi), khoá hay câu trả lời.
+    kind: String,
+}
+
+/// Máy chủ đang gọi và thời gian chờ nó im lặng.
+pub(super) struct Site<'a> {
+    pub provider: Provider,
+    pub host: &'a str,
+    pub port: u16,
+    pub silence: Duration,
+}
+
+/// Lỗi kết nối xảy ra lúc nào.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum When {
+    /// Máy chủ tuỳ chỉnh, vòng đầu của câu hỏi: không kết nối được thường là nó chưa chạy, thử lại vô ích.
+    MaybeOff,
+    Sending,
+    Answering,
 }
 
 impl From<String> for Failure {
     fn from(message: String) -> Self {
-        Self { status: None, message, again: Again::No, body: String::new() }
+        Self { status: None, message, again: Again::No, body: String::new(), kind: "câu trả lời hỏng hoặc máy chủ báo lỗi giữa chừng".into() }
     }
 }
 
@@ -47,18 +67,50 @@ impl Failure {
         Self { again: Again::Soon, ..message.into() }
     }
 
-    /// Lỗi kết nối. `may_be_off`: máy chủ tuỳ chỉnh, vòng đầu; không kết nối được thường là nó chưa chạy, thử lại vô ích.
-    pub fn transport(host: &str, error: &ureq::Error, may_be_off: bool) -> Self {
+    /// Lỗi kết nối: mỗi nguyên nhân một câu.
+    pub fn transport(site: &Site<'_>, error: &ureq::Error, when: When) -> Self {
         use io::ErrorKind::{ConnectionRefused, HostUnreachable, NetworkUnreachable, TimedOut};
-        let again = match error {
-            ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => !may_be_off,
-            ureq::Error::Io(e) if matches!(e.kind(), ConnectionRefused | HostUnreachable | NetworkUnreachable | TimedOut) => !may_be_off,
-            ureq::Error::Io(_) => true,
-            // hết giờ chờ dữ liệu (đã đợi rất lâu), TLS, địa chỉ sai…
-            _ => false,
+        use ureq::Error::{ConnectProxyFailed, ConnectionFailed, HostNotFound, InvalidProxyUrl, Io};
+        let host = site.host;
+        // lỗi TLS nằm trong nhiều loại lỗi khác nhau (rustls, hoặc io bọc rustls)
+        let certificate = !matches!(error, ConnectProxyFailed(_)) && format!("{error:?}").to_lowercase().contains("certificate");
+        // chưa kết nối được: gửi lại có ích, trừ khi máy chủ có lẽ chưa chạy
+        let unreached = when != When::MaybeOff;
+        // tên máy không tra được: Windows trả lỗi Winsock 11001–11004, không có ErrorKind riêng
+        let no_host = |e: &io::Error| matches!(e.raw_os_error(), Some(11001..=11004));
+        let (message, again) = match error {
+            _ if certificate => (tr!("ai.err.certificate", host = host), false),
+            HostNotFound => (tr!("ai.err.no_host", host = host), unreached),
+            Io(e) if no_host(e) => (tr!("ai.err.no_host", host = host), unreached),
+            ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) | ConnectionFailed => (tr!("ai.err.network", host = host), unreached),
+            // đã đợi rất lâu: không bắt đợi lần nữa
+            ureq::Error::Timeout(_) => {
+                let secs = site.silence.as_secs();
+                let wait = if secs < 120 { tr!("ai.wait.s", n = secs) } else { tr!("ai.wait.min", n = secs / 60) };
+                (tr!("ai.err.silent", host = host, wait = wait), false)
+            }
+            ConnectProxyFailed(_) | InvalidProxyUrl => (tr!("ai.err.proxy", host = host), false),
+            Io(e) if e.kind() == ConnectionRefused => (tr!("ai.err.refused_connection", host = host, port = site.port), unreached),
+            Io(e) if matches!(e.kind(), HostUnreachable | NetworkUnreachable | TimedOut) => (tr!("ai.err.network", host = host), unreached),
+            Io(_) if when == When::Answering => (tr!("ai.err.lost", host = host), true),
+            Io(_) => (tr!("ai.err.network", host = host), true),
+            _ => (tr!("ai.err.network", host = host), false),
         };
-        let message = tr!("ai.err.network", host = host);
-        if again { Self::temporary(message) } else { message.into() }
+        let kind = match error {
+            _ if certificate => "chứng chỉ không được tin cậy".into(),
+            Io(e) => format!("{:?} (mã {})", e.kind(), e.raw_os_error().unwrap_or(0)),
+            ureq::Error::Timeout(t) => format!("Timeout({t:?})"),
+            HostNotFound => "HostNotFound".into(),
+            ConnectionFailed => "ConnectionFailed".into(),
+            ConnectProxyFailed(_) | InvalidProxyUrl => "proxy".into(),
+            _ => "lỗi kết nối khác".into(),
+        };
+        Self { again: if again { Again::Soon } else { Again::No }, kind, ..message.into() }
+    }
+
+    /// Một dòng trong log.txt để tìm nguyên nhân (không gọi khi người dùng bấm Dừng).
+    pub fn log(&self, site: &Site<'_>) {
+        util::log_line(&format!("[AI] {} {}:{}: {}", site.provider.name(), site.host, site.port, self.kind));
     }
 
     /// Máy chủ trả mã lỗi HTTP.
@@ -82,6 +134,7 @@ impl Failure {
             message: with_detail(message, error_detail(&payload)),
             again: if lasting { Again::No } else { again(status, headers) },
             body: String::from_utf8_lossy(&raw).to_lowercase(),
+            kind: format!("HTTP {status}"),
         }
     }
 

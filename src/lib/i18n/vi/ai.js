@@ -95,6 +95,7 @@ export default {
   'ai.retrying': 'Máy chủ AI chưa trả lời được, đang thử lại…',
   'ai.no_answer': 'Trợ lý không đưa ra câu trả lời. Hãy hỏi lại hoặc hỏi cụ thể hơn.',
   'ai.no_lookups': 'Máy chủ AI không nhận yêu cầu tra cứu máy cho câu này, nên câu trả lời có thể thiếu số liệu.',
+  'ai.short_context': 'Có vẻ máy chủ chỉ đọc một phần những gì đã gửi, vì độ dài ngữ cảnh của model quá nhỏ, nên câu trả lời có thể sai. Hãy tăng nó lên (trong Ollama: Settings → Context length, từ 32k).',
   'ai.copy': 'Sao chép',
   'ai.copy_aria': 'Sao chép câu trả lời',
   'ai.toast.copied': 'Đã sao chép câu trả lời',

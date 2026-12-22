@@ -101,12 +101,12 @@ pub fn system_dir() -> PathBuf {
 
 /// Mọi giá trị của một khoá registry. Thay cho winreg::enum_values: hàm đó dùng bộ đệm tên cố định 2.048 ký tự rồi
 /// báo Windows kích thước lớn hơn khi tên dài hơn (tên giá trị được phép tới 16.383 ký tự) -> ghi tràn stack.
-pub fn reg_values(k: &winreg::RegKey) -> Vec<(String, winreg::RegValue)> {
+pub fn reg_values(k: &winreg::RegKey) -> Vec<(String, winreg::RegValue<'static>)> {
     reg_values_full(k).0
 }
 
 /// Như trên, kèm số giá trị phải bỏ qua (quá lớn, kiểu lạ, tên không phải Unicode hợp lệ, lỗi đọc giữa chừng).
-pub fn reg_values_full(k: &winreg::RegKey) -> (Vec<(String, winreg::RegValue)>, usize) {
+pub fn reg_values_full(k: &winreg::RegKey) -> (Vec<(String, winreg::RegValue<'static>)>, usize) {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
     use windows::Win32::System::Registry::{RegEnumValueW, HKEY};
@@ -131,7 +131,7 @@ pub fn reg_values_full(k: &winreg::RegKey) -> (Vec<(String, winreg::RegValue)>, 
         }
         // tên dùng lại để tắt / bật mục nên không được đổi ký tự: tên hỏng thì bỏ qua
         match (reg_type(ty), String::from_utf16(&name[..(nl as usize).min(name.len())])) {
-            (Some(vtype), Ok(n)) => out.push((n, winreg::RegValue { bytes: data[..(dl as usize).min(data.len())].to_vec(), vtype })),
+            (Some(vtype), Ok(n)) => out.push((n, winreg::RegValue { bytes: data[..(dl as usize).min(data.len())].to_vec().into(), vtype })),
             _ => skipped += 1,
         }
         i += 1;

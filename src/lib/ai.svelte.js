@@ -40,8 +40,8 @@ class Ai {
   saveStatus = $state(null);
   modelLists = $state({});
   chatId = $state(newChatId());
-  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, retrying?, stop?, no_lookups?, at? } – at = lúc trả lời xong
-   *  (ms, 0 = không rõ); retrying = máy chủ báo lỗi tạm thời, đang chờ gửi lại; no_lookups = máy chủ không nhận tra cứu */
+  /** { id, role: 'user'|'assistant'|'error', text, streaming?, thinking?, retrying?, stop?, notes?, at? } – at = lúc trả lời xong
+   *  (ms, 0 = không rõ); retrying = máy chủ báo lỗi tạm thời, đang chờ gửi lại; notes = mã các ghi chú dưới câu trả lời */
   msgs = $state([]);
   busy = $state(false); // đang chờ / đang stream
   draft = $state('');
@@ -392,7 +392,7 @@ class Ai {
           this.#end(m);
           m.stop = e.stop_reason;
           m.usage = e.usage || null;
-          m.no_lookups = !!e.no_lookups;
+          m.notes = e.notes || [];
           if (!m.text && e.stop_reason === 'cancelled') m.text = t('ai.stopped');
         }
         if (e.stop_reason !== 'cancelled' && this.#diskPending) {

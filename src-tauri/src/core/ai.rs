@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -75,16 +75,52 @@ kết quả công cụ, chỉ nêu điều liên quan.";
 
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 static TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
-static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
+
+/// Máy chủ im lặng lâu hơn thế thì thôi chờ. Claude gửi tín hiệu đều trong lúc suy nghĩ; OpenAI và model chạy trên máy có thể
+/// không gửi gì cho tới chữ đầu tiên (máy không có GPU đọc lời dặn mất vài phút).
+const SILENCE_CLAUDE: Duration = Duration::from_secs(120);
+const SILENCE_OTHERS: Duration = Duration::from_secs(600);
+/// Tải danh sách model / kiểm tra kết nối.
+const SILENCE_LIST: Duration = Duration::from_secs(20);
+
+/// Kết nối mới: proxy và chứng chỉ gốc đọc từ Windows lúc này, nên đổi cài đặt mạng không cần mở lại app.
+fn new_agent() -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig};
     ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_per_read(Some(Duration::from_secs(120)))
         .timeout_per_write(Some(Duration::from_secs(120)))
+        .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
         .build()
         .into()
-});
+}
+
+/// Nút Dừng của một câu hỏi: cờ cho các vòng lặp, và kết nối riêng của câu hỏi đó, đóng ngay để máy chủ thôi trả lời.
+#[derive(Clone)]
+pub struct Stop {
+    flag: Arc<AtomicBool>,
+    agent: ureq::Agent,
+}
+
+impl Default for Stop {
+    fn default() -> Self {
+        Self { flag: Arc::default(), agent: new_agent() }
+    }
+}
+
+impl Stop {
+    pub fn is_set(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+
+    /// Đặt cờ TRƯỚC rồi mới đóng kết nối, để lỗi do đóng kết nối được hiểu là "đã dừng". Gọi được từ luồng cửa sổ.
+    pub fn stop(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+        let agent = self.agent.clone();
+        let _ = std::thread::Builder::new().spawn(move || agent.shutdown());
+    }
+}
 
 #[derive(Serialize, Clone)]
 pub struct AiConfigView {
@@ -420,7 +456,7 @@ impl AiConfig {
         let provider = Provider::parse(provider)?;
         let settings = self.settings(provider);
         let base = BaseUrl::for_provider(settings, provider)?;
-        let client = Client::new(provider, &base, settings)?;
+        let client = Client::new(provider, &base, settings, new_agent())?;
         client.list_models()
     }
 }
@@ -599,9 +635,9 @@ pub enum AiEvent {
         /// Lượt đã xong nhưng không ghi được bản lưu của cuộc trò chuyện (đầy ổ, bị chặn…): lý do cho giao diện.
         #[serde(skip_serializing_if = "Option::is_none")]
         save_error: Option<String>,
-        /// Máy chủ không nhận yêu cầu có công cụ tra cứu: câu này trả lời mà không tra cứu (thêm) được.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        no_lookups: bool,
+        /// Điều người dùng cần biết về câu trả lời này, xem `Notes`.
+        #[serde(skip_serializing_if = "Notes::is_empty")]
+        notes: Notes,
     },
     /// Máy chủ báo lỗi tạm thời: đang chờ để gửi lại (sự kiện kế tiếp bất kỳ = đã chạy tiếp).
     Retry {
@@ -626,6 +662,27 @@ pub enum AiEvent {
     },
 }
 
+/// Mã các ghi chú dưới một câu trả lời (giao diện dịch).
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Notes(Vec<String>);
+
+impl Notes {
+    /// Máy chủ không nhận yêu cầu có công cụ tra cứu: câu này trả lời mà không tra cứu (thêm) được.
+    const NO_LOOKUPS: &str = "no_lookups";
+    /// Máy chủ tuỳ chỉnh có vẻ chỉ đọc một phần những gì đã gửi (giới hạn ngữ cảnh của model quá nhỏ).
+    const SHORT_CONTEXT: &str = "short_context";
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn add(&mut self, code: &str) {
+        if !self.0.iter().any(|c| c == code) {
+            self.0.push(code.into());
+        }
+    }
+}
+
 /// Bộ tool cho một lượt: mô tả (dạng MCP: name, description, inputSchema) + hàm chạy.
 pub struct ToolKit<'a> {
     pub defs: Vec<Value>,
@@ -648,8 +705,9 @@ struct ToolCall {
 mod store;
 pub use store::{ChatList, ChatStore, ChatView};
 mod failure;
+mod request;
 mod wire;
-use failure::{error_detail, pause, shorten, with_detail, Failure};
+use failure::{error_detail, pause, shorten, with_detail, Failure, Site, When};
 use wire::{Echo, Frame, Wire};
 
 #[derive(Default)]
@@ -720,7 +778,7 @@ impl Chats {
         context: Option<String>,
         blocks: &[(&str, String)],
         tools: Option<ToolKit<'_>>,
-        cancel: &AtomicBool,
+        stop: &Stop,
         emit: &dyn Fn(AiEvent),
     ) {
         let mut user = UserMessage::new(text, context.filter(|_| config.include_context));
@@ -731,13 +789,15 @@ impl Chats {
         self.send_with(
             chat_id,
             user,
-            cancel,
+            &stop.flag,
             emit,
             |history, user, cancelled, emit| {
-                let client = Client::new(config.provider, &config.base, &config.settings)?;
+                let client = Client::new(config.provider, &config.base, &config.settings, stop.agent.clone())?;
                 client.stream_response(&config.settings, history, user, tools.as_mut(), cancelled, emit)
             },
         );
+        // máy chủ còn giữ kết nối sau câu trả lời: không để luồng đọc đợi nó
+        stop.agent.clone().shutdown();
     }
 
     pub fn reset(&self, chat_id: &str) {
@@ -910,7 +970,7 @@ impl Chats {
             stop_reason: "cancelled".into(),
             usage: Value::Null,
             save_error: None,
-            no_lookups: false,
+            notes: Notes::default(),
         };
         let Some(mut turn) = self.begin(chat_id) else {
             emit(AiEvent::Error {
@@ -983,7 +1043,7 @@ impl Chats {
                     frame: reply.frame,
                     stop_reason: reply.stop_reason.clone(),
                     refusal: reply.refusal,
-                    no_lookups: reply.no_lookups,
+                    notes: reply.notes.clone(),
                     usage: reply.usage.clone(),
                     steps: steps.take(),
                     at_ms: now_ms(),
@@ -1004,7 +1064,7 @@ impl Chats {
                         stop_reason: reply.stop_reason,
                         usage: reply.usage,
                         save_error,
-                        no_lookups: reply.no_lookups,
+                        notes: reply.notes,
                     },
                 }
             }
@@ -1053,8 +1113,8 @@ struct HistoryTurn {
     /// Lời giải thích của máy chủ khi từ chối (có thể trống).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     refusal: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    no_lookups: bool,
+    #[serde(default, skip_serializing_if = "Notes::is_empty")]
+    notes: Notes,
     #[serde(default)]
     usage: Value,
     /// Các bước "Đã xem …" của lượt (theo id, như giao diện).
@@ -1262,9 +1322,10 @@ fn anthropic_body(
     })
 }
 
-fn openai_body(provider: Provider, model: &str, messages: &[Value], tools: Option<ToolsOnWire<'_>>) -> Value {
+/// `usage`: xin máy chủ báo số token (`stream_options`; vài máy chủ tương thích từ chối trường này).
+fn openai_body(model: &str, messages: &[Value], tools: Option<ToolsOnWire<'_>>, usage: bool) -> Value {
     let mut body = json!({"model": model, "stream": true, "messages": messages});
-    if provider == Provider::Openai {
+    if usage {
         body["stream_options"] = json!({"include_usage": true});
     }
     if let Some(t) = tools {
@@ -1292,6 +1353,7 @@ fn api_key_header(key: &str) -> Result<HeaderValue, String> {
 struct BaseUrl {
     url: String,
     host: String,
+    port: u16,
 }
 
 /// Giao thức + máy + cổng mà khoá API được gửi tới (địa chỉ trống = mặc định của nhà cung cấp). None = chưa có địa chỉ.
@@ -1356,6 +1418,7 @@ impl BaseUrl {
         Ok(Self {
             url: url.trim_end_matches('/').into(),
             host: host.into(),
+            port: uri.port_u16().unwrap_or(if uri.scheme_str() == Some("http") { 80 } else { 443 }),
         })
     }
 
@@ -1363,13 +1426,14 @@ impl BaseUrl {
         format!("{}/{path}", self.url)
     }
 
-    fn is_loopback(&self) -> bool {
-        self.host.eq_ignore_ascii_case("localhost")
-            || self
-                .host
-                .trim_matches(['[', ']'])
-                .parse::<IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
+    /// Không đi qua proxy: máy này, và tên máy không có dấu chấm (nghĩa của `<local>` trong cài đặt proxy của Windows).
+    /// Máy khác trong mạng nội bộ theo danh sách bỏ qua của người dùng.
+    fn skips_proxy(&self) -> bool {
+        let host = self.host.trim_matches(['[', ']']);
+        match host.parse::<IpAddr>() {
+            Ok(ip) => ip.is_loopback(),
+            Err(_) => !host.contains('.'),
+        }
     }
 }
 
@@ -1391,6 +1455,16 @@ struct Client<'a> {
     provider: Provider,
     base: &'a BaseUrl,
     key: Option<String>,
+    agent: ureq::Agent,
+}
+
+/// Máy chủ tuỳ chỉnh đã từ chối `stream_options` trong lần chạy này: các câu sau không gửi nữa.
+static NO_STREAM_OPTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Máy chủ báo số token ít hơn hẳn những gì đã gửi: nó đã cắt bớt cho vừa giới hạn ngữ cảnh (Ollama mặc định 4096, và không
+/// báo gì). Hoặc đúng bằng một cỡ ngữ cảnh thường gặp, hoặc dưới một token cho mỗi 6 ký tự.
+fn context_was_cut(prompt_tokens: u64, sent_chars: usize) -> bool {
+    (prompt_tokens >= 2048 && prompt_tokens.is_power_of_two()) || (prompt_tokens >= 256 && prompt_tokens * 6 < sent_chars as u64)
 }
 
 impl<'a> Client<'a> {
@@ -1398,6 +1472,7 @@ impl<'a> Client<'a> {
         provider: Provider,
         base: &'a BaseUrl,
         settings: &ProviderSettings,
+        agent: ureq::Agent,
     ) -> Result<Self, String> {
         let key = settings.key(provider)?;
         if key.is_none() && provider != Provider::Custom {
@@ -1407,18 +1482,22 @@ impl<'a> Client<'a> {
             provider,
             base,
             key,
+            agent,
         })
+    }
+
+    /// Máy chủ đang gọi, cho câu báo lỗi và log.
+    fn site(&self, silence: Duration) -> Site<'_> {
+        Site { provider: self.provider, host: &self.base.host, port: self.base.port, silence }
     }
 
     fn auth_headers<T>(
         &self,
         request: ureq::RequestBuilder<T>,
+        silence: Duration,
     ) -> Result<ureq::RequestBuilder<T>, String> {
-        let request = if self.base.is_loopback() {
-            request.config().proxy(None).build()
-        } else {
-            request
-        };
+        let config = request.config().timeout_per_read(Some(silence));
+        let request = if self.base.skips_proxy() { config.proxy(None) } else { config }.build();
         if self.provider == Provider::Anthropic {
             let key = self
                 .key
@@ -1439,7 +1518,7 @@ impl<'a> Client<'a> {
 
     fn chat_request(
         &self,
-        agent: &ureq::Agent,
+        silence: Duration,
         fallback_beta: bool,
     ) -> Result<ureq::RequestBuilder<WithBody>, String> {
         let path = if self.provider == Provider::Anthropic {
@@ -1448,7 +1527,7 @@ impl<'a> Client<'a> {
             "chat/completions"
         };
         let request = self
-            .auth_headers(agent.post(self.base.endpoint(path)))?
+            .auth_headers(self.agent.post(self.base.endpoint(path)), silence)?
             .header("content-type", "application/json");
         Ok(
             if self.provider == Provider::Anthropic && fallback_beta {
@@ -1472,21 +1551,24 @@ impl<'a> Client<'a> {
     fn list_models(&self) -> Result<Vec<String>, String> {
         // Claude trả 20 model mỗi trang nếu không nói rõ
         let path = if self.provider == Provider::Anthropic { "models?limit=1000" } else { "models" };
-        let request = self.auth_headers(HTTP.get(self.base.endpoint(path)))?;
-        let host = &self.base.host;
+        let request = self.auth_headers(self.agent.get(self.base.endpoint(path)), SILENCE_LIST)?;
+        let site = self.site(SILENCE_LIST);
         let result = (|| -> Result<Vec<String>, Failure> {
-            let mut response = request.call().map_err(|e| Failure::transport(host, &e, false))?;
+            let mut response = request.call().map_err(|e| Failure::transport(&site, &e, When::Sending))?;
             let status = response.status();
             if !status.is_success() {
                 let headers = response.headers().clone();
                 return Err(Failure::http(self.provider, status.as_u16(), &headers, response.body_mut().as_reader()));
             }
-            let body = response.body_mut().read_to_vec().map_err(|e| Failure::transport(host, &e, false))?;
+            let body = response.body_mut().read_to_vec().map_err(|e| Failure::transport(&site, &e, When::Answering))?;
             let data: Value =
                 serde_json::from_slice(&body).map_err(|_| tr!("ai.err.bad_models"))?;
             Ok(models_from_response(self.provider, &data)?)
         })();
-        result.map_err(|failure| self.redact(failure.message))
+        result.map_err(|failure| {
+            failure.log(&site);
+            self.redact(failure.message)
+        })
     }
 
     /// Một lượt trả lời. Có tool: lặp "gọi model → chạy các tool model xin → gửi kết quả" tới khi model trả lời không
@@ -1494,8 +1576,8 @@ impl<'a> Client<'a> {
     ///
     /// Máy chủ từ chối yêu cầu (400…) thì gửi lại vòng đó theo cách khác, mỗi cách nhiều nhất một lần:
     /// - Claude từ chối khối thinking cũ: bỏ hết các khối đó;
-    /// - máy chủ OpenAI-compatible: thêm / bỏ phần suy luận theo lời báo lỗi, rồi gộp các lượt cũ thành chữ (vòng đầu),
-    ///   cuối cùng là không có tool, kết quả đã tra cứu thành chữ (`no_lookups`).
+    /// - máy chủ OpenAI-compatible: thêm / bỏ phần suy luận theo lời báo lỗi, rồi gộp các lượt cũ thành chữ, bỏ
+    ///   `stream_options` (vòng đầu), cuối cùng là không có tool, kết quả đã tra cứu thành chữ (`Notes::NO_LOOKUPS`).
     fn stream_response(
         &self,
         settings: &ProviderSettings,
@@ -1510,7 +1592,11 @@ impl<'a> Client<'a> {
         // Lời dặn dựng một lần cho cả câu hỏi: đổi ngôn ngữ giữa chừng không làm hỏng vòng tra cứu đang chạy.
         let en = super::i18n::is_en();
         let mut system = system_text(Frame { tools: tools.is_some(), en });
-        let (mut thinking, mut echo, mut folded, mut no_lookups) = (true, Echo::Own, false, false);
+        let (mut thinking, mut echo, mut folded) = (true, Echo::Own, false);
+        let server = &self.base.url;
+        let refused_options = || NO_STREAM_OPTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ask_usage = !claude && !refused_options().contains(server);
+        let mut notes = Notes::default();
         let mut lookups = String::new();
         let mut exchange: Vec<Value> = Vec::new();
         let mut text = String::new();
@@ -1521,17 +1607,24 @@ impl<'a> Client<'a> {
             let last = round + 1 >= TOOL_ROUNDS || started.elapsed() > TOOL_DEADLINE || transcript > TOOL_TRANSCRIPT;
             let on_wire = tools.as_ref().map(|t| ToolsOnWire { defs: t.defs.as_slice(), last });
             let frame = Frame { tools: on_wire.is_some(), en };
-            let wire = Wire { provider: self.provider, server: &self.base.url, system: &system, frame, thinking, echo, folded };
+            let wire = Wire { provider: self.provider, server, system: &system, frame, thinking, echo, folded };
             let messages = if lookups.is_empty() {
                 wire.messages(history, user, &exchange)
             } else {
                 wire.messages(history, &user.clone().with_block("tool_results", &lookups), &[])
             };
-            let reply = match self.request_round(settings, &system, &messages, on_wire, round == 0, cancelled, emit) {
-                Ok(Some(reply)) => reply,
+            let reply = match self.request_round(settings, &system, &messages, on_wire, ask_usage, round == 0, cancelled, emit) {
+                Ok(Some(reply)) => {
+                    if !claude && !ask_usage && !refused_options().contains(server) {
+                        refused_options().push(server.clone());
+                    }
+                    reply
+                }
                 Ok(None) => return Ok(None),
                 Err(failure) => {
                     let bad_request = matches!(failure.status, Some(400 | 422));
+                    // chỉ vòng đầu mới có thể hỏng vì `stream_options`; OpenAI thì chắc chắn nhận nó
+                    let options = round == 0 && ask_usage && self.provider == Provider::Custom && bad_request;
                     if claude {
                         let old_thinking = failure.says("thinking") || failure.says("signature");
                         if bad_request && old_thinking && thinking && wire::carries_thinking(&messages) {
@@ -1539,6 +1632,9 @@ impl<'a> Client<'a> {
                             exchange = wire::strip_exchange(&exchange);
                             continue;
                         }
+                    } else if options && (on_wire.is_none() || failure.says("stream_options")) {
+                        ask_usage = false;
+                        continue;
                     } else if on_wire.is_some() && (bad_request || (failure.status == Some(404) && failure.says("tool"))) {
                         let reasoning = failure.says("reasoning");
                         if echo == Echo::Own && failure.says("reasoning_content") && wire::lacks_reasoning(&messages) {
@@ -1547,9 +1643,11 @@ impl<'a> Client<'a> {
                             echo = Echo::Drop;
                         } else if round == 0 && !folded && !history.is_empty() && (reasoning || wire.has_old_lookups(history)) {
                             folded = true;
+                        } else if options && !failure.says("tool") {
+                            ask_usage = false;
                         } else {
                             tools = None;
-                            no_lookups = true;
+                            notes.add(Notes::NO_LOOKUPS);
                             folded = false;
                             system = system_text(Frame { tools: false, en });
                             lookups = wire::lookups_text(&exchange);
@@ -1560,6 +1658,9 @@ impl<'a> Client<'a> {
                     return Err(self.redact(failure.message));
                 }
             };
+            if reply.context_cut {
+                notes.add(Notes::SHORT_CONTEXT);
+            }
             add_usage(&mut usage, &reply.usage);
             text.push_str(&reply.text);
             let calls = if reply.may_call_tools() { reply.tool_calls() } else { Vec::new() };
@@ -1575,10 +1676,11 @@ impl<'a> Client<'a> {
                         exchange: (!exchange.is_empty()).then_some((self.provider, exchange)),
                         openai_calls: None,
                         reasoning: if echo == Echo::Drop { Map::new() } else { reply.reasoning },
-                        server: self.base.url.clone(),
+                        server: server.clone(),
                         frame: Some(frame),
                         refusal: reply.refusal,
-                        no_lookups,
+                        notes,
+                        context_cut: false,
                         lookups,
                         forget: !thinking || echo == Echo::Drop,
                     }));
@@ -1628,6 +1730,7 @@ impl<'a> Client<'a> {
         system: &str,
         messages: &[Value],
         tools: Option<ToolsOnWire<'_>>,
+        ask_usage: bool,
         first: bool,
         cancelled: &dyn Fn() -> bool,
         emit: &dyn Fn(StreamEvent<'_>),
@@ -1635,8 +1738,11 @@ impl<'a> Client<'a> {
         let body = if self.provider == Provider::Anthropic {
             anthropic_body(settings, system, messages, tools).map_err(|_| tr!("ai.err.make_request_claude"))?
         } else {
-            serde_json::to_vec(&openai_body(self.provider, &settings.model, messages, tools)).map_err(|_| tr!("ai.err.make_request"))?
+            serde_json::to_vec(&openai_body(&settings.model, messages, tools, ask_usage)).map_err(|_| tr!("ai.err.make_request"))?
         };
+        let body = Arc::new(body);
+        let silence = if self.provider == Provider::Anthropic { SILENCE_CLAUDE } else { SILENCE_OTHERS };
+        let site = self.site(silence);
         let beta = needs_fallback_beta(&settings.model, messages);
         let shown = std::cell::Cell::new(false);
         let watched = |event: StreamEvent<'_>| {
@@ -1647,10 +1753,18 @@ impl<'a> Client<'a> {
         };
         let mut tries = 0;
         loop {
-            let failure = match self.request_once(&body, beta, first, cancelled, &watched) {
+            let failure = match self.request_once(&site, &body, beta, first, cancelled, &watched) {
+                Err(_) if cancelled() => return Ok(None),
                 Err(failure) => failure,
-                done => return done,
+                Ok(mut reply) => {
+                    if let Some(reply) = reply.as_mut().filter(|_| self.provider == Provider::Custom) {
+                        let sent = std::str::from_utf8(&body).map_or(0, |body| body.chars().count());
+                        reply.context_cut = context_was_cut(reply.usage["input_tokens"].as_u64().unwrap_or(0), sent);
+                    }
+                    return Ok(reply);
+                }
             };
+            failure.log(&site);
             let Some(wait) = failure.wait(tries).filter(|_| !shown.get()) else {
                 return Err(failure);
             };
@@ -1665,32 +1779,29 @@ impl<'a> Client<'a> {
     /// Một yêu cầu tới model. `first`: vòng đầu của câu hỏi (máy chủ tuỳ chỉnh có thể chưa chạy).
     fn request_once(
         &self,
-        body: &[u8],
+        site: &Site<'_>,
+        body: &Arc<Vec<u8>>,
         beta: bool,
         first: bool,
         cancelled: &dyn Fn() -> bool,
         emit: &dyn Fn(StreamEvent<'_>),
     ) -> Result<Option<Reply>, Failure> {
-        let request = self.chat_request(&HTTP, beta)?;
+        let request = self.chat_request(site.silence, beta)?;
         if cancelled() {
             return Ok(None);
         }
-        let response = request.send(body);
-        if cancelled() {
-            return Ok(None);
+        let when = if first && self.provider == Provider::Custom { When::MaybeOff } else { When::Sending };
+        let answer = request::send(request, Arc::clone(body), cancelled).map_err(|e| Failure::transport(site, &e, when))?;
+        let Some(mut answer) = answer.filter(|_| !cancelled()) else { return Ok(None) };
+        if !(200..300).contains(&answer.status) {
+            let headers = std::mem::take(&mut answer.headers);
+            return Err(Failure::http(self.provider, answer.status, &headers, answer));
         }
-        let host = &self.base.host;
-        let mut response = response.map_err(|e| Failure::transport(host, &e, first && self.provider == Provider::Custom))?;
-        let status = response.status();
-        if !status.is_success() {
-            let headers = response.headers().clone();
-            return Err(Failure::http(self.provider, status.as_u16(), &headers, response.body_mut().as_reader()));
-        }
-        let mut reader = BufReader::new(response.body_mut().as_reader());
+        let mut reader = BufReader::new(answer);
         if self.provider == Provider::Anthropic {
-            read_anthropic_stream(&mut reader, host, cancelled, emit)
+            read_anthropic_stream(&mut reader, site, cancelled, emit)
         } else {
-            read_openai_stream(&mut reader, host, cancelled, emit)
+            read_openai_stream(&mut reader, site, cancelled, emit)
         }
     }
 }
@@ -1859,7 +1970,9 @@ struct Reply {
     server: String,
     frame: Option<Frame>,
     refusal: String,
-    no_lookups: bool,
+    notes: Notes,
+    /// một vòng: máy chủ chỉ đọc một phần yêu cầu
+    context_cut: bool,
     /// kết quả tra cứu dưới dạng chữ, khi máy chủ không nhận lại tin nhắn tool (đi kèm câu hỏi thay cho `exchange`)
     lookups: String,
     /// máy chủ không nhận lại phần suy luận cũ: bỏ nó khỏi các lượt trước
@@ -2074,7 +2187,7 @@ fn delta_text<'a>(delta: &'a Map<String, Value>, field: &str) -> Result<&'a str,
 
 fn read_anthropic_stream(
     reader: &mut impl BufRead,
-    host: &str,
+    site: &Site<'_>,
     cancelled: &dyn Fn() -> bool,
     emit: &dyn Fn(StreamEvent<'_>),
 ) -> Result<Option<Reply>, Failure> {
@@ -2090,7 +2203,7 @@ fn read_anthropic_stream(
         if cancelled() {
             return Ok(None);
         }
-        if read.map_err(|e| Failure::transport(host, &e.into(), false))? == 0 {
+        if read.map_err(|e| Failure::transport(site, &e.into(), When::Answering))? == 0 {
             return Err(Failure::temporary(tr!("ai.err.claude_ended")));
         }
         if !frame.push_line(&line) {
@@ -2256,7 +2369,7 @@ impl OpenaiState {
 
 fn read_openai_stream(
     reader: &mut impl BufRead,
-    host: &str,
+    site: &Site<'_>,
     cancelled: &dyn Fn() -> bool,
     emit: &dyn Fn(StreamEvent<'_>),
 ) -> Result<Option<Reply>, Failure> {
@@ -2274,7 +2387,7 @@ fn read_openai_stream(
             Ok(0) | Err(_) if ended => return Ok(Some(state.finish()?)),
             Ok(0) => return Err(Failure::temporary(tr!("ai.err.stream_ended"))),
             Ok(_) => {}
-            Err(e) => return Err(Failure::transport(host, &e.into(), false)),
+            Err(e) => return Err(Failure::transport(site, &e.into(), When::Answering)),
         }
         let Some(data) = line
             .strip_prefix("data:")
@@ -2546,7 +2659,6 @@ mod tests {
 
     #[test]
     fn openai_compatible_requests_use_bearer_auth_and_only_openai_requests_usage() {
-        let agent = ureq::Agent::new_with_defaults();
         for (provider, key) in [
             (Provider::Openai, Some("openai-key")),
             (Provider::Custom, Some("custom-key")),
@@ -2557,8 +2669,9 @@ mod tests {
                 provider,
                 base: &base,
                 key: key.map(str::to_owned),
+                agent: new_agent(),
             };
-            let request = client.chat_request(&agent, false).unwrap();
+            let request = client.chat_request(SILENCE_OTHERS, false).unwrap();
             let headers = request.headers_ref().unwrap();
             let auth = headers.get("authorization");
             assert_eq!(
@@ -2570,7 +2683,8 @@ mod tests {
             assert!(!headers.contains_key("anthropic-beta"));
 
             let user = UserMessage::new("Question", Some("Snapshot".into()));
-            let body = openai_body(provider, "test-model", &wire(provider, false).messages(&[], &user, &[]), None);
+            let usage = provider == Provider::Openai;
+            let body = openai_body("test-model", &wire(provider, false).messages(&[], &user, &[]), None, usage);
             let mut expected = json!({
                 "model": "test-model", "stream": true,
                 "messages": [
@@ -2578,7 +2692,7 @@ mod tests {
                     {"role": "user", "content": "<system_snapshot>\nSnapshot\n</system_snapshot>\n\nQuestion"},
                 ],
             });
-            if provider == Provider::Openai {
+            if usage {
                 expected["stream_options"] = json!({"include_usage": true});
             }
             assert_eq!(body, expected);
@@ -2594,6 +2708,55 @@ mod tests {
         assert!(UserMessage::new("Q", None).with_disk(Some(String::new())).snapshot.is_none());
     }
 
+    const SITE: Site<'static> = Site { provider: Provider::Custom, host: "localhost", port: 11434, silence: SILENCE_OTHERS };
+
+    #[test]
+    fn a_connection_that_fails_says_why() {
+        use std::io::{Error, ErrorKind};
+        let https = Site { provider: Provider::Openai, host: "api.example.com", port: 443, silence: SILENCE_CLAUDE };
+        let certificate = Error::new(ErrorKind::InvalidData, "invalid peer certificate: UnknownIssuer");
+        let cases = [
+            (ureq::Error::HostNotFound, "Không tìm thấy máy chủ api.example.com.", true),
+            (ureq::Error::Io(Error::from_raw_os_error(11001)), "Không tìm thấy máy chủ api.example.com.", true),
+            (ureq::Error::Io(Error::from(ErrorKind::ConnectionRefused)), "api.example.com không nhận kết nối ở cổng 443.", true),
+            (ureq::Error::Io(certificate), "Windows không tin chứng chỉ bảo mật của api.example.com", false),
+            (ureq::Error::ConnectProxyFailed("403".into()), "Proxy đặt trong Windows không cho kết nối", false),
+            (ureq::Error::Timeout(ureq::Timeout::PerRead), "api.example.com không trả lời trong 2 phút.", false),
+            (ureq::Error::Timeout(ureq::Timeout::Connect), "Không kết nối được tới api.example.com", true),
+        ];
+        for (error, message, again) in cases {
+            let failure = Failure::transport(&https, &error, When::Sending);
+            assert!(failure.message.starts_with(message), "{}", failure.message);
+            assert_eq!(failure.wait(0).is_some(), again, "{error:?}");
+        }
+        let refused = || ureq::Error::Io(Error::from(ErrorKind::ConnectionRefused));
+        assert!(Failure::transport(&SITE, &refused(), When::MaybeOff).wait(0).is_none(), "Ollama chưa chạy: báo ngay");
+        let reset = ureq::Error::Io(Error::from(ErrorKind::ConnectionReset));
+        assert!(Failure::transport(&SITE, &reset, When::Answering).message.starts_with("Mất kết nối tới localhost"));
+        let list = Site { silence: SILENCE_LIST, ..SITE };
+        let silent = Failure::transport(&list, &ureq::Error::Timeout(ureq::Timeout::PerRead), When::Sending);
+        assert_eq!(silent.message, "localhost không trả lời trong 20 giây.");
+    }
+
+    /// Ollama cắt lời dặn cho vừa giới hạn ngữ cảnh mà không báo gì.
+    #[test]
+    fn a_server_that_read_only_part_of_the_question_is_noticed() {
+        assert!(context_was_cut(4096, 5_000) && context_was_cut(2048, 100_000));
+        assert!(context_was_cut(3_900, 60_000), "60.000 ký tự không thể chỉ là 3.900 token");
+        assert!(!context_was_cut(12_000, 40_000) && !context_was_cut(5, 40_000), "số quá nhỏ: máy chủ không đếm phần đã nhớ sẵn");
+        assert!(!context_was_cut(1024, 3_000));
+    }
+
+    #[test]
+    fn only_this_pc_and_short_names_skip_the_proxy() {
+        let parse = |url: &str| BaseUrl::parse(url, Provider::Custom).unwrap();
+        let skips = |url: &str| parse(url).skips_proxy();
+        assert!(skips("http://localhost:11434/v1") && skips("http://127.0.0.1:1234/v1") && skips("http://[::1]:1/v1") && skips("http://nas:11434/v1"));
+        assert!(!skips("http://192.168.1.5:11434/v1") && !skips("https://api.example.com/v1"));
+        let port = |url: &str| parse(url).port;
+        assert_eq!((port("http://nas:11434/v1"), port("http://localhost/v1"), port("https://api.example.com/v1")), (11434, 80, 443));
+    }
+
     #[test]
     fn openai_sse_emits_reasoning_once_and_maps_usage_and_errors() {
         let stream = concat!(
@@ -2605,7 +2768,7 @@ mod tests {
             "data:[DONE]\n",
         );
         let events = RefCell::new(Vec::new());
-        let reply = read_openai_stream(&mut stream.as_bytes(), "localhost", &|| false, &|event| {
+        let reply = read_openai_stream(&mut stream.as_bytes(), &SITE, &|| false, &|event| {
             events.borrow_mut().push(match event {
                 StreamEvent::Thinking => "thinking".into(),
                 StreamEvent::Text(text) => text.to_owned(),
@@ -2635,7 +2798,7 @@ mod tests {
     /// Đọc các dòng `data:` này rồi hết kết nối.
     fn openai_stream(lines: &[&str]) -> Result<Reply, String> {
         let stream: String = lines.iter().map(|line| format!("data: {line}\n\n")).collect();
-        read_openai_stream(&mut stream.as_bytes(), "localhost", &|| false, &|_| {})
+        read_openai_stream(&mut stream.as_bytes(), &SITE, &|| false, &|_| {})
             .map(Option::unwrap)
             .map_err(|failure| failure.message)
     }
@@ -2741,7 +2904,7 @@ mod tests {
             frame: Some(frame),
             stop_reason: "end_turn".into(),
             refusal: String::new(),
-            no_lookups: false,
+            notes: Notes::default(),
             usage: Value::Null,
             steps: Vec::new(),
             at_ms: 0,
@@ -2839,7 +3002,7 @@ mod tests {
     #[test]
     fn a_long_server_error_is_cut_after_the_key_is_hidden() {
         let base = BaseUrl::parse(SERVER, Provider::Custom).unwrap();
-        let client = Client { provider: Provider::Custom, base: &base, key: Some("khoá-bí-mật".into()) };
+        let client = Client { provider: Provider::Custom, base: &base, key: Some("khoá-bí-mật".into()), agent: new_agent() };
         let message = client.redact(format!("{}khoá-bí-mật{}", "a".repeat(395), "b".repeat(900)));
         assert!(message.chars().count() <= 401 && message.ends_with('…'));
         assert!(!message.contains("khoá"), "{message}");
@@ -2863,7 +3026,7 @@ mod tests {
         );
         let events = RefCell::new(Vec::new());
         let reply =
-            read_anthropic_stream(&mut stream.as_bytes(), "localhost", &|| false, &|event| {
+            read_anthropic_stream(&mut stream.as_bytes(), &SITE, &|| false, &|event| {
                 events.borrow_mut().push(match event {
                     StreamEvent::Thinking => "thinking".into(),
                     StreamEvent::Text(text) => text.to_owned(),
@@ -2880,7 +3043,7 @@ mod tests {
 
         let error = "event: error\ndata: {\"error\":{\"type\":\"rate_limit_error\",\"message\":\"slow down\"}}\n\n";
         assert_eq!(
-            read_anthropic_stream(&mut error.as_bytes(), "localhost", &|| false, &|_| {})
+            read_anthropic_stream(&mut error.as_bytes(), &SITE, &|| false, &|_| {})
                 .err()
                 .map(|failure| failure.message)
                 .as_deref(),
@@ -2978,12 +3141,12 @@ mod tests {
 
     #[test]
     fn request_fallback_body_and_header_follow_model_support() {
-        let agent = ureq::Agent::new_with_defaults();
         let base = BaseUrl::parse("http://127.0.0.1:8080/v1", Provider::Anthropic).unwrap();
         let client = Client {
             provider: Provider::Anthropic,
             base: &base,
             key: Some("test-key".into()),
+            agent: new_agent(),
         };
         for (model, fallback, effort) in [
             ("claude-opus-5-6", true, Some("max")),
@@ -3009,7 +3172,7 @@ mod tests {
             let body: Value = serde_json::from_slice(&body).unwrap();
             // trong lịch sử có khối `fallback` thì model nào cũng phải kèm header beta
             assert!(needs_fallback_beta(model, &[json!({"role": "assistant", "content": [{"type": "fallback"}]})]));
-            let request = client.chat_request(&agent, needs_fallback_beta(model, &[json!({"role": "user", "content": "Q"})])).unwrap();
+            let request = client.chat_request(SILENCE_CLAUDE, needs_fallback_beta(model, &[json!({"role": "user", "content": "Q"})])).unwrap();
             let headers = request.headers_ref().unwrap();
             let beta = headers.get("anthropic-beta");
 

@@ -134,6 +134,7 @@ export default {
   'settings.ai.base_move_ok': 'Đổi địa chỉ',
   'settings.ai.base_required': 'Base URL (bắt buộc)',
   'settings.ai.base_desc': 'Để trống = địa chỉ mặc định của nhà cung cấp.',
+  'settings.ai.ollama_context': 'Mặc định Ollama chỉ đọc khoảng 4k token, quá ít cho trợ lý. Trong app Ollama, mở Settings → Context length rồi chọn ít nhất 32k, tốt hơn là 64k (hoặc đặt biến OLLAMA_CONTEXT_LENGTH).',
   'settings.ai.model_desc': 'Nhập tên hoặc tải danh sách từ nhà cung cấp.',
   'settings.ai.model_ph': 'Nhập hoặc chọn model',
   'settings.ai.load_models': 'Tải danh sách model',

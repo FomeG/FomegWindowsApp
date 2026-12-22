@@ -123,6 +123,11 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **When the AI server is overloaded or the connection drops for a moment, the assistant tries again by itself, at most twice.** The chat shows "trying again", and what was already looked up is kept. An account without credit now gets its own message instead of "try again in a few minutes".
 - **Claude Opus 5.6, Sonnet 5.6 and Fable 5 also switch to a fallback model when they refuse by mistake.** The list of Claude models no longer stops after the first 20.
 - **A complete answer from a custom server is no longer dropped because its end marker is missing.** When a server reports an error, its reason is shown for more kinds of servers.
+- **The assistant's Stop button stops at once.** Pressing Stop before the AI server had answered used to leave the assistant waiting, sometimes for 2 minutes, and no new question could be sent. Now the question ends immediately.
+- **The assistant works behind a proxy and in company networks.** It uses the proxy and certificates of Windows, so it connects when a company network or an antivirus inspects HTTPS. Changing network settings needs no restart of the app.
+- **Connection errors of the assistant say what is wrong.** Server not found, server not running, certificate not trusted, blocked by the proxy, no answer for too long, or connection lost while answering: each has its own message instead of a general "Could not connect".
+- **The assistant no longer gives up early on models that run on this PC.** A model on the CPU can take minutes until its first word; the assistant now waits up to 10 minutes instead of 2.
+- **You can see when Ollama read only part of a question.** By default Ollama cuts long questions without saying so, which leads to wrong answers. The assistant's settings now suggest a larger context length, and an affected answer has a note below it.
 
 ### Security
 

@@ -123,6 +123,11 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Máy chủ AI quá tải hay rớt mạng trong chốc lát thì trợ lý tự thử lại tối đa hai lần.** Khung trò chuyện hiện "đang thử lại", và những gì đã tra cứu không bị mất. Hết tiền trong tài khoản thì báo riêng, không còn bảo thử lại sau ít phút.
 - **Claude Opus 5.6, Sonnet 5.6 và Fable 5 cũng được chuyển sang model dự phòng khi từ chối nhầm.** Danh sách model của Claude không còn dừng ở 20 model đầu.
 - **Câu trả lời đã đủ từ máy chủ tuỳ chỉnh không còn bị bỏ vì thiếu dấu kết thúc.** Khi máy chủ báo lỗi, lý do của nó cũng hiện ra ở nhiều kiểu máy chủ hơn.
+- **Nút Dừng của trợ lý dừng ngay.** Trước đây bấm Dừng lúc máy chủ AI chưa trả lời thì trợ lý vẫn chờ, có khi tới 2 phút, và chưa gửi được câu mới. Giờ lượt hỏi kết thúc ngay.
+- **Trợ lý chạy được sau proxy và trong mạng công ty.** Trợ lý dùng proxy và chứng chỉ của Windows, nên kết nối được khi mạng công ty hoặc phần mềm diệt virus kiểm tra HTTPS. Đổi cài đặt mạng không cần mở lại app.
+- **Lỗi kết nối của trợ lý nói rõ nguyên nhân.** Không tìm thấy máy chủ, máy chủ chưa chạy, chứng chỉ không được tin, proxy chặn, không trả lời quá lâu hay mất kết nối giữa chừng: mỗi trường hợp một câu riêng, thay cho "Không kết nối được" chung chung.
+- **Trợ lý không còn bỏ cuộc sớm với model chạy trên máy.** Model chạy bằng CPU có thể mất vài phút mới có chữ đầu tiên; trợ lý giờ chờ tới 10 phút thay vì 2 phút.
+- **Biết khi Ollama chỉ đọc một phần câu hỏi.** Mặc định Ollama cắt bớt câu hỏi dài mà không báo, nên câu trả lời sai lệch. Cài đặt trợ lý giờ có gợi ý tăng độ dài ngữ cảnh, và câu trả lời bị ảnh hưởng có ghi chú bên dưới.
 
 ### Bảo mật
 

@@ -4,11 +4,11 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fomeg_windows_app_lib::core::ai::{self, AiConfig, AiConfigUpdate, ChatStore, Chats};
+use fomeg_windows_app_lib::core::ai::{self, AiConfig, AiConfigUpdate, ChatStore, Chats, Stop};
+use fomeg_windows_app_lib::core::util;
 use serde_json::{json, Value};
 
 const ANTHROPIC_REPLY: &str = concat!(
@@ -115,7 +115,7 @@ fn anthropic_custom_and_anthropic_again_share_text_and_preserve_raw_blocks() {
         {"role": "assistant", "content": "Claude reply"},
         {"role": "user", "content": "<system_snapshot>\nnew snapshot\n</system_snapshot>\n\nsecond"},
     ]).as_array().unwrap()[..]);
-    assert!(requests[1].body.get("stream_options").is_none());
+    assert_eq!(requests[1].body["stream_options"], json!({"include_usage": true}));
 
     let anth_history = requests[2].body["messages"].as_array().unwrap();
     assert_eq!(anth_history.len(), 5);
@@ -377,7 +377,7 @@ fn a_server_that_needs_its_reasoning_back_gets_it() {
     let chats = Chats::with_store(ChatStore::at(dir.clone(), config.0.clone()));
     let events = send_in(&config.0, &chats, "creason01", "one", true);
     assert_eq!(kinds(&events), ["thinking", "tool", "tool", "thinking", "delta", "done"]);
-    assert!(events[5].get("no_lookups").is_none());
+    assert!(events[5].get("notes").is_none());
     send_in(&config.0, &chats, "creason01", "two", true);
     drop(chats);
 
@@ -385,7 +385,7 @@ fn a_server_that_needs_its_reasoning_back_gets_it() {
     chats.open_saved("creason01").unwrap().unwrap();
     let events = send_in(&config.0, &chats, "creason01", "three", true);
     assert_eq!(kinds(&events), ["thinking", "delta", "done"]);
-    assert!(events[2].get("no_lookups").is_none());
+    assert!(events[2].get("notes").is_none());
 
     let requests = server.join().unwrap();
     let call = &requests[1].body["messages"][2];
@@ -414,14 +414,15 @@ fn rejected_lookup_results_are_sent_as_text() {
         ("200 OK", "text/event-stream", OPENAI_REPLY),
         ("400 Bad Request", "application/json", r#"{"detail":[{"msg":"bad model"}]}"#),
         ("400 Bad Request", "application/json", r#"{"detail":[{"msg":"bad model"}]}"#),
+        ("400 Bad Request", "application/json", r#"{"detail":[{"msg":"bad model"}]}"#),
     ]);
     let config = config_for("custom", &base);
     let chats = Chats::default();
     let events = send_with_tools(&config.0, &chats, "one");
     assert_eq!(kinds(&events), ["tool", "tool", "thinking", "delta", "done"]);
-    assert_eq!(events[4]["no_lookups"], true);
+    assert_eq!(events[4]["notes"], json!(["no_lookups"]));
     let events = send_with_tools(&config.0, &chats, "two");
-    assert_eq!(events.as_array().unwrap().last().unwrap()["no_lookups"], true);
+    assert_eq!(events.as_array().unwrap().last().unwrap()["notes"], json!(["no_lookups"]));
     let events = send_with_tools(&config.0, &chats, "three");
     assert_eq!(events, json!([{"chat_id": "chat", "kind": "error", "message": "Custom trả về lỗi HTTP 400. bad model"}]));
 
@@ -436,6 +437,75 @@ fn rejected_lookup_results_are_sent_as_text() {
     assert_eq!(m.len(), 4);
     assert!(m[1]["content"].as_str().unwrap().contains("RESULT services"));
     assert!(requests[3].body["tools"].is_array() && requests[4].body.get("tools").is_none());
+    // lỗi không rõ nguyên nhân: bỏ `stream_options` trước, rồi mới bỏ tool
+    let sent = |i: usize| (requests[i].body.get("tools").is_some(), requests[i].body.get("stream_options").is_some());
+    assert_eq!([sent(5), sent(6), sent(7)], [(true, true), (true, false), (false, false)]);
+}
+
+/// Máy chủ tuỳ chỉnh từ chối `stream_options`: gửi lại ngay không kèm nó, các câu sau cũng không; số token thấp bất thường
+/// thì người dùng được báo.
+#[test]
+fn a_custom_server_may_refuse_the_token_count_or_cut_the_question() {
+    const CUT: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Short\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":4096,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n";
+    let (base, server) = mock_server(&[
+        ("422 Unprocessable Entity", "application/json", r#"{"detail":[{"msg":"extra fields not permitted: stream_options"}]}"#),
+        ("200 OK", "text/event-stream", OPENAI_REPLY),
+        ("200 OK", "text/event-stream", CUT),
+    ]);
+    let config = config_for("custom", &base);
+    let chats = Chats::default();
+    let events = send_with_tools(&config.0, &chats, "one");
+    assert_eq!(kinds(&events), ["thinking", "delta", "done"]);
+    assert!(events[2].get("notes").is_none());
+    let events = send_with_tools(&config.0, &chats, "two");
+    assert_eq!(events[1]["notes"], json!(["short_context"]));
+
+    let requests = server.join().unwrap();
+    assert!(requests.iter().all(|r| r.body["tools"].is_array()));
+    assert_eq!([0, 1, 2].map(|i| requests[i].body.get("stream_options").is_some()), [true, false, false]);
+}
+
+/// HTTPS dùng kho chứng chỉ của Windows: thiếu tính năng `platform-verifier` của ureq là app tắt ngay ở yêu cầu đầu tiên.
+#[test]
+fn https_does_not_crash_the_app() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = config_for("custom", &format!("https://{}/v1", listener.local_addr().unwrap()));
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut hello = [0; 5];
+        stream.read_exact(&mut hello).unwrap();
+        hello
+    });
+    let error = AiConfig::load(&config.0).unwrap().list_models("custom").unwrap_err();
+    assert!(error.contains("127.0.0.1"), "{error}");
+    assert_eq!(server.join().unwrap()[0], 0x16, "bắt tay TLS");
+}
+
+/// Dừng khi máy chủ nhận câu hỏi rồi im lặng: lượt kết thúc ngay, câu sau gửi được, log.txt không có gì về câu hỏi.
+#[test]
+fn stop_ends_a_question_the_server_never_answers() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let config = config_for("custom", &base);
+    let chats = Chats::default();
+    for text in ["one", "two"] {
+        let stop = Stop::default();
+        let (events, waited) = thread::scope(|s| {
+            let turn = s.spawn(|| {
+                let events = send_until(&config.0, &chats, text, &stop);
+                (events, Instant::now())
+            });
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            read_request(&mut stream);
+            let asked = Instant::now();
+            stop.stop();
+            let (events, ended) = turn.join().unwrap();
+            (events, ended - asked)
+        });
+        assert_eq!(events, json!([{"chat_id": "chat", "kind": "done", "stop_reason": "cancelled", "usage": null}]));
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
+    }
 }
 
 const REFUSED: &str = concat!(
@@ -520,7 +590,7 @@ fn send_in(config: &Path, chats: &Chats, chat_id: &str, text: &str, tools: bool)
     } else {
         None
     };
-    chats.send(prepared, chat_id, text, None, &[], kit, &AtomicBool::new(false), &|event| {
+    chats.send(prepared, chat_id, text, None, &[], kit, &Stop::default(), &|event| {
         events.borrow_mut().push(serde_json::to_value(event).unwrap());
     });
     Value::Array(events.into_inner())
@@ -586,6 +656,14 @@ fn listing_uses_saved_provider_credentials_and_maps_http_errors() {
 }
 
 fn send(config: &Path, chats: &Chats, text: &str, context: Option<&str>) -> Value {
+    send_full(config, chats, text, context, &Stop::default())
+}
+
+fn send_until(config: &Path, chats: &Chats, text: &str, stop: &Stop) -> Value {
+    send_full(config, chats, text, None, stop)
+}
+
+fn send_full(config: &Path, chats: &Chats, text: &str, context: Option<&str>, stop: &Stop) -> Value {
     let events = RefCell::new(Vec::new());
     let prepared = AiConfig::load(config).unwrap().prepare_send().unwrap();
     chats.send(
@@ -595,7 +673,7 @@ fn send(config: &Path, chats: &Chats, text: &str, context: Option<&str>) -> Valu
         context.map(str::to_owned),
         &[],
         None,
-        &AtomicBool::new(false),
+        stop,
         &|event| {
             events
                 .borrow_mut()
@@ -616,6 +694,7 @@ impl TempConfig {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        util::use_test_data_dir(); // các lỗi máy chủ được ghi vào log.txt
         let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!("fomeg-ai-http-{}-{stamp}-{seq}", std::process::id()));
         fs::create_dir(&dir).unwrap();

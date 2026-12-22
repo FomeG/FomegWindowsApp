@@ -300,8 +300,10 @@ All AI command args are snake_case exactly as written.
 ```
 A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"` delta separates rounds). `usage` sums all rounds;
 it is `null` when the server sent no token counts. `done` and `error` carry `save_error: "<reason>"` only when the finished turn could not be
-written to the saved conversation (full drive, blocked folder); the turn itself is fine. `done` carries `no_lookups: true` only when the server
-rejected requests with tools, so this answer was finished without (further) look-ups. The state shown for `retry` ends with the next event of the
+written to the saved conversation (full drive, blocked folder); the turn itself is fine. `done` carries `notes: [code]` only when there is
+something to say about the answer (an unknown code shows nothing): `no_lookups` = the server rejected requests with tools, so this answer was
+finished without (further) look-ups; `short_context` = the token count of a Custom server says that it read only part of what was sent (its
+context length is too small). The state shown for `retry` ends with the next event of the
 chat, whatever it is. A turn may finish without any text: the UI says that there is no answer. A refusal is an `error` whose text ends with the
 server's explanation, when it gave one.
 
@@ -331,7 +333,7 @@ in earlier turns may be stale. Reopening a chat this run already saved (switchin
 - `ai_chat_open({ chat_id })` → `null` (not in memory and not saved / gone / option off) or `{ id, title, dropped, msgs: [Msg] }`.
   If the chat is still in memory (e.g. after a webview reload), memory wins. Otherwise the saved turns are loaded into the backend under
   `chat_id`, so the next `ai_send` with that id continues the conversation. `Msg` = `{ role: "user", text, disk, ports, cleanup }` |
-  `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }], at, no_lookups? }` (tool ids unique per
+  `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }], at, notes? }` (tool ids unique per
   message; `at` = when the reply was finished, ms, 0 = unknown; `text` may be empty) |
   `{ role: "error", text }` (a refused turn). Rejects: bad id (`ai.err.chat_id`), a turn of that chat is running (`ai.err.busy`),
   unreadable file (`ai.err.chat_unreadable`; the file is set aside), no key to decrypt it (`ai.err.chat_locked`; the file stays), I/O error

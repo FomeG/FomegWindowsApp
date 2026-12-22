@@ -474,11 +474,8 @@ fn write(scope: &str, name: &str, new: Option<&Val>) -> Result<(), String> {
     let (k, _) = root.create_subkey_with_flags(sub, KEY_SET_VALUE).map_err(reg_err)?;
     match new {
         Some(v) => {
-            let mut bytes: Vec<u8> = v.value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-            bytes.shrink_to_fit();
-            #[allow(clippy::useless_conversion)]
-            let bytes = bytes.into();
-            k.set_raw_value(name, &RegValue { bytes, vtype: if v.expand { RegType::REG_EXPAND_SZ } else { RegType::REG_SZ } }).map_err(reg_err)
+            let bytes: Vec<u8> = v.value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+            k.set_raw_value(name, &RegValue { bytes: bytes.into(), vtype: if v.expand { RegType::REG_EXPAND_SZ } else { RegType::REG_SZ } }).map_err(reg_err)
         }
         None => match k.delete_value(name) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(reg_err(e)),

@@ -32,7 +32,7 @@ use serde_json::Value;
 use windows::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_INVALID_PARAMETER};
 
 use super::wire::{answer_blocks, strip_exchange};
-use super::{HistoryTurn, ToolStep, UserMessage};
+use super::{HistoryTurn, Notes, ToolStep, UserMessage};
 use crate::core::user_rights;
 use crate::tr;
 
@@ -118,8 +118,8 @@ pub(super) enum MsgView {
         tools: Vec<ToolStep>,
         /// lúc trả lời xong (ms), 0 = không rõ
         at: u64,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        no_lookups: bool,
+        #[serde(skip_serializing_if = "Notes::is_empty")]
+        notes: Notes,
     },
     Error {
         text: String,
@@ -812,7 +812,7 @@ fn disk_copy(history: &[HistoryTurn]) -> (Vec<HistoryTurn>, u32) {
             frame: None,
             stop_reason: turn.stop_reason.clone(),
             refusal: turn.refusal.clone(),
-            no_lookups: turn.no_lookups,
+            notes: turn.notes.clone(),
             usage: turn.usage.clone(),
             steps: turn.steps.clone(),
             at_ms: turn.at_ms,
@@ -869,7 +869,7 @@ pub(super) fn messages(turns: &[HistoryTurn]) -> Vec<MsgView> {
                 usage: turn.usage.clone(),
                 tools: turn.steps.clone(),
                 at: turn.at_ms,
-                no_lookups: turn.no_lookups,
+                notes: turn.notes.clone(),
             });
         }
         if turn.refused() {
@@ -950,7 +950,7 @@ mod tests {
             frame: None,
             stop_reason: "end_turn".into(),
             refusal: String::new(),
-            no_lookups: false,
+            notes: Notes::default(),
             usage: json!({"input_tokens": 10, "output_tokens": 5}),
             steps: vec![ToolStep {
                 id: "tu_1".into(),

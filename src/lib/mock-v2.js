@@ -572,9 +572,10 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
   }
 
   function stream(chat_id, text, provider, model, disk, ports, cleanup) {
-    // câu hỏi thử các trạng thái của máy chủ: "quá tải" = thử lại rồi trả lời, "không tra cứu", "trả lời trống"
+    // câu hỏi thử các trạng thái của máy chủ: "quá tải" = thử lại rồi trả lời, "không tra cứu" / "ngữ cảnh ngắn" = ghi chú dưới câu trả lời, "trả lời trống"
     const asks = (s) => (text || '').toLowerCase().includes(s);
-    const no_lookups = asks('không tra cứu') || undefined;
+    const codes = [asks('không tra cứu') && 'no_lookups', asks('ngữ cảnh ngắn') && 'short_context'].filter(Boolean);
+    const notes = codes.length ? codes : undefined;
     const body = (disk && diskReply?.(disk.focus)) || (ports && portsReply?.()) || (cleanup && cleanupReply?.()) || reply(text);
     const words = asks('trả lời trống') ? [] : (`Phản hồi mô phỏng từ **${provider}** · ${model}.\n\n` + body).split(/(\s+)/);
     let i = 0;
@@ -588,9 +589,9 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
         saveTurn(
           chat_id,
           { role: 'user', text, disk: !!disk, ports: !!ports, cleanup: !!cleanup },
-          { role: 'assistant', text: words.join(''), stop, usage, tools: calls.map(([name, label, args], k) => ({ id: `tool_${chat_id}_${k}`, name, label, args, done: true, ok: true, chars: 1200 })), at: Date.now(), no_lookups },
+          { role: 'assistant', text: words.join(''), stop, usage, tools: calls.map(([name, label, args], k) => ({ id: `tool_${chat_id}_${k}`, name, label, args, done: true, ok: true, chars: 1200 })), at: Date.now(), notes },
         );
-        emit('ai', { ...out, kind: 'done', stop_reason: stop, usage, no_lookups });
+        emit('ai', { ...out, kind: 'done', stop_reason: stop, usage, notes });
         return;
       }
       const n = 1 + Math.floor(rand() * 4);

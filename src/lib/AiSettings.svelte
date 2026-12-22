@@ -39,6 +39,10 @@
       return '';
     }
   }
+  /** Cổng mặc định của Ollama. */
+  function isOllama(url) {
+    return /^https?:\/\/[^/]*:11434(\/|$)/.test(url || '');
+  }
   // Khoá đã lưu là của máy chủ cũ: đổi sang máy chủ khác thì app xoá nó, trừ khi người dùng chọn gửi nó tới địa chỉ mới.
   async function saveBase(target, e) {
     const input = e.currentTarget;
@@ -90,6 +94,9 @@
       </OptionRow>
 
       <OptionRow glyph="network" title={target === 'custom' ? t('settings.ai.base_required') : 'Base URL'} desc={target === 'custom' ? 'LM Studio, Ollama (http://localhost:11434/v1), OpenRouter, proxy…' : t('settings.ai.base_desc')}>
+        {#snippet below()}
+          {#if target === 'custom' && isOllama(active.base_url)}<span class="muted small">{t('settings.ai.ollama_context')}</span>{/if}
+        {/snippet}
         <input id="{uid}-base" type="url" class="inp" aria-label="Base URL" value={active.base_url} placeholder={target === 'custom' ? 'http://localhost:1234/v1' : active.default_base_url} required={target === 'custom'} spellcheck="false" onchange={(e) => saveBase(target, e)} onkeydown={commitOnEnter} />
       </OptionRow>
 

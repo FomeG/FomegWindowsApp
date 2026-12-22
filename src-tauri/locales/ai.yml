@@ -78,6 +78,30 @@ ai.err.make_request:
 ai.err.network:
   vi: 'Không kết nối được tới %{host}.'
   en: 'Could not connect to %{host}.'
+ai.err.no_host:
+  vi: 'Không tìm thấy máy chủ %{host}. Hãy kiểm tra địa chỉ và kết nối mạng.'
+  en: 'Server %{host} not found. Check the address and your network connection.'
+ai.err.refused_connection:
+  vi: '%{host} không nhận kết nối ở cổng %{port}. Máy chủ có thể chưa chạy.'
+  en: '%{host} refused the connection on port %{port}. The server may not be running.'
+ai.err.certificate:
+  vi: 'Windows không tin chứng chỉ bảo mật của %{host}, nên app không gửi gì. Hãy kiểm tra ngày giờ của máy, hoặc chứng chỉ của mạng công ty / phần mềm diệt virus.'
+  en: 'Windows does not trust the security certificate of %{host}, so nothing was sent. Check the date and time of this PC, or the certificate of your company network or antivirus.'
+ai.err.proxy:
+  vi: 'Proxy đặt trong Windows không cho kết nối tới %{host}. Hãy kiểm tra Cài đặt Windows → Mạng → Proxy.'
+  en: 'The proxy set in Windows did not allow a connection to %{host}. Check Windows Settings → Network → Proxy.'
+ai.err.silent:
+  vi: '%{host} không trả lời trong %{wait}.'
+  en: '%{host} did not answer within %{wait}.'
+ai.err.lost:
+  vi: 'Mất kết nối tới %{host} khi đang trả lời.'
+  en: 'The connection to %{host} was lost while it was answering.'
+ai.wait.s:
+  vi: '%{n} giây'
+  en: '%{n} seconds'
+ai.wait.min:
+  vi: '%{n} phút'
+  en: '%{n} minutes'
 ai.err.forbidden:
   vi: 'API key không hợp lệ hoặc không có quyền truy cập.'
   en: 'Invalid API key or no access.'

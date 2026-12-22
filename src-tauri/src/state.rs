@@ -431,7 +431,7 @@ pub struct AppState {
     pub scan_summary: Mutex<ScanSummary>,
     pub wake: Mutex<Option<SyncSender<()>>>,
     pub chats: ai::Chats,
-    pub ai_cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub ai_cancel: Mutex<HashMap<String, ai::Stop>>,
     pub cleanup: crate::core::cleanup::Cleaner,
     /// lần quét dung lượng ổ đĩa hiện tại (trang Ổ cứng); None = đã đóng / chưa quét
     pub du: Mutex<Option<Arc<crate::core::du::Scan>>>,

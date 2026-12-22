@@ -131,6 +131,7 @@ export default {
   'settings.ai.base_move_ok': 'Change address',
   'settings.ai.base_required': 'Base URL (required)',
   'settings.ai.base_desc': 'Leave empty = the provider’s default address.',
+  'settings.ai.ollama_context': 'Ollama reads only about 4k tokens by default, too little for this assistant. In the Ollama app open Settings → Context length and choose at least 32k, better 64k (or set the variable OLLAMA_CONTEXT_LENGTH).',
   'settings.ai.model_desc': 'Type a name or load the list from the provider.',
   'settings.ai.model_ph': 'Type or pick a model',
   'settings.ai.load_models': 'Load model list',

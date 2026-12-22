@@ -76,6 +76,13 @@
     else toasts.error(t('ai.toast.copy_failed'));
   }
 
+  /** Ghi chú dưới một câu trả lời; mã lạ -> không hiện gì. */
+  function noteText(code) {
+    if (code === 'no_lookups') return t('ai.no_lookups');
+    if (code === 'short_context') return t('ai.short_context');
+    return '';
+  }
+
   // "pid: 42, name: chrome" – tham số gọn của một lần tra cứu
   const argText = (a) => Object.entries(a || {}).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ');
 
@@ -200,9 +207,10 @@
             {:else if !m.streaming && !m.text.trim()}
               <p class="msg-note muted small">{t('ai.no_answer')}</p>
             {/if}
-            {#if m.no_lookups}
-              <p class="msg-note muted small"><Glyph name="info" size={12} /> {t('ai.no_lookups')}</p>
-            {/if}
+            {#each m.notes || [] as code (code)}
+              {@const note = noteText(code)}
+              {#if note}<p class="msg-note muted small"><Glyph name="info" size={12} /> {note}</p>{/if}
+            {/each}
             {#if !m.streaming && m.text}
               <div class="msg-foot">
                 <button type="button" class="icon-btn xs" title={t('ai.copy')} aria-label={t('ai.copy_aria')} onclick={() => copy(m)}><Glyph name="copy" size={12} /></button>

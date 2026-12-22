@@ -100,6 +100,7 @@ export default {
   'ai.retrying': 'The AI server could not answer yet, trying again…',
   'ai.no_answer': 'The assistant gave no answer. Ask again or be more specific.',
   'ai.no_lookups': 'The AI server did not accept look-ups for this question, so the answer may lack data from this PC.',
+  'ai.short_context': 'The server seems to have read only part of what was sent, because the model’s context length is too small, so the answer may be wrong. Raise it (in Ollama: Settings → Context length, at least 32k).',
   'ai.copy': 'Copy',
   'ai.copy_aria': 'Copy reply',
   'ai.toast.copied': 'Reply copied',
