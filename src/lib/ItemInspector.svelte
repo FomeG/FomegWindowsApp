@@ -23,6 +23,7 @@
   import RamCell from './RamCell.svelte';
   import ModeSelect from './ModeSelect.svelte';
   import StatePill from './StatePill.svelte';
+  import RecentChanges from './RecentChanges.svelte';
   import { t } from './i18n.svelte.js';
 
   let { list, item = null, selCount = 0, overlay = false, onclose } = $props();
@@ -305,6 +306,8 @@
           <div class="res-head"><Glyph name="check" size={14} /><b>{t('startup.ov.selected', { count: selCount })}</b><span class="res-val" style="color:rgb({C.mem})">{fmtMB(selRam)}</span></div>
           <div class="res-sub muted">{t(isSvcList ? 'startup.ov.sel_ram_hint_svc' : 'startup.ov.sel_ram_hint')}</div>
         </section>
+      {:else}
+        <RecentChanges page={list} onpick={pick} />
       {/if}
 
       <section class="insp-card res">

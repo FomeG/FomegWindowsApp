@@ -3,6 +3,7 @@ pub mod actions;
 pub mod ai;
 pub mod apps;
 pub mod autostart;
+pub mod changes;
 pub mod leftovers;
 pub mod agent_pipe;
 pub mod agent_tools;

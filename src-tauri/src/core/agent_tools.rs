@@ -71,6 +71,7 @@ pub fn label(name: &str) -> &'static str {
         "process_tree" => "cây tiến trình",
         "startup_items" => "mục khởi động",
         "services" => "dịch vụ",
+        "recent_changes" => "thay đổi gần đây",
         "service_details" => "chi tiết dịch vụ",
         "ports" => "cổng mạng",
         "drives" => "ổ đĩa",
@@ -183,6 +184,7 @@ impl<'a> Toolbox<'a> {
                     "measure": { "type": "boolean" }
                 }
             })),
+            tool("recent_changes", "What THIS app changed in Windows startup lately (newest first, up to 50): startup items switched on or off and services whose start type was changed, with the state before, after and now. Use it for \"what did I turn off\", \"since when\", or when something stopped working after a change. Changes made by other programs are not listed. To put something back, tell the user to press Undo under Recent changes on the Startup or Services page, or propose it in a `dich_vu` block.", none()),
             tool("app_folders", "Folders that belong to ONE installed app (install folder + data folders in AppData, ProgramData, Program Files, profile dot-folders found by the app's name / exe / publisher), measured, with folders also used by another installed app marked shared. Use it before advising to uninstall, or to say what stays after uninstalling.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Part of the app name as listed by installed_apps" } }, "required": ["name"] })),
             tool("leftovers", "What uninstalled apps left behind: folders of apps that were removed (the app remembers apps it saw before), data of Store apps that are no longer installed, and WindowsApps folders no longer used by this account (packages other accounts still use, packages no account uses any more, old versions, orphans – those are only reported). Measured sizes. Folders can be proposed for deletion in an `xoa` block. Takes up to ~15 s.", none()),
             tool("environment_variables", "Windows environment variables of the user and of the system, read from the registry like the Environment Variables dialog: raw value (with %VAR% unexpanded) and its expansion, REG_EXPAND_SZ, list variables (Path, PSModulePath, PATHEXT…) split into entries marked missing folder / duplicate / already in the system variable, effective PATH length. Only values that are clearly harmless (paths, numbers, a few well-known variables) are shown; every other value is hidden as •••• because it may be a secret – hidden does not mean broken, and never ask for it. Changes are proposed in a `bien_moi_truong` block, never made by you.", json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Only variables whose name contains this (e.g. path)" } } })),
@@ -208,6 +210,10 @@ impl<'a> Toolbox<'a> {
             "process_report" => self.process_report(arg_pid(args)?),
             "process_tree" => self.process_tree(arg_pid(args)?),
             "startup_items" => self.startup_items(args),
+            "recent_changes" => {
+                let changes = crate::core::changes::list()?;
+                Ok(changes_text(&changes, self.scan()))
+            }
             "services" => self.services(args),
             "service_details" => self.service_details(arg_str(args, "name").ok_or("Thiếu `name`.")?),
             "ports" => self.ports(args),
@@ -818,6 +824,38 @@ fn dur(secs: u64) -> String {
     if d > 0 { format!("{d} ngày {h} giờ") } else if h > 0 { format!("{h} giờ {m} phút") } else { format!("{m} phút") }
 }
 
+/// Lịch sử bật / tắt, đổi kiểu khởi động của app (`changes`, mới nhất trước), kèm trạng thái lúc này theo lần quét.
+fn changes_text(changes: &[crate::core::changes::Change], scan: &ScanResult) -> String {
+    const MAX: usize = 50;
+    let vi = |s: &str| if s == "on" { "bật".into() } else if s == "off" { "tắt".into() } else { s.to_owned() };
+    let mut rows = Vec::new();
+    for c in changes {
+        for s in &c.steps {
+            let (what, name, now) = if s.kind == "svc" {
+                let it = scan.services.iter().find(|x| scan::svc_base(x).eq_ignore_ascii_case(&s.key));
+                ("dịch vụ", it.map_or_else(|| s.key.clone(), |x| format!("{} ({})", x.name, x.key1)), it.map(|x| x.start_type.clone()))
+            } else {
+                let it = scan.startup.iter().find(|x| x.id == s.key);
+                let name = it.map_or_else(|| s.key.rsplit('|').next().unwrap_or_default().to_owned(), |x| x.name.clone());
+                ("khởi động", name, it.map(|x| vi(if x.on { "on" } else { "off" })))
+            };
+            rows.push(format!("{} · {what} · {} · {} → {} · {}", time_text(c.at), ellipsis(&name, 120), vi(&s.before), vi(&s.after), now.unwrap_or_else(|| "không còn mục này".into())));
+        }
+    }
+    if rows.is_empty() {
+        return "App chưa bật / tắt mục khởi động hay đổi kiểu khởi động của dịch vụ nào (hoặc người dùng đã xoá lịch sử). Thay đổi làm bằng chương trình khác không có ở đây.".into();
+    }
+    let mut s = format!("{} thay đổi do app này làm, mới nhất trước. Thay đổi làm bằng chương trình khác không có ở đây. Cột: lúc · loại · tên · trước → sau · bây giờ\n", rows.len());
+    for r in rows.iter().take(MAX) {
+        s.push_str(r);
+        s.push('\n');
+    }
+    if rows.len() > MAX {
+        let _ = writeln!(s, "… còn {} thay đổi cũ hơn.", rows.len() - MAX);
+    }
+    s
+}
+
 fn time_text(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|t| t.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
@@ -1088,6 +1126,26 @@ mod tests {
         assert!(t.own.is_some());
     }
 
+    #[test]
+    fn recent_changes_name_the_item_and_its_state_now() {
+        use crate::core::changes::{Change, Step};
+        let step = |kind: &str, key: &str, before: &str, after: &str| Step { kind: kind.into(), key: key.into(), before: before.into(), after: after.into() };
+        let scan = ScanResult {
+            startup: vec![Item { id: "Run:hkcu\\run|discord".into(), kind: "Run".into(), name: "Discord".into(), on: false, ..Item::default() }],
+            services: vec![Item { kind: "Svc".into(), key1: "cbdhsvc_1a2b".into(), name: "Clipboard".into(), per_user: true, start_type: "auto".into(), ..Item::default() }],
+            ..ScanResult::default()
+        };
+        assert!(changes_text(&[], &scan).starts_with("App chưa"));
+        let s = changes_text(
+            &[Change { id: 2, at: 0, steps: vec![step("item", "Run:hkcu\\run|discord", "on", "off"), step("svc", "cbdhsvc", "delayed", "demand")] }, Change { id: 1, at: 0, steps: vec![step("item", "Run:hkcu\\run|gone", "off", "on")] }],
+            &scan,
+        );
+        assert!(s.starts_with("3 thay đổi"), "{s}");
+        assert!(s.contains("khởi động · Discord · bật → tắt · tắt"), "{s}");
+        assert!(s.contains("dịch vụ · Clipboard (cbdhsvc_1a2b) · delayed → demand · auto"), "{s}");
+        assert!(s.contains("khởi động · gone · tắt → bật · không còn mục này"), "{s}");
+    }
+
     /// AppData giả: ghi lại số phút tool metrics_history hỏi.
     struct Rec(std::cell::Cell<u32>);
     impl AppData for Rec {
@@ -1264,6 +1322,7 @@ mod tests {
             ("process_tree", json!({ "pid": me })),
             ("startup_items", json!({ "enabled_only": true })),
             ("services", json!({ "running_only": true, "limit": 5 })),
+            ("recent_changes", json!({})),
             ("service_details", json!({ "name": "eventlog" })),
             ("ports", json!({})),
             ("drives", json!({})),

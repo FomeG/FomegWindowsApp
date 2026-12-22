@@ -655,6 +655,9 @@ table.tools td:last-child { width: 1%; }
 .env-hist .link-row { flex: 1; min-width: 0; margin: 0; width: auto; }
 .env-hist .btn { flex: none; }
 .env-clear { margin-left: auto; }
+.hist-steps { max-height: 220px; overflow: auto; padding-left: 10px; border-left: 2px solid var(--border); }
+.hist-steps .link-row { margin: 0; width: 100%; }
+.hist-more { align-self: flex-start; }
 .cl-big { display: inline-flex; align-items: center; gap: 6px; }
 .cl-big img { flex: none; }
 /* Dọn dẹp: cây chọn phần cần dọn (CleanupTree) + chân dính ở đáy ngăn chi tiết */

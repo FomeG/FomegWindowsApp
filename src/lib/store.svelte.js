@@ -61,6 +61,8 @@ class Store {
   pending = new SvelteSet(); // id đang xử lý
   selStartup = new SvelteSet();
   selServices = new SvelteSet();
+  /** tăng sau mỗi lần app bật / tắt, đổi kiểu khởi động, chạy / dừng: "Thay đổi gần đây" đọc lại */
+  changeSeq = $state(0);
 
   // giao diện
   page = $state('dashboard');
@@ -165,6 +167,7 @@ class Store {
   #end(ids) {
     for (const id of ids) { this.pending.delete(id); this.#touched.add(id); }
     if (!--this.#ops) for (const ok of this.#idle.splice(0)) ok();
+    this.changeSeq++;
   }
 
   /** Gọi trong $effect của trang đang hiện dịch vụ: dịch vụ đang chuyển trạng thái được hỏi lại mỗi giây cho tới khi xong (tối đa 60

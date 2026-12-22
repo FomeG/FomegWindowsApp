@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use super::changes::Batch;
 use super::registry;
 use super::scan::{refresh_service, svc_base, svc_item};
 use super::services::SvcErr;
@@ -7,8 +8,8 @@ use super::util::log_line;
 use crate::tr;
 use super::{services, tasks, Item};
 
-/// Bật/tắt một mục khởi động. Trả về item đã cập nhật.
-pub fn toggle(mut it: Item, on: bool) -> Result<Item, String> {
+/// Bật/tắt một mục khởi động. Trả về item đã cập nhật; điều đã đổi được ghi vào `log` (lịch sử để hoàn tác).
+pub fn toggle(mut it: Item, on: bool, log: &Batch) -> Result<Item, String> {
     if it.on == on {
         return Ok(it);
     }
@@ -29,20 +30,23 @@ pub fn toggle(mut it: Item, on: bool) -> Result<Item, String> {
         "Service" | "Svc" => {
             // đọc lại trước: chương trình khác có thể đã đổi nó sau lần quét (đang "Tắt hẳn" thì không kéo về Thủ công)
             let mut now = services::query_one(&it.key1)?;
-            if is_auto(&now.start_type) != on {
+            let was = now.start_type.clone();
+            if is_auto(&was) != on {
                 if on { services::turn_on(&it.key1)? } else { services::set_mode(&it.key1, "demand")? }
                 super::svc_off::note(svc_base(&it), !on);
-                log_line(&format!("[{}] {} ({}): {} -> {}", it.kind, it.name, it.source, now.start_type, if on { "BẬT" } else { "TẮT" }));
+                log_line(&format!("[{}] {} ({}): {} -> {}", it.kind, it.name, it.source, was, if on { "BẬT" } else { "TẮT" }));
                 now.start_type = if on { "auto" } else { "demand" }.into();
             }
             // đã đổi xong thì không báo lỗi chỉ vì lần đọc lại không được
             let fresh = refresh_service(&it.key1).unwrap_or_else(|_| Item { publisher: it.publisher.clone(), is_ms: it.is_ms, ..svc_item(now) });
+            log.service(svc_base(&fresh), &was, &fresh.start_type);
             return Ok(Item { kind: it.kind, id: it.id, source: it.source, shared: it.shared, ..fresh });
         }
         "Packaged" => registry::set_packaged(&it.key1, on)?,
         _ => return Err(tr!("startup.err.kind_unsupported")),
     }
     it.on = on;
+    log.item(&it.id, on);
     log_line(&format!("[{}] {} ({}) -> {}", it.kind, it.name, it.source, if on { "BẬT" } else { "TẮT" }));
     Ok(it)
 }
@@ -52,18 +56,20 @@ fn is_auto(start_type: &str) -> bool {
 }
 
 /// None = đã đổi xong nhưng không đọc lại được dịch vụ.
-pub fn service_mode(name: &str, mode: &str) -> Result<Option<Item>, SvcErr> {
+pub fn service_mode(name: &str, mode: &str, log: &Batch) -> Result<Option<Item>, SvcErr> {
     let before = services::query_one(name).ok().map(svc_item);
     services::set_mode(name, mode)?;
     let was = before.as_ref().map_or("?", |b| b.start_type.as_str());
     log_line(&format!("[Dịch vụ] {name}: {was} -> {mode}"));
+    let fresh = refresh_service(name).ok();
     if let Some(b) = &before {
+        log.service(svc_base(b), was, fresh.as_ref().map_or(mode, |s| s.start_type.as_str()));
         // chỉ nhớ dịch vụ app chuyển từ Tự động đi; Thủ công -> Tắt hẳn vẫn giữ điều đã nhớ
         if is_auto(mode) || is_auto(was) {
             super::svc_off::note(svc_base(b), !is_auto(mode));
         }
     }
-    Ok(refresh_service(name).ok())
+    Ok(fresh)
 }
 
 pub fn service_control(name: &str, start: bool) -> Result<Option<Item>, SvcErr> {

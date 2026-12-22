@@ -1,4 +1,5 @@
 // Các command Tauri. Việc nặng / có thể chờ đều chạy trong spawn_blocking để giao diện không bị treo.
+use crate::core::changes::{Batch, Change};
 use crate::core::crash::caught;
 use crate::core::util::lock;
 use std::collections::HashMap;
@@ -302,13 +303,14 @@ pub struct ToggleRes {
 pub async fn toggle_items(state: St<'_>, items: Vec<Item>, on: bool) -> Result<Vec<ToggleRes>, String> {
     let st = state.inner().clone();
     blocking(move || {
-        items
+        let log = Batch::default();
+        let out = items
             .into_iter()
             .map(|it| {
                 let id = it.id.clone();
                 let what = format!("[{}] {} ({})", it.kind, it.name, it.source);
                 // mục này sập thì kết quả của các mục đã xong vẫn về tới giao diện
-                match caught(|| actions::toggle(it, on)).unwrap_or_else(|| Err(tr!("errors.internal"))) {
+                match caught(|| actions::toggle(it, on, &log)).unwrap_or_else(|| Err(tr!("errors.internal"))) {
                     Ok(it) => {
                         st.note_item(&it);
                         ToggleRes { id, ok: true, item: Some(it), error: None }
@@ -319,7 +321,9 @@ pub async fn toggle_items(state: St<'_>, items: Vec<Item>, on: bool) -> Result<V
                     }
                 }
             })
-            .collect()
+            .collect();
+        log.save();
+        out
     })
     .await
 }
@@ -399,7 +403,24 @@ pub async fn service_states(state: St<'_>, names: Vec<String>) -> Result<Vec<Svc
 #[tauri::command]
 pub async fn service_set_mode(state: St<'_>, names: Vec<String>, mode: String) -> Result<Vec<SvcRes>, String> {
     let st = state.inner().clone();
-    blocking(move || svc_batch(&st, names, &format!("đặt kiểu khởi động {mode}"), |n| actions::service_mode(n, &mode))).await
+    blocking(move || {
+        let log = Batch::default();
+        let out = svc_batch(&st, names, &format!("đặt kiểu khởi động {mode}"), |n| actions::service_mode(n, &mode, &log));
+        log.save();
+        out
+    })
+    .await
+}
+
+/// Những lần bật / tắt, đổi kiểu khởi động gần đây (mới nhất trước). Hoàn tác = giao diện gọi lại hai lệnh ở trên.
+#[tauri::command]
+pub async fn changes_list() -> Result<Vec<Change>, String> {
+    blocking(crate::core::changes::list).await?
+}
+
+#[tauri::command]
+pub async fn changes_clear() -> Result<(), String> {
+    blocking(crate::core::changes::clear).await?
 }
 
 #[tauri::command]

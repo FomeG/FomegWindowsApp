@@ -51,6 +51,9 @@ startup.err.changed:
 startup.err.name_taken:
   vi: 'Đã có một mục khác cùng tên trong %{key}, lệnh: %{command}. App không ghi đè; hãy xoá hoặc đổi tên một trong hai mục trong Registry Editor.'
   en: 'Another entry with the same name is already in %{key}, command: %{command}. The app does not overwrite it; delete or rename one of the two in Registry Editor.'
+startup.err.history:
+  vi: 'Không đọc hoặc xoá được lịch sử thay đổi (%{error}).'
+  en: 'The change history could not be read or cleared (%{error}).'
 startup.err.kind_unsupported:
   vi: 'Loại mục này chưa hỗ trợ.'
   en: 'This item type is not supported yet.'

@@ -208,7 +208,7 @@ Mở trợ lý bằng **Ctrl+J** ở bất kỳ trang nào. Bạn cũng có th�
   - **Tùy chỉnh (OpenAI-compatible)**: mọi dịch vụ tương thích OpenAI (LM Studio, Ollama, OpenRouter, proxy…). Cần nhập Base URL, API key không bắt buộc.
 
   Bấm **Tải danh sách model** để chọn model, và **Kiểm tra kết nối** để thử khoá / địa chỉ.
-- **Tự tra cứu máy.** Trợ lý có 20 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng (tới 6 giờ), khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
+- **Tự tra cứu máy.** Trợ lý có 21 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng (tới 6 giờ), khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
 - **Gửi kèm tình trạng máy** là tuỳ chọn (mặc định tắt): nếu bật, mỗi câu hỏi gửi kèm CPU, RAM, GPU, ổ đĩa, các tiến trình nặng, số mục khởi động và dịch vụ. Khi trợ lý không được tự tra cứu máy thì kèm cả tên các mục khởi động đang bật.
 - **Gửi dòng lệnh** (mặc định bật): dòng lệnh của tiến trình, mục khởi động và dịch vụ được gửi sau khi che bí mật. Tắt thì trợ lý và máy chủ MCP chỉ gửi đường dẫn tệp chạy.
 - Trợ lý trả lời bằng ngôn ngữ giao diện đang chọn.
@@ -239,7 +239,7 @@ Bấm nút trên thẻ sẽ mở một popup. App kiểm tra lại từng mục 
 
 ## Dùng với agent ngoài (MCP)
 
-App kèm sẵn `fomeg-windows-app-mcp.exe`, một máy chủ MCP **chỉ đọc**. Nó dùng cùng bộ 20 công cụ với trợ lý trong app, nên các agent AI bên ngoài xem được máy này nhưng không thay đổi được gì.
+App kèm sẵn `fomeg-windows-app-mcp.exe`, một máy chủ MCP **chỉ đọc**. Nó dùng cùng bộ 21 công cụ với trợ lý trong app, nên các agent AI bên ngoài xem được máy này nhưng không thay đổi được gì.
 
 - Máy chủ giao tiếp qua stdio, không mở cổng mạng và không hỏi UAC. Ứng dụng AI tự chạy nó khi cần.
 - Mỗi lần mở, app giải nén (hoặc cập nhật) tệp này vào `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe`.
@@ -252,7 +252,7 @@ Ví dụ với Claude Code (PowerShell):
 claude mcp add --scope user fomeg-windows-app -- "$env:LOCALAPPDATA\fomeg-windows-app\fomeg-windows-app-mcp.exe"
 ```
 
-Danh sách công cụ: `system_overview`, `hardware`, `metrics_history`, `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`, `service_details`, `ports`, `drives`, `disk_usage`, `scan_folder`, `folder_files`, `cleanup_report`, `installed_apps`, `app_folders`, `leftovers`, `environment_variables`, `app_info`.
+Danh sách công cụ: `system_overview`, `hardware`, `metrics_history`, `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`, `service_details`, `recent_changes`, `ports`, `drives`, `disk_usage`, `scan_folder`, `folder_files`, `cleanup_report`, `installed_apps`, `app_folders`, `leftovers`, `environment_variables`, `app_info`.
 
 <!-- ảnh: screenshots/cai-dat-mcp.png – Cài đặt → Agent (MCP), đã chọn Claude Code, thấy các bước và lệnh -->
 
@@ -348,6 +348,7 @@ Số đo trên máy thử:
 | `%LOCALAPPDATA%\fomeg-windows-app\chats\` | Tối đa 20 cuộc trò chuyện gần nhất với trợ lý AI, mã hoá bằng DPAPI (khi bật Giữ cuộc trò chuyện khi đóng app) |
 | `%LOCALAPPDATA%\fomeg-windows-app\pubcache.json` | Cache nhà phát hành, giúp mở app nhanh |
 | `%LOCALAPPDATA%\fomeg-windows-app\env_history.dat` | 100 thay đổi biến môi trường gần nhất kèm giá trị cũ, để Hoàn tác; mã hoá bằng DPAPI, xoá được bằng nút "Xoá lịch sử" ở trang Biến môi trường |
+| `%LOCALAPPDATA%\fomeg-windows-app\changes.json` | 100 lần gần nhất app bật / tắt mục khởi động hoặc đổi kiểu khởi động của dịch vụ (tên mục, trạng thái trước và sau), để Hoàn tác; xoá được bằng nút "Xoá lịch sử" ở trang Khởi động / Dịch vụ |
 | `%LOCALAPPDATA%\fomeg-windows-app\apps_seen.json`, `apps_removed.json` | Ứng dụng đã thấy / đã gỡ, để tìm phần còn sót |
 | `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` | Máy chủ MCP do app tự giải nén |
 | `%LOCALAPPDATA%\com.fomeg.windows-app` | Dữ liệu WebView2: chủ đề, ngôn ngữ, tuỳ chọn giao diện |

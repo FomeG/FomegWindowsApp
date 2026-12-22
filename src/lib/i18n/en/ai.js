@@ -137,6 +137,7 @@ export default {
   'ai.tool.process_tree': 'process tree',
   'ai.tool.startup_items': 'startup items',
   'ai.tool.services': 'services',
+  'ai.tool.recent_changes': 'recent changes',
   'ai.tool.service_details': 'service details',
   'ai.tool.ports': 'network ports',
   'ai.tool.drives': 'drives',

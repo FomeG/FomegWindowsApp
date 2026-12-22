@@ -150,6 +150,8 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::scan,
             commands::toggle_items,
             commands::service_set_mode,
+            commands::changes_list,
+            commands::changes_clear,
             commands::service_control,
             commands::service_states,
             commands::open_location,

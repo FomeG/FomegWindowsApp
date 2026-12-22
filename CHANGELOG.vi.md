@@ -23,6 +23,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Hỗ trợ chủ đề tương phản của Windows.** Hàng đang chọn, công tắc, thẻ đang mở, các thanh dung lượng và vị trí bàn phím giờ hiện rõ khi bật chủ đề tương phản. Trước đây chúng biến mất.
 - **Bảng đọc được bằng trình đọc màn hình.** Bấm phím mũi tên thì hàng đang trỏ được báo cho trình đọc màn hình, và app cũng báo khi trợ lý trả lời xong. Shift+F10 mở menu chuột phải của hàng, ở các bảng có menu này.
 - **Xem giấy phép của phần mềm nguồn mở có trong app.** Cài đặt → Thông tin → Phần mềm nguồn mở liệt kê mọi thư viện app dùng, kèm phiên bản, địa chỉ mã nguồn và nguyên văn giấy phép.
+- **Xem lại và hoàn tác thay đổi ở Khởi động và Dịch vụ.** Khung tổng quan bên phải có mục Thay đổi gần đây: 100 lần gần nhất bạn bật / tắt hoặc đổi kiểu khởi động, kèm nút Hoàn tác. Đổi nhiều mục một lúc thì hoàn tác được cả nhóm, dịch vụ trở lại đúng kiểu cũ (kể cả Tự động (trễ)). Trợ lý AI cũng xem được danh sách này khi bạn hỏi vừa tắt gì.
 
 ### Thay đổi
 

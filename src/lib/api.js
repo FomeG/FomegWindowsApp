@@ -40,6 +40,9 @@ export async function listen(name, cb) {
 export const scan = () => call('scan');
 export const toggleItems = (items, on) => call('toggle_items', { items, on });
 export const serviceSetMode = (names, mode) => call('service_set_mode', { names, mode });
+/** Những lần bật / tắt, đổi kiểu khởi động gần đây (mới nhất trước): [{ id, at, steps: [{ kind: 'item'|'svc', key, before, after }] }]. */
+export const changesList = () => call('changes_list');
+export const changesClear = () => call('changes_clear');
 export const serviceControl = (names, action) => call('service_control', { names, action });
 /** trạng thái + PID lúc này của vài dịch vụ (không đọc cấu hình): [{ name, state, pid }] */
 export const serviceStates = (names) => call('service_states', { names });

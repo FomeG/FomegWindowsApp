@@ -577,6 +577,13 @@ export function createMockBackend() {
   /** dịch vụ dừng chậm (> 8 giây): tên -> lúc dừng xong */
   const stopping = new Map();
   const LOAD_GROUP = new Set(['Spooler', 'SysMain']);
+  // "Thay đổi gần đây" (core/changes.rs)
+  let changes = [];
+  const svcStep = (s, before) => ({ kind: 'svc', key: s.per_user ? s.key1.replace(/_[^_]*$/, '') : s.key1, before, after: s.start_type });
+  function noteChange(steps) {
+    const real = steps.filter((x) => x.before !== x.after);
+    if (real.length) changes.push({ id: (changes.at(-1)?.id || Date.now()) + 1, at: Date.now(), steps: real });
+  }
   function setSvcMode(s, mode) {
     if (mode === 'delayed') late.add(s.key1);
     else if (mode === 'auto') late.delete(s.key1);
@@ -604,9 +611,12 @@ export function createMockBackend() {
         warnings: scans === 1 ? ['Không đọc được task "\\Microsoft\\Windows\\UpdateOrchestrator\\Schedule Scan": Truy cập bị từ chối (mã 5).'] : [],
       };
     },
+    async changes_list() { await sleep(30); return structuredClone(changes).reverse(); },
+    async changes_clear() { await sleep(40); changes = []; return null; },
     async toggle_items({ items, on }) {
       await sleep(jitter(400));
-      return items.map((x) => {
+      const steps = [];
+      const out = items.map((x) => {
         const it = startup.find((s) => s.id === x.id);
         if (!it) return { id: x.id, ok: false, error: 'Không tìm thấy mục (đã bị xoá?). Hãy làm mới.' };
         if (!settings.is_admin && (it.kind === 'Service' || it.kind === 'Task' || it.key1.startsWith('HKLM'))) return { id: x.id, ok: false, error: needAdmin() };
@@ -614,27 +624,39 @@ export function createMockBackend() {
         if (it.kind === 'Service') {
           const s = svcByKey.get(it.key1);
           if (!on && s?.critical) return { id: x.id, ok: false, error: 'Dịch vụ hệ thống quan trọng, app không cho đổi.' };
-          if (s) setSvcMode(s, !on ? 'demand' : late.has(s.key1) ? 'delayed' : 'auto');
+          if (s) {
+            const before = s.start_type;
+            setSvcMode(s, !on ? 'demand' : late.has(s.key1) ? 'delayed' : 'auto');
+            steps.push(svcStep(s, before));
+          }
         } else {
+          steps.push({ kind: 'item', key: it.id, before: it.on ? 'on' : 'off', after: on ? 'on' : 'off' });
           it.on = on;
           it.user_backup = false;
           if (!on) it.pid = 0;
         }
         return { id: x.id, ok: true, item: strip(it) };
       });
+      noteChange(steps);
+      return out;
     },
     async service_set_mode({ names, mode }) {
       await sleep(jitter(450));
-      return names.map((name) => {
+      const steps = [];
+      const out = names.map((name) => {
         const s = svcByKey.get(name);
         if (!s) return { name, ok: false, error: 'Không tìm thấy dịch vụ.' };
         if (!settings.is_admin) return { name, ok: false, error: needAdmin(), service: strip(s) };
         if (s.critical && (mode === 'demand' || mode === 'disabled')) return { name, ok: false, error: 'Dịch vụ hệ thống quan trọng, app không cho đổi.' };
         if (mode === 'delayed' && LOAD_GROUP.has(name)) return { name, ok: false, error: 'Dịch vụ thuộc một nhóm khởi động cùng Windows nên Windows không cho đặt "Tự động (trễ)".', service: strip(s) };
         if (failSometimes()) return { name, ok: false, error: 'Windows hoặc phần mềm khác đang bảo vệ mục này: có quyền Admin cũng không đổi được từ đây.', service: strip(s) };
+        const before = s.start_type;
         setSvcMode(s, mode);
+        steps.push(svcStep(s, before));
         return { name, ok: true, service: strip(s) };
       });
+      noteChange(steps);
+      return out;
     },
     async service_control({ names, action }) {
       await sleep(jitter(1300));

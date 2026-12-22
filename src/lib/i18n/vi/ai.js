@@ -132,6 +132,7 @@ export default {
   'ai.tool.process_tree': 'cây tiến trình',
   'ai.tool.startup_items': 'mục khởi động',
   'ai.tool.services': 'dịch vụ',
+  'ai.tool.recent_changes': 'thay đổi gần đây',
   'ai.tool.service_details': 'chi tiết dịch vụ',
   'ai.tool.ports': 'cổng mạng',
   'ai.tool.drives': 'ổ đĩa',
