@@ -119,11 +119,17 @@ ai.err.chat_read:
   vi: 'Không mở được tệp cuộc trò chuyện đã lưu, hãy thử lại.'
   en: 'Could not open the saved conversation file, try again.'
 ai.err.chat_unreadable:
-  vi: 'Không đọc được cuộc trò chuyện đã lưu (tệp hỏng hoặc do tài khoản Windows khác lưu), đã để riêng ra.'
-  en: 'Could not read the saved conversation (the file is damaged or was saved by another Windows account); it was set aside.'
+  vi: 'Không đọc được cuộc trò chuyện đã lưu (tệp hỏng), đã để riêng ra.'
+  en: 'Could not read the saved conversation (the file is damaged); it was set aside.'
+ai.err.chat_locked:
+  vi: 'Windows hiện không giải mã được cuộc trò chuyện này (mã %{code}). Tệp vẫn được giữ nguyên.'
+  en: 'Windows cannot decrypt this conversation right now (code %{code}). The file is kept as it is.'
 ai.err.chat_save:
   vi: 'Không lưu được cuộc trò chuyện.'
   en: 'Could not save the conversation.'
+ai.err.chat_save_full:
+  vi: 'Không lưu được cuộc trò chuyện: ổ đĩa đã đầy.'
+  en: 'Could not save the conversation: the drive is full.'
 ai.err.chat_delete:
   vi: 'Không xoá được một số cuộc trò chuyện đã lưu.'
   en: 'Some saved conversations could not be deleted.'

@@ -817,8 +817,8 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     async ai_reset({ chat_id }) { clearTimeout(streams.get(chat_id)); streams.delete(chat_id); memory.delete(chat_id); return null; },
     async ai_chats_list() {
       await sleep(30);
-      if (!ai.keep_chats) return [];
-      return [...saved.values()].reverse().map(({ id, title, updated_ms, msgs }) => ({ id, title, updated_ms, turns: msgs.length / 2 }));
+      if (!ai.keep_chats) return { chats: [], locked: 0 };
+      return { chats: [...saved.values()].reverse().map(({ id, title, updated_ms, msgs }) => ({ id, title, updated_ms, turns: msgs.length / 2 })), locked: 0 };
     },
     async ai_chat_open({ chat_id }) {
       await sleep(60);

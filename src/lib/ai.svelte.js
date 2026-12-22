@@ -54,6 +54,9 @@ class Ai {
   // Giữ cuộc trò chuyện khi đóng app (cfg.keep_chats): backend lưu sau mỗi lượt hoàn tất, panel mở lại cuộc đang dở.
   /** [{ id, title, updated_ms, turns }] mới nhất trước; null = chưa tải (đọc lại khi cần, backend trả từ bộ nhớ đệm) */
   chats = $state.raw(null);
+  chatsLocked = $state(0); // số cuộc Windows hiện không giải mã được (không có trong `chats`, tệp còn nguyên)
+  chatsError = $state(''); // lý do lần đọc danh sách gần nhất không được (khi đó chats = null: không biết có mấy cuộc)
+  saveError = $state(''); // lý do lần lưu gần nhất không được; '' = lưu bình thường
   showChats = $state(false); // panel đang hiện danh sách "Cuộc trò chuyện đã lưu"
   restoring = $state(false); // đang mở lại một cuộc đã lưu
   dropped = $state(0); // số lượt cũ nhất đã bỏ khỏi bản lưu của cuộc đang mở
@@ -104,6 +107,11 @@ class Ai {
 
   get ready() {
     return !!this.cfg && this.missingSettings.length === 0;
+  }
+
+  /** Số cuộc đang có trên máy, kể cả cuộc hiện không giải mã được. */
+  get savedCount() {
+    return (this.chats?.length || 0) + this.chatsLocked;
   }
 
   get saving() {
@@ -396,9 +404,14 @@ class Ai {
         this.#cleanupPending = '';
         this.#cur = null;
         this.busy = false;
-        if (e.stop_reason !== 'cancelled') this.#savedChanged(); // backend đã lưu xong trước sự kiện này
+        if (e.stop_reason !== 'cancelled') {
+          this.#saved(e.save_error); // backend đã lưu xong trước sự kiện này
+          this.#savedChanged();
+        }
         break;
       case 'error':
+        // lượt bị từ chối vẫn được lưu; lỗi khác thì không lưu gì nên không biết lưu có được hay không
+        if (e.save_error) this.#saved(e.save_error);
         this.#fail(e.message || t('common.unknown_error'));
         break;
     }
@@ -438,12 +451,21 @@ class Ai {
     this.#savedChanged(); // lượt bị từ chối vẫn được lưu; lỗi khác thì không có gì đổi
   }
 
+  /** Kết quả một lần lưu: báo một lần khi bắt đầu không lưu được, rồi Cài đặt và danh sách ghi rõ tới khi lưu lại được. */
+  #saved(error = '') {
+    if (error && !this.saveError) toasts.warn(t('ai.chats.save_failed'), [t('ai.chats.save_failed_line', { error })]);
+    this.saveError = error || '';
+  }
+
   /** Một lượt vừa xong (backend đã lưu nếu tuỳ chọn bật): nhớ cuộc đang mở, danh sách đọc lại khi cần. */
   #savedChanged() {
     if (!this.cfg?.keep_chats) return;
     savePref(CHAT_PREF, this.chatId);
     if (this.showChats) this.loadChats();
-    else this.chats = null;
+    else {
+      this.chats = null;
+      this.chatsError = '';
+    }
   }
 
   #cancelling = false;
@@ -504,13 +526,18 @@ class Ai {
     if (this.#chatsLoading) return;
     this.#chatsLoading = true;
     try {
-      this.chats = await api.aiChatsList();
+      this.#setChats(await api.aiChatsList());
     } catch (e) {
-      this.chats = [];
-      toasts.error(t('ai.chats.list_failed'), [errText(e)]);
+      this.chats = null; // không coi là "không có cuộc nào"
+      this.chatsError = errText(e);
     } finally {
       this.#chatsLoading = false;
     }
+  }
+  #setChats({ chats, locked } = { chats: [], locked: 0 }) {
+    this.chats = chats;
+    this.chatsLocked = locked;
+    this.chatsError = '';
   }
 
   /** Mở / đóng danh sách "Cuộc trò chuyện đã lưu" trong panel. */
@@ -575,22 +602,23 @@ class Ai {
     } catch (e) {
       toasts.error(t('ai.chats.delete_failed'), [errText(e)]);
       this.loadChats();
+      // tệp vẫn còn: cuộc đang mở mà backend đã quên (vừa huỷ lượt đang chạy) thì nạp lại, để lượt sau không ghi đè nó
+      if (c.id === this.chatId) api.aiChatOpen(c.id).catch(() => {});
     }
   }
 
   /** "Xoá tất cả" (hỏi trước): xoá mọi cuộc đã lưu, huỷ lượt đang chạy, sang cuộc mới. */
   async clearChats() {
-    const n = this.chats?.length || 0;
     const ok = await store.confirm({
       title: t('ai.chats.clear_title'),
-      message: t('ai.chats.clear_msg', { count: n }),
+      message: t('ai.chats.clear_msg', { count: this.savedCount }),
       okLabel: t('ai.chats.clear_ok'),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.aiChatsClear();
-      this.chats = [];
+      this.#setChats();
       this.newChat();
     } catch (e) {
       toasts.error(t('ai.chats.delete_failed'), [errText(e)]);
@@ -602,11 +630,12 @@ class Ai {
    *  cuộc đang mở vẫn còn tới khi đóng app. Bật = lưu ngay cuộc đang mở. Trả true nếu đã đổi. */
   async setKeepChats(on) {
     if (!on) {
-      const list = this.chats ?? (await api.aiChatsList().catch(() => []));
-      if (list.length) {
+      if (!this.chats) await this.loadChats();
+      // không đọc được danh sách: vẫn phải hỏi, vì tắt là xoá mọi cuộc đã lưu
+      if (!this.chats || this.savedCount) {
         const ok = await store.confirm({
           title: t('ai.chats.off_title'),
-          message: t('ai.chats.off_msg', { count: list.length }),
+          message: this.chats ? t('ai.chats.off_msg', { count: this.savedCount }) : t('ai.chats.off_msg_unknown'),
           okLabel: t('ai.chats.off_ok'),
           danger: true,
         });
@@ -617,6 +646,7 @@ class Ai {
       const details = this.saveStatus?.text ? [this.saveStatus.text] : [];
       await this.loadConfig(); // công tắc về đúng trạng thái thật
       this.chats = null;
+      this.chatsError = '';
       if (!on && this.cfg && !this.cfg.keep_chats) {
         // đã tắt (ai.json đã lưu) nhưng còn tệp chưa xoá được: Cài đặt hiện cảnh báo + "Thử lại" (gọi lại hàm này)
         this.keepLeft = true;
@@ -632,10 +662,11 @@ class Ai {
       savePref(CHAT_PREF, this.chatId);
       this.chats = null;
       if (!this.busy && this.msgs.some((m) => m.role === 'assistant')) {
-        api.aiChatSave(this.chatId).then(() => this.#savedChanged()).catch(() => {});
+        api.aiChatSave(this.chatId).then(() => this.#saved(), (e) => this.#saved(errText(e))).then(() => this.#savedChanged());
       }
     } else {
-      this.chats = [];
+      this.#setChats();
+      this.saveError = '';
       this.showChats = false;
     }
     return true;

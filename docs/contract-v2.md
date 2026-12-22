@@ -266,7 +266,8 @@ All AI command args are snake_case exactly as written.
   "args": { "pid": 42 }, "phase": "start" | "done", "ok": true, "chars": 1830 }   // a read-only tool call of this turn
 ```
 A turn with tools may stream text, then `tool` events, then more text (a `"\n\n"` delta separates rounds). `usage` sums all rounds;
-it is `null` when the server sent no token counts.
+it is `null` when the server sent no token counts. `done` and `error` carry `save_error: "<reason>"` only when the finished turn could not be
+written to the saved conversation (full drive, blocked folder); the turn itself is fine.
 
 ### Saved conversations (`core/ai/store.rs`)
 Files: `%LOCALAPPDATA%\fomeg-windows-app\chats\<chat_id>.chat`, one per conversation = `FWCHAT1\n` + a DPAPI (current user) blob of
@@ -285,20 +286,24 @@ After a chat saved before this run of the app is loaded from disk, the next comp
 block (model-facing, Vietnamese) saying the chat was reopened after a restart, how long ago the last turn was, and that machine data
 in earlier turns may be stale. Reopening a chat this run already saved (switching back to it) adds no note.
 
-- `ai_chats_list()` → `[{ id, title, updated_ms, turns }]` newest first; `[]` when `keep_chats` is off. `title` = the first
-  question (≤ 80 chars). Files that can't be decrypted or parsed (damaged, too big, or saved by another Windows account) are renamed
-  `<id>.chat.bad` (removed after 30 days), logged and left out. Files saved by a newer app version (`v` > 1) are left alone and out.
+- `ai_chats_list()` → `{ chats: [{ id, title, updated_ms, turns }], locked }`, newest first; empty when `keep_chats` is off. `title` = the
+  first question (≤ 80 chars). Damaged files (cut off, changed, wrong JSON, too big) are renamed `<id>.chat.bad` (removed after 30 days),
+  logged and left out. A file that Windows can't decrypt although its data is fine (DPAPI error other than invalid data / parameter: the
+  account's key is missing, e.g. right after a password reset, or another account saved it) is left alone, logged once and counted in
+  `locked`. Files saved by a newer app version (`v` > 1) are left alone and out.
 - `ai_chat_open({ chat_id })` → `null` (not in memory and not saved / gone / option off) or `{ id, title, dropped, msgs: [Msg] }`.
   If the chat is still in memory (e.g. after a webview reload), memory wins. Otherwise the saved turns are loaded into the backend under
   `chat_id`, so the next `ai_send` with that id continues the conversation. `Msg` = `{ role: "user", text, disk, ports, cleanup }` |
   `{ role: "assistant", text, stop, usage, tools: [{ id, name, label, args, done: true, ok, chars }], at }` (tool ids unique per message;
   `at` = when the reply was finished, ms, 0 = unknown) |
   `{ role: "error", text }` (a refused turn). Rejects: bad id (`ai.err.chat_id`), a turn of that chat is running (`ai.err.busy`),
-  unreadable file (`ai.err.chat_unreadable`; the file is set aside), I/O error (`ai.err.chat_read`).
+  unreadable file (`ai.err.chat_unreadable`; the file is set aside), no key to decrypt it (`ai.err.chat_locked`; the file stays), I/O error
+  (`ai.err.chat_read`).
 - `ai_chat_save({ chat_id })` → bool: saves the chat's in-memory history now (the UI calls it when the option is turned on).
   `false` = nothing to save, a turn is running (it saves itself when done), or the option is off.
-- `ai_chat_delete({ chat_id })` → null: cancels and forgets the chat in memory, then deletes its file (+ `.bad`).
-- `ai_chats_clear()` → number of conversations deleted: cancels running turns, forgets them and deletes every saved conversation.
+- `ai_chat_delete({ chat_id })` → null: cancels a running turn, deletes the file (+ `.bad`), then forgets the chat in memory. When the file
+  can't be deleted it rejects and an idle chat stays in memory, so the next turn continues it instead of overwriting the file.
+- `ai_chats_clear()` → number of conversations deleted: the same for every saved conversation.
 All args are snake_case. Every command reads or writes the disk and runs on a background thread.
 
 ## Agent tools (read-only) — `core/agent_tools.rs`, `core/mcp.rs`

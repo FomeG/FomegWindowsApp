@@ -281,7 +281,7 @@ fn saved_chat_reopens_and_the_model_gets_the_same_history() {
     assert_eq!(view["msgs"][1]["tools"][0]["done"], true);
     assert_eq!(view["msgs"][1]["tools"][0]["ok"], true);
     send_in(&config.0, &chats, "ctest0001", "second", true);
-    let list = chats.saved_list().unwrap();
+    let list = chats.saved_list().unwrap().chats;
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].turns, 2);
     assert_eq!(list[0].title, "how much RAM");

@@ -909,9 +909,9 @@ pub fn ai_reset(state: St<'_>, chat_id: String) {
 
 // Cuộc trò chuyện đã lưu (Giữ cuộc trò chuyện khi đóng app, core/ai/store.rs): mọi lệnh đều đọc / ghi đĩa.
 
-/// [{ id, title, updated_ms, turns }], mới nhất trước; [] khi tuỳ chọn tắt.
+/// { chats: [{ id, title, updated_ms, turns }] mới nhất trước, locked: số cuộc hiện không giải mã được }; trống khi tắt.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn ai_chats_list(state: St<'_>) -> Result<Vec<ai::ChatMeta>, String> {
+pub async fn ai_chats_list(state: St<'_>) -> Result<ai::ChatList, String> {
     let st = state.inner().clone();
     blocking(move || st.chats.saved_list()).await?
 }

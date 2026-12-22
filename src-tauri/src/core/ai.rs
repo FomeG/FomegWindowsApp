@@ -596,10 +596,15 @@ pub enum AiEvent {
         chat_id: String,
         stop_reason: String,
         usage: Value,
+        /// Lượt đã xong nhưng không ghi được bản lưu của cuộc trò chuyện (đầy ổ, bị chặn…): lý do cho giao diện.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        save_error: Option<String>,
     },
     Error {
         chat_id: String,
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        save_error: Option<String>,
     },
     /// Trợ lý gọi một tool chỉ đọc: `phase` = "start" (đang tra cứu) | "done" (xong, `ok`, `chars` ký tự kết quả).
     Tool {
@@ -634,7 +639,7 @@ struct ToolCall {
 
 // Cuộc trò chuyện đã lưu (Giữ cuộc trò chuyện khi đóng app): tệp mã hoá trong `chats\`, xem ai/store.rs.
 mod store;
-pub use store::{ChatMeta, ChatStore, ChatView};
+pub use store::{ChatList, ChatStore, ChatView};
 
 #[derive(Default)]
 pub struct Chats {
@@ -746,9 +751,15 @@ impl Chats {
         }
     }
 
-    /// Các cuộc trò chuyện đã lưu, mới nhất trước. Luồng nền.
-    pub fn saved_list(&self) -> Result<Vec<ChatMeta>, String> {
-        self.store.as_ref().map_or(Ok(Vec::new()), ChatStore::list)
+    /// Các cuộc trò chuyện đã lưu, mới nhất trước, và số cuộc hiện không giải mã được. Luồng nền.
+    pub fn saved_list(&self) -> Result<ChatList, String> {
+        let Some(store) = &self.store else {
+            return Ok(ChatList::default());
+        };
+        Ok(ChatList {
+            chats: store.list()?,
+            locked: store.locked(),
+        })
     }
 
     /// Mở lại một cuộc trò chuyện cho giao diện. Còn trong RAM (vd. tải lại webview) thì lấy ở đó; không thì nạp bản đã
@@ -814,33 +825,41 @@ impl Chats {
         store.save(chat_id, &history, &AtomicBool::new(false))
     }
 
-    /// Xoá một cuộc đã lưu: huỷ lượt đang chạy của nó (lượt đó sẽ không ghi lại tệp) / bỏ khỏi RAM, rồi xoá tệp.
+    /// Xoá một cuộc đã lưu: huỷ lượt đang chạy của nó (lượt đó sẽ không ghi lại tệp), xoá tệp rồi mới bỏ khỏi RAM: tệp
+    /// không xoá được thì model vẫn còn nhớ cuộc trò chuyện mà giao diện đang hiện.
     pub fn delete_saved(&self, chat_id: &str) -> Result<(), String> {
         store::check_id(chat_id)?;
+        if let Some(reset) = self
+            .chats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_id)
+            .and_then(|chat| chat.reset_in_flight.as_ref())
+        {
+            reset.store(true, Ordering::Relaxed);
+        }
+        if let Some(store) = &self.store {
+            store.delete(chat_id)?;
+        }
         self.reset(chat_id);
-        self.store.as_ref().map_or(Ok(()), |store| store.delete(chat_id))
+        Ok(())
     }
 
     /// Xoá mọi cuộc đã lưu, trả số cuộc đã xoá. `stop_running` ("Xoá tất cả"): huỷ mọi lượt đang chạy và bỏ mọi cuộc khỏi
-    /// RAM. Tắt tuỳ chọn thì không: cuộc đang mở vẫn chạy trong RAM, store không ghi nữa vì ai.json đã tắt.
+    /// RAM (khi đã xoá hết tệp). Tắt tuỳ chọn thì không: cuộc đang mở vẫn chạy trong RAM, store không ghi nữa vì ai.json
+    /// đã tắt.
     pub fn delete_all_saved(&self, stop_running: bool) -> Result<usize, String> {
+        let lock = || self.chats.lock().unwrap_or_else(|e| e.into_inner());
         if stop_running {
-            let mut chats = self.chats.lock().unwrap_or_else(|e| e.into_inner());
-            let idle: Vec<String> = chats
-                .iter()
-                .filter_map(|(id, chat)| match &chat.reset_in_flight {
-                    Some(reset) => {
-                        reset.store(true, Ordering::Relaxed);
-                        None
-                    }
-                    None => Some(id.clone()),
-                })
-                .collect();
-            let removed: Vec<Chat> = idle.iter().filter_map(|id| chats.remove(id)).collect();
-            drop(chats);
-            drop(removed);
+            for reset in lock().values().filter_map(|chat| chat.reset_in_flight.as_ref()) {
+                reset.store(true, Ordering::Relaxed);
+            }
         }
-        self.store.as_ref().map_or(Ok(0), ChatStore::delete_all)
+        let count = self.store.as_ref().map_or(Ok(0), ChatStore::delete_all)?;
+        if stop_running {
+            lock().retain(|_, chat| chat.reset_in_flight.is_some());
+        }
+        Ok(count)
     }
 
     fn begin<'a>(&'a self, chat_id: &'a str) -> Option<Turn<'a>> {
@@ -879,11 +898,13 @@ impl Chats {
             chat_id: chat_id.into(),
             stop_reason: "cancelled".into(),
             usage: Value::Null,
+            save_error: None,
         };
         let Some(mut turn) = self.begin(chat_id) else {
             emit(AiEvent::Error {
                 chat_id: chat_id.into(),
                 message: tr!("ai.err.busy"),
+                save_error: None,
             });
             return;
         };
@@ -947,21 +968,19 @@ impl Chats {
                 });
                 turn.clear_resumed = true;
                 // Giữ cuộc trò chuyện khi đóng app: ghi bản lưu (mã hoá, nguyên tử) trước khi báo kết thúc lượt.
-                if let Some(store) = &self.store {
-                    if let Err(e) = store.save(chat_id, &turn.history, &turn.reset) {
-                        store.log(&format!("Không lưu được cuộc trò chuyện AI {chat_id}: {e}"));
-                    }
-                }
+                let save_error = self.store.as_ref().and_then(|store| store.save(chat_id, &turn.history, &turn.reset).err());
                 if refused {
                     AiEvent::Error {
                         chat_id: chat_id.into(),
                         message: tr!("ai.err.refused"),
+                        save_error,
                     }
                 } else {
                     AiEvent::Done {
                         chat_id: chat_id.into(),
                         stop_reason: reply.stop_reason,
                         usage: reply.usage,
+                        save_error,
                     }
                 }
             }
@@ -969,6 +988,7 @@ impl Chats {
             Err(message) => AiEvent::Error {
                 chat_id: chat_id.into(),
                 message,
+                save_error: None,
             },
         };
         let reset = Arc::clone(&turn.reset);
@@ -2626,7 +2646,7 @@ mod tests {
                         UserMessage::new("Lượt trùng", None),
                         &AtomicBool::new(true),
                         &|event| {
-                            let AiEvent::Error { chat_id, message } = event else {
+                            let AiEvent::Error { chat_id, message, .. } = event else {
                                 panic!("Lượt gửi trùng phải trả về lỗi.");
                             };
                             assert_eq!(chat_id, "chat");
@@ -2734,7 +2754,7 @@ mod tests {
         assert_eq!(chats.save_now("cnothing1"), Ok(false));
         assert_eq!(Chats::default().save_now("cabcdef01"), Ok(false));
         assert!(Chats::default().open_saved("cabcdef01").unwrap().is_none());
-        assert!(Chats::default().saved_list().unwrap().is_empty());
+        assert!(Chats::default().saved_list().unwrap().chats.is_empty());
         assert_eq!(chats.open_saved("../x").err().as_deref(), Some("Mã cuộc trò chuyện không hợp lệ."));
     }
 
@@ -2800,7 +2820,48 @@ mod tests {
             Ok(Some(reply("A2")))
         });
         assert!(!tmp.0.join("chats").exists());
-        assert!(chats.saved_list().unwrap().is_empty());
+        assert!(chats.saved_list().unwrap().chats.is_empty());
+    }
+
+    /// Không ghi được bản lưu (ở chỗ thư mục `chats` là một tệp): câu trả lời vẫn tới, sự kiện kết thúc kèm lý do.
+    #[test]
+    fn failed_save_is_reported_with_the_finished_turn() {
+        let tmp = store::TestDir::create();
+        let chats = Chats::with_store(tmp.store());
+        std::fs::write(tmp.0.join("chats"), b"x").unwrap();
+        let run = |stop: &str| {
+            let last = RefCell::new(Value::Null);
+            chats.send_with("cfull0001", UserMessage::new("Q", None), &AtomicBool::new(false), &|e| *last.borrow_mut() = serde_json::to_value(e).unwrap(), |_, _, _, _| {
+                Ok(Some(Reply { stop_reason: stop.into(), ..reply("A") }))
+            });
+            last.into_inner()
+        };
+        let done = run("end_turn");
+        assert_eq!((&done["kind"], &done["save_error"]), (&json!("done"), &json!("Không lưu được cuộc trò chuyện.")));
+        let refused = run("refusal"); // lượt bị từ chối cũng được lưu
+        assert_eq!((&refused["kind"], &refused["save_error"]), (&json!("error"), &json!("Không lưu được cuộc trò chuyện.")));
+        std::fs::remove_file(tmp.0.join("chats")).unwrap();
+        assert!(run("end_turn").get("save_error").is_none());
+    }
+
+    #[test]
+    fn chat_that_cannot_be_deleted_stays_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = store::TestDir::create();
+        let chats = Chats::with_store(tmp.store());
+        complete(&chats, "cstuck001", "Q1", "A1");
+        assert_eq!(chats.saved_list().unwrap().chats.len(), 1);
+        let file = tmp.0.join("chats").join("cstuck001.chat");
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap(); // chương trình khác đang giữ tệp
+        assert!(chats.delete_saved("cstuck001").is_err());
+        assert!(chats.delete_all_saved(true).is_err());
+        assert_eq!(chats.saved_list().unwrap().chats.len(), 1); // danh sách đọc lại từ đĩa: vẫn còn
+        drop(held);
+        // cuộc đang mở vẫn còn trong RAM: lượt sau nối tiếp, không ghi đè bằng một cuộc chỉ có lượt mới
+        complete(&chats, "cstuck001", "Q2", "A2");
+        assert_eq!(chats.saved_list().unwrap().chats[0].turns, 2);
+        chats.delete_saved("cstuck001").unwrap();
+        assert!(chats.saved_list().unwrap().chats.is_empty() && chats.open_saved("cstuck001").unwrap().is_none());
     }
 
     #[test]
@@ -2816,6 +2877,6 @@ mod tests {
             assert_eq!(chats.save_now("cbusy0001"), Ok(false));
             Ok(Some(reply("A2")))
         });
-        assert_eq!(chats.saved_list().unwrap()[0].turns, 2);
+        assert_eq!(chats.saved_list().unwrap().chats[0].turns, 2);
     }
 }

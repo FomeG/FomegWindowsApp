@@ -28,6 +28,7 @@ use std::time::{Duration, SystemTime};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use windows::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_INVALID_PARAMETER};
 
 use super::{HistoryTurn, ToolStep, UserMessage};
 use crate::core::user_rights;
@@ -69,6 +70,13 @@ pub struct ChatMeta {
     pub title: String,
     pub updated_ms: u64,
     pub turns: usize,
+}
+
+#[derive(Serialize, Default)]
+pub struct ChatList {
+    pub chats: Vec<ChatMeta>,
+    /// Số cuộc Windows hiện không giải mã được (khoá của tài khoản chưa dùng được): tệp còn nguyên, không nằm trong `chats`.
+    pub locked: usize,
 }
 
 /// Cuộc trò chuyện mở lại cho giao diện: tin nhắn dựng từ lịch sử của backend (đúng những gì model nhớ).
@@ -176,6 +184,8 @@ struct State {
     opened: HashMap<String, (String, u32)>,
     /// Cuộc lần chạy này đã ghi: mở lại chúng (đổi qua lại giữa các cuộc) không phải "sau khi khởi động lại".
     saved: HashSet<String>,
+    /// Cuộc hiện không giải mã được (`Decoded::Locked`), đã ghi log.
+    locked: HashSet<String>,
 }
 
 /// io::Write chỉ đếm byte (đo cỡ JSON không cấp phát).
@@ -196,6 +206,9 @@ enum Decoded<T> {
     Ok(T),
     /// Định dạng của bản app mới hơn: bỏ qua, không đụng tới tệp.
     Newer,
+    /// Windows không giải mã được nhưng nội dung không sai (mã lỗi): khoá của tài khoản hiện không dùng được, vd. vừa bị
+    /// đặt lại mật khẩu, hoặc tài khoản khác lưu. Có thể đọc lại được sau này nên không đụng tới tệp.
+    Locked(i32),
     Bad,
 }
 
@@ -271,12 +284,16 @@ impl ChatStore {
         let mut json = serde_json::to_vec(&stored).map_err(|_| tr!("ai.err.chat_save"))?;
         let blob = super::dpapi(&mut json, true);
         json.fill(0);
-        let blob = blob.map_err(|_| tr!("ai.err.chat_save"))?;
+        let blob = blob.map_err(|e| {
+            self.log(&format!("Không mã hoá được cuộc trò chuyện AI {id}: {e}"));
+            tr!("ai.err.chat_save")
+        })?;
         let mut bytes = Vec::with_capacity(MAGIC.len() + blob.len());
         bytes.extend_from_slice(MAGIC);
         bytes.extend_from_slice(&blob);
         if bytes.len() as u64 > MAX_FILE_BYTES {
             // không bao giờ đọc lại được (xem load): thôi không ghi
+            self.log(&format!("Cuộc trò chuyện AI {id} quá lớn, không lưu"));
             return Err(tr!("ai.err.chat_save"));
         }
 
@@ -285,8 +302,12 @@ impl ChatStore {
         if reset.load(Ordering::Relaxed) || !self.keep() {
             return Ok(false);
         }
-        let _pin = make_dir(dir).map_err(|_| tr!("ai.err.chat_save"))?;
-        write_atomic(dir, id, &bytes).map_err(|_| tr!("ai.err.chat_save"))?;
+        let pin = make_dir(dir).and_then(|pin| write_atomic(dir, id, &bytes).map(|()| pin));
+        let _pin = pin.map_err(|e| {
+            self.log(&format!("Không lưu được cuộc trò chuyện AI {id}: {e}"));
+            if e.kind() == io::ErrorKind::StorageFull { tr!("ai.err.chat_save_full") } else { tr!("ai.err.chat_save") }
+        })?;
+        state.locked.remove(id);
         state.saved.insert(id.to_owned());
         if let Some(list) = state.list.as_mut() {
             let meta = ChatMeta {
@@ -346,6 +367,12 @@ impl ChatStore {
                 }))
             }
             Decoded::Newer => Ok(None),
+            Decoded::Locked(code) => {
+                forget(&mut state, id);
+                self.note_locked(&state.locked, id, code);
+                state.locked.insert(id.into());
+                Err(tr!("ai.err.chat_locked", code = format!("0x{code:08X}")))
+            }
             Decoded::Ok(_) | Decoded::Bad => {
                 self.set_aside(dir, id);
                 forget(&mut state, id);
@@ -385,6 +412,7 @@ impl ChatStore {
         };
         let now = SystemTime::now();
         let mut list = Vec::new();
+        let mut locked = HashSet::new();
         let mut complete = true;
         for entry in entries.flatten() {
             if !entry.file_type().is_ok_and(|t| t.is_file()) {
@@ -410,6 +438,10 @@ impl ChatStore {
                             turns: meta.turns.len(),
                         }),
                         Decoded::Newer => {}
+                        Decoded::Locked(code) => {
+                            self.note_locked(&state.locked, id, code);
+                            locked.insert(id.to_owned());
+                        }
                         Decoded::Bad => self.set_aside(dir, id),
                     },
                     Err(e) if e.kind() == io::ErrorKind::InvalidData => self.set_aside(dir, id),
@@ -419,10 +451,27 @@ impl ChatStore {
             }
         }
         list.sort_by_key(|m| std::cmp::Reverse(m.updated_ms));
+        state.locked = locked;
         if complete {
             state.list = Some(list.clone());
         }
         Ok(list)
+    }
+
+    /// Số cuộc hiện không giải mã được ở lần đọc danh sách gần nhất (gọi sau `list`).
+    pub(super) fn locked(&self) -> usize {
+        if self.keep() {
+            self.lock().locked.len()
+        } else {
+            0
+        }
+    }
+
+    /// Ghi log một lần cho mỗi cuộc.
+    fn note_locked(&self, known: &HashSet<String>, id: &str, code: i32) {
+        if !known.contains(id) {
+            self.log(&format!("Cuộc trò chuyện AI {id}: Windows chưa giải mã được (0x{code:08X}), tệp được giữ nguyên"));
+        }
     }
 
     /// Xoá một cuộc đã lưu (+ bản `.chat.bad` của nó). Không có tệp cũng là xong.
@@ -447,8 +496,10 @@ impl ChatStore {
             }
         }
         if ok {
+            state.locked.remove(id);
             Ok(())
         } else {
+            state.list = None; // tệp vẫn còn: lần sau đọc lại
             Err(tr!("ai.err.chat_delete"))
         }
     }
@@ -498,11 +549,12 @@ impl ChatStore {
             state.list = None; // còn tệp: lần sau đọc lại
             Err(tr!("ai.err.chat_delete"))
         } else {
+            state.locked.clear();
             Ok(count)
         }
     }
 
-    /// Tệp không đọc được (hỏng, quá lớn, tài khoản Windows khác lưu): đổi tên thành `.chat.bad` để chẩn đoán, ghi log
+    /// Tệp không đọc được (hỏng, quá lớn): đổi tên thành `.chat.bad` để chẩn đoán, ghi log
     /// (không ghi nội dung). Bị xoá sau BAD_KEEP, bởi "Xoá tất cả" hoặc khi tắt tuỳ chọn.
     fn set_aside(&self, dir: &Path, id: &str) {
         let bad = bad_file(dir, id);
@@ -676,8 +728,13 @@ fn decode<T: DeserializeOwned>(bytes: &[u8], id: &str) -> Decoded<T> {
     let Some(blob) = bytes.strip_prefix(MAGIC) else {
         return Decoded::Bad;
     };
-    let Ok(mut plain) = super::dpapi(&mut blob.to_vec(), false) else {
-        return Decoded::Bad;
+    // chỉ "dữ liệu không hợp lệ" và "tham số sai" (khối bị cắt còn vài chục byte) mới là tệp hỏng; mọi mã khác
+    // (vd. 0x8009000B: không có khoá) thì tệp vẫn còn nguyên
+    let bad = |e: &windows::core::Error| [ERROR_INVALID_DATA, ERROR_INVALID_PARAMETER].iter().any(|c| e.code() == c.to_hresult());
+    let mut plain = match crate::core::util::dpapi(&mut blob.to_vec(), false) {
+        Ok(plain) => plain,
+        Err(e) if bad(&e) => return Decoded::Bad,
+        Err(e) => return Decoded::Locked(e.code().0),
     };
     let result = match serde_json::from_slice::<Header>(&plain) {
         Ok(h) if h.v > FORMAT => Decoded::Newer,
@@ -1162,6 +1219,45 @@ mod tests {
         assert_eq!(store.save("cinside1", &[turn("q", 1)], &AtomicBool::new(false)), Ok(true));
         fs::rename(dir.join("cinside1.chat"), dir.join("coutside.chat")).unwrap();
         assert!(store.load("coutside").is_err());
+    }
+
+    /// Khoá giải mã của Windows không dùng được (đặt lại mật khẩu, tài khoản khác lưu) không phải là tệp hỏng.
+    #[test]
+    fn files_whose_key_is_missing_are_kept() {
+        let tmp = TestDir::create();
+        let dir = tmp.0.join("chats");
+        for id in ["clocked01", "copen0001"] {
+            assert_eq!(tmp.store().save(id, &[turn(id, 1)], &AtomicBool::new(false)), Ok(true));
+        }
+        // đầu khối DPAPI: phiên bản (4 byte), GUID của provider (16), phiên bản khoá chính (4), GUID của khoá chính (16)
+        let file = dir.join("clocked01.chat");
+        let good = fs::read(&file).unwrap();
+        let mut other_key = good.clone();
+        for b in &mut other_key[MAGIC.len() + 24..MAGIC.len() + 40] {
+            *b ^= 0x5A;
+        }
+        fs::write(&file, &other_key).unwrap();
+        let store = tmp.store();
+        for _ in 0..2 {
+            assert_eq!(store.list().unwrap().len(), 1);
+            assert_eq!(store.locked(), 1);
+        }
+        let error = store.load("clocked01").err().unwrap();
+        assert!(error.contains("0x8009"), "{error}");
+        assert_eq!(fs::read(&file).unwrap(), other_key);
+        assert_eq!(names(&dir), ["clocked01.chat", "copen0001.chat"]);
+        // khoá dùng lại được: lần chạy sau đọc như thường
+        fs::write(&file, &good).unwrap();
+        let next = tmp.store();
+        assert_eq!((next.list().unwrap().len(), next.locked()), (2, 0));
+        // nội dung bị sửa thì đúng là tệp hỏng
+        let mut damaged = good;
+        *damaged.last_mut().unwrap() ^= 1;
+        fs::write(&file, &damaged).unwrap();
+        fs::write(dir.join("cempty001.chat"), MAGIC).unwrap();
+        let last = tmp.store();
+        assert_eq!((last.list().unwrap().len(), last.locked()), (1, 0));
+        assert_eq!(names(&dir), ["cempty001.chat.bad", "clocked01.chat.bad", "copen0001.chat"]);
     }
 
     #[test]

@@ -178,7 +178,7 @@
   }
   // số cuộc đã lưu cho dòng tuỳ chọn: chỉ đọc khi đang ở mục Trợ lý AI (backend trả từ bộ nhớ đệm)
   $effect(() => {
-    if (tab === 'ai' && ai.cfg?.keep_chats && ai.chats === null) untrack(() => ai.loadChats());
+    if (tab === 'ai' && ai.cfg?.keep_chats && ai.chats === null && !ai.chatsError) untrack(() => ai.loadChats());
   });
 
   const day = (ms) => (ms > 0 ? new Date(ms).toLocaleDateString(i18n.intl) : '–');
@@ -325,11 +325,17 @@
           {:else if ai.keepLeft && ai.cfg && !ai.cfg.keep_chats}
             <span class="small warn-text"><Glyph name="warning" size={11} /> {t('ai.chats.off_partial')}</span>
             <span class="opt-actions"><button type="button" class="btn xs" disabled={keepBusy} onclick={() => setKeep(false)}>{t('settings.retry')}</button></span>
-          {:else if ai.cfg?.keep_chats && ai.chats?.length}
-            <span class="faint small">{t('settings.ai.keep_count', { count: ai.chats.length })}</span>
-            <span class="opt-actions">
-              <button type="button" class="btn xs danger" onclick={() => ai.clearChats()}><Glyph name="delete" size={11} /> {t('ai.chats.clear')}</button>
-            </span>
+          {:else if ai.cfg?.keep_chats}
+            {#if ai.saveError}<span class="small warn-text"><Glyph name="warning" size={11} /> {t('ai.chats.save_failed_line', { error: ai.saveError })}</span>{/if}
+            {#if ai.chatsError}
+              <span class="small warn-text"><Glyph name="warning" size={11} /> {t('ai.chats.list_failed')}. {ai.chatsError}</span>
+              <span class="opt-actions"><button type="button" class="btn xs" onclick={() => ai.loadChats()}>{t('settings.retry')}</button></span>
+            {:else if ai.chats && ai.savedCount}
+              <span class="faint small">{t('settings.ai.keep_count', { count: ai.savedCount })}</span>
+              <span class="opt-actions">
+                <button type="button" class="btn xs danger" onclick={() => ai.clearChats()}><Glyph name="delete" size={11} /> {t('ai.chats.clear')}</button>
+              </span>
+            {/if}
           {/if}
         {/snippet}
         <OptionRow glyph="history" title={t('settings.ai.keep')} desc={t('settings.ai.keep_desc', { n: MAX_SAVED_CHATS })}

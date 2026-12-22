@@ -19,9 +19,15 @@
     <b>{t('ai.chats.title')}</b>
     <span class="faint small">{t('ai.chats.hint', { n: MAX_SAVED_CHATS })}</span>
   </div>
-  {#if ai.chats === null}
+  {#if ai.saveError}
+    <p class="warn-text small"><Glyph name="warning" size={12} /> {t('ai.chats.save_failed_line', { error: ai.saveError })}</p>
+  {/if}
+  {#if ai.chatsError}
+    <p class="warn-text small"><Glyph name="warning" size={12} /> {t('ai.chats.list_failed')}. {ai.chatsError}</p>
+    <div><button type="button" class="btn sm" onclick={() => ai.loadChats()}>{t('ai.chats.retry')}</button></div>
+  {:else if ai.chats === null}
     <p class="muted small" role="status"><span class="spin xs"></span> {t('ai.chats.loading')}</p>
-  {:else if !ai.chats.length}
+  {:else if !ai.savedCount}
     <p class="muted small">{t('ai.chats.empty')}</p>
   {:else}
     <ul class="ai-chat-list">
@@ -35,9 +41,10 @@
         </li>
       {/each}
     </ul>
+    {#if ai.chatsLocked}<p class="faint small">{t('ai.chats.locked', { count: ai.chatsLocked })}</p>{/if}
   {/if}
   <div class="ai-chats-foot">
-    {#if ai.chats?.length}
+    {#if ai.chats && ai.savedCount}
       <button type="button" class="btn sm danger" onclick={() => ai.clearChats()}><Glyph name="delete" size={12} /> {t('ai.chats.clear')}</button>
     {/if}
     <span class="grow"></span>
