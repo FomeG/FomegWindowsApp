@@ -74,8 +74,10 @@ While hidden the backend keeps sampling every `set_idle_interval` ms (default 5 
 ### Command `set_idle_interval({ ms })`
 `ms` ∈ {5000 (default), 15000, 60000} or `0` = take no samples while hidden / minimized / paused (the history gets a gap). The frontend re-sends the saved value (`ui:idleMs`) at startup.
 
-### Command `relaunch_admin({ page })`
+### Commands `relaunch_admin({ page, prefs })`, `ui_prefs_save({ prefs })`
 The app runs with normal rights (`asInvoker`). This starts its own exe with `ShellExecuteEx("runas")` (UAC prompt) and exits this instance; the new copy waits for the old one (`--after=<pid>`) and opens `page` (`--page=<id>`, a lowercase page id; anything else opens the Overview). Returns `false` when the user answers No (the app keeps running), `Err` when Windows could not start it. The UI goes through `admin.relaunch()` (`src/lib/admin.svelte.js`), which asks first.
+
+`prefs` = every UI preference as `{ key: string }` (`storage.js` `snapshot()`). The elevated window runs in private mode, so its localStorage starts empty and is lost when it closes: the backend keeps `prefs` in `<data_dir>\ui_prefs.json` and the next instance reads it once, deletes it and fills localStorage before the page runs (without the "don't ask again" choices when that window is elevated). `ui_prefs_save` does the same from the elevated window after each change, for the next normal start; a normal instance ignores it.
 
 "Needs admin rights" errors of every command start with the invisible character U+2063 (`errors.need_admin` and the like in `src-tauri/locales`), also when they are part of a longer message. `needsAdmin(text)` in `format.js` finds it, so the UI can offer the restart in both languages.
 
@@ -85,9 +87,10 @@ The app runs with normal rights (`asInvoker`). This starts its own exe with `She
 ### Command `set_close_to_tray({ on })` + event `tray`
 `on = true`: the window's close button hides the window to the system tray instead of exiting (only while the tray icon exists). The UI calls it at startup with `prefs.trayOnClose` and when the option changes; the backend default is off. Event `tray` → `{ hidden: bool }` whenever the window is hidden to / shown from the tray (also when a second start of the app shows the running one).
 
-### Command `launch_info()` → `{ autostart, hidden, page }`
+### Command `launch_info()` → `{ autostart, hidden, page, private }`
 - `autostart`: Windows started the app at sign-in (`fomeg-windows-app.exe --autostart`, see Autostart).
 - `page`: page to open first when the app was just restarted as administrator, else `null`.
+- `private`: the window was restarted as administrator; send preference changes with `ui_prefs_save`.
 - `hidden`: the main window has not been shown yet. It is created hidden (`visible: false` in `tauri.conf.json`), and a normal start shows it in `setup`.
 
 Sync command (reads flags and the command line). `main.js` subscribes to `tray` first, then calls it before mounting the UI. While `hidden`, it only re-sends `set_idle_interval` (when not 5000), `set_history_len` (when not 1 h) and `set_close_to_tray`, then mounts on the first `tray` `{ hidden: false }` (tray icon, tray menu, or the app started again). An app started with Windows therefore draws and scans nothing until it is opened. A second start with `--autostart` while the app already runs exits quietly and never shows the running window.

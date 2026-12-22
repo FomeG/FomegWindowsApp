@@ -1,4 +1,6 @@
 // Tuỳ chọn giao diện được nhớ trong localStorage (theme, sidebar thu gọn, AI panel, khoảng biểu đồ…).
+import { setItem } from './storage.js';
+
 function load(key, def) {
   try {
     const v = localStorage.getItem(key);
@@ -8,7 +10,7 @@ function load(key, def) {
   }
 }
 function save(key, v) {
-  try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
+  setItem(key, JSON.stringify(v));
 }
 
 function startupKindsPref() {
@@ -45,7 +47,7 @@ class Prefs {
   toggleTheme() {
     this.theme = this.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = this.theme;
-    try { localStorage.setItem('theme', this.theme); } catch {}
+    setItem('theme', this.theme);
   }
 }
 

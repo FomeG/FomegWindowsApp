@@ -5,6 +5,7 @@ import App from './App.svelte';
 import { i18n, t } from './lib/i18n.svelte.js';
 import { toasts } from './lib/toasts.svelte.js';
 import { prefs } from './lib/prefs.svelte.js';
+import { mirrorTo } from './lib/storage.js';
 import { historyLen, HISTORY_DEFAULT } from './lib/sys.svelte.js';
 import * as api from './lib/api.js';
 
@@ -81,6 +82,7 @@ async function waitUntilShown() {
     const off = await api.listen('tray', (e) => { if (!e?.hidden) shown(); }); // đăng ký TRƯỚC khi hỏi: không lỡ sự kiện
     const l = await api.launchInfo();
     startPage = l?.page || '';
+    if (l?.private) mirrorTo(api.uiPrefsSave);
     if (l?.hidden) {
       if (prefs.idleMs !== 5000) api.setIdleInterval(prefs.idleMs).catch(() => {});
       if (historyLen() !== HISTORY_DEFAULT) api.setHistoryLen(historyLen()).catch(() => {}); // backend mặc định 1 giờ

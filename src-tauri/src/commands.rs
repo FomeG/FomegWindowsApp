@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, metrics, proc_actions, registry, scan, util, Item, ScanResult};
+use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, metrics, proc_actions, registry, scan, ui_prefs, util, Item, ScanResult};
 use crate::state::{AppState, MetricsHistory};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -474,6 +474,8 @@ pub struct LaunchInfo {
     hidden: bool,
     /// trang cần mở (bản vừa được mở lại bằng quyền Admin)
     page: Option<String>,
+    /// cửa sổ có quyền Admin, chế độ riêng tư: đổi tuỳ chọn thì gửi `ui_prefs_save`
+    private: bool,
 }
 
 /// App được mở cùng Windows (`--autostart`) / cửa sổ chưa hiện lần nào. main.js hỏi trước khi vẽ giao diện: còn ẩn thì
@@ -481,7 +483,7 @@ pub struct LaunchInfo {
 #[tauri::command]
 pub fn launch_info() -> LaunchInfo {
     let (autostart, shown) = crate::tray::launch_state();
-    LaunchInfo { autostart, hidden: !shown, page: elevate::start_page() }
+    LaunchInfo { autostart, hidden: !shown, page: elevate::start_page(), private: elevate::is_session() }
 }
 
 /// "Chạy app cùng Windows" (Cài đặt → Windows): đọc lại mục Run của tài khoản này.
@@ -518,14 +520,32 @@ pub fn set_history_len(state: St<'_>, ms: u64) -> Result<(), String> {
 }
 
 /// Mở lại app bằng quyền Admin (hộp thoại UAC) ở trang `page` rồi đóng bản hiện tại. Trả về false = người dùng bấm Không, app vẫn chạy.
+/// `prefs` = tuỳ chọn giao diện để bản mới dùng tiếp (core/ui_prefs.rs).
 #[tauri::command]
-pub async fn relaunch_admin(app: AppHandle, page: String) -> Result<bool, String> {
-    let opened = blocking(move || elevate::relaunch(&page)).await??;
+pub async fn relaunch_admin(app: AppHandle, page: String, prefs: ui_prefs::Prefs) -> Result<bool, String> {
+    let opened = blocking(move || {
+        ui_prefs::save(prefs);
+        let r = elevate::relaunch(&page);
+        if !matches!(r, Ok(true)) {
+            ui_prefs::discard();
+        }
+        r
+    })
+    .await??;
     if opened {
         util::log_line("Mở lại bằng quyền Admin.");
         app.exit(0);
     }
     Ok(opened)
+}
+
+/// Cửa sổ có quyền Admin vừa đổi tuỳ chọn giao diện: giữ cả bộ cho lần mở sau. Bản thường tự nhớ trong localStorage nên bỏ qua.
+#[tauri::command]
+pub async fn ui_prefs_save(prefs: ui_prefs::Prefs) -> Result<(), String> {
+    if elevate::is_session() {
+        blocking(move || ui_prefs::save(prefs)).await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

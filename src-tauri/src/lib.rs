@@ -62,6 +62,15 @@ pub fn run(mcp_exe: &'static [u8]) {
     tray::set_launch(autostart);
     // dữ liệu của tên cũ (QuanLyKhoiDong) -> tên mới; phải trước khi tạo webview
     crate::core::migrate::run();
+    // cửa sổ có quyền Admin không dùng hồ sơ trình duyệt lưu trên đĩa của tài khoản; tuỳ chọn giao diện đi qua core/ui_prefs.rs
+    let private = crate::core::elevate::is_session();
+    let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    if private {
+        for w in &mut context.config_mut().app.windows {
+            w.incognito = true;
+        }
+    }
+    let prefs = crate::core::ui_prefs::script(&crate::core::ui_prefs::take(private));
     // Quyền SeDebugPrivilege giúp đọc thông tin và kết thúc tiến trình của người dùng khác (khi chạy Admin).
     crate::core::proc_actions::enable_debug_privilege();
     let st = Arc::new(state::AppState::new());
@@ -71,6 +80,7 @@ pub fn run(mcp_exe: &'static [u8]) {
     }
     tauri::Builder::default()
         .plugin(update::plugin())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("ui-prefs").js_init_script(prefs.unwrap_or_default()).build())
         .manage(st.clone())
         .manage(update::Pending::default())
         // nút đóng: thu xuống khay khi tuỳ chọn bật (tray.rs), không thì thoát như thường
@@ -135,6 +145,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::autostart_get,
             commands::autostart_set,
             commands::relaunch_admin,
+            commands::ui_prefs_save,
             commands::set_visible,
             commands::set_watch,
             commands::proc_kill,
@@ -193,6 +204,6 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::env_history_clear,
             commands::env_restore
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("lỗi khi chạy ứng dụng");
 }

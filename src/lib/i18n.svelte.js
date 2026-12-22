@@ -2,6 +2,7 @@
 // (khoá `x_one` / `x_other`, như i18next), số / ngày theo Intl. Tiếng Việt là mặc định và luôn có sẵn; tiếng Anh tải
 // khi cần (import động, không nằm trong gói chính). `t()` đọc `i18n.locale` ($state) nên giao diện đổi ngay, không tải lại.
 import vi from './i18n/vi/index.js';
+import { setItem } from './storage.js';
 
 export const LOCALES = [
   ['vi', 'Tiếng Việt'],
@@ -48,9 +49,7 @@ class I18n {
     this.#plural[locale] ??= new Intl.PluralRules(INTL[locale]);
     this.locale = locale;
     document.documentElement.lang = locale;
-    if (persist) {
-      try { localStorage.setItem(KEY, JSON.stringify(locale)); } catch {}
-    }
+    if (persist) setItem(KEY, JSON.stringify(locale));
     // backend (thông báo lỗi, trợ lý AI) theo cùng ngôn ngữ: main.js gắn hàm báo backend (tránh vòng import với api.js)
     this.onChange?.(locale);
   }

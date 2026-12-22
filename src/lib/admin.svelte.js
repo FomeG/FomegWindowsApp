@@ -2,6 +2,7 @@
 // Nút ở thanh trạng thái, câu nhắc ở dòng đếm của trang (AdminHint.svelte), thông báo lỗi thiếu quyền và Cài đặt → Windows đều gọi `relaunch`.
 import { store } from './store.svelte.js';
 import { prefs } from './prefs.svelte.js';
+import { snapshot } from './storage.js';
 import { toasts } from './toasts.svelte.js';
 import { errText, needsAdmin } from './format.js';
 import { t } from './i18n.svelte.js';
@@ -36,7 +37,7 @@ class Admin {
     this.busy = true;
     try {
       // thành công thì app thoát luôn; người dùng chọn Không ở câu hỏi của Windows thì thôi, không phải lỗi
-      if (await this.#ask()) await api.relaunchAdmin(store.page);
+      if (await this.#ask()) await api.relaunchAdmin(store.page, snapshot());
     } catch (e) {
       toasts.error(t('shell.admin.failed'), [errText(e)]);
     } finally {

@@ -618,7 +618,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     async set_locale() { return null; },
     async set_close_to_tray() { return null; },
     // trình duyệt: luôn như mở bình thường (cửa sổ đã hiện)
-    async launch_info() { return { autostart: false, hidden: false, page: null }; },
+    async launch_info() { return { autostart: false, hidden: false, page: null, private: false }; },
     // tự cập nhật: giả lập có bản 0.3.1 và tiến trình tải ~9.8 MB (xem giao diện trong trình duyệt)
     async update_info() { return { enabled: true, version: '0.3.0', repo: 'mock/mock' }; },
     async update_check() {
@@ -647,6 +647,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       histMs = ms;
       return null;
     },
+    async ui_prefs_save() { return null; },
     async relaunch_admin() { await sleep(200); throw 'Bản xem thử không mở lại được bằng quyền Admin.'; },
     async set_watch({ procs: on }) {
       if (on && !watch) needReset = true;

@@ -31,6 +31,7 @@ pub mod shell;
 pub mod smbios;
 pub mod tasks;
 pub mod trust;
+pub mod ui_prefs;
 pub mod usage;
 pub mod user_rights;
 pub mod util;

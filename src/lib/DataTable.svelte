@@ -10,6 +10,7 @@
   // (+ `canCheck(row)`). Hành vi y như cột chọn: ô đầu bảng = tất cả, Shift+bấm ô / hàng = cả dải từ hàng bấm trước,
   // Ctrl+bấm hàng = đảo một ô, Space = đảo ô hàng đang trỏ. Bấm thường chỉ trỏ hàng (ngăn chi tiết), không tích.
   import { untrack } from 'svelte';
+  import { setItem } from './storage.js';
   import { t } from './i18n.svelte.js';
   let {
     columns,
@@ -56,7 +57,7 @@
   }
   let widths = $state(loadWidths());
   function saveWidths() {
-    try { localStorage.setItem('cols:' + storageKey, JSON.stringify(widths)); } catch {}
+    setItem('cols:' + storageKey, JSON.stringify(widths));
   }
 
   let scroller = $state();

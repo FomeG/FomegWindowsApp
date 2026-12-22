@@ -66,8 +66,8 @@ export const setHistoryLen = (ms) => call('set_history_len', { ms });
 export const setLocale = (locale) => call('set_locale', { locale });
 /** Nút đóng (X) thu cửa sổ xuống khay hệ thống thay vì thoát. Sự kiện 'tray' { hidden } khi ẩn / hiện từ khay. */
 export const setCloseToTray = (on) => call('set_close_to_tray', { on });
-/** { autostart, hidden, page }: Windows tự mở lúc đăng nhập / cửa sổ chưa hiện lần nào (main.js đợi 'tray' { hidden: false } rồi mới vẽ) /
- *  trang cần mở khi app vừa được mở lại bằng quyền Admin (null = mở bình thường). */
+/** { autostart, hidden, page, private }: Windows tự mở lúc đăng nhập / cửa sổ chưa hiện lần nào (main.js đợi 'tray' { hidden: false } rồi mới vẽ) /
+ *  trang cần mở khi app vừa được mở lại bằng quyền Admin (null = mở bình thường) / cửa sổ có quyền Admin, localStorage mất khi đóng. */
 export const launchInfo = () => call('launch_info');
 
 // ---------- Chạy app cùng Windows (core/autostart.rs, docs/contract-v2.md "Autostart") ----------
@@ -85,8 +85,10 @@ export const updateCheck = () => call('update_check');
 export const updateInstall = () => call('update_install');
 /** dừng tải bản mới (updateInstall đang chờ sẽ trả về) */
 export const updateCancel = () => call('update_cancel');
-/** mở lại app bằng quyền Admin (UAC) ở trang `page` rồi đóng bản này; false = người dùng chọn Không. Nơi gọi dùng admin.relaunch() (admin.svelte.js) */
-export const relaunchAdmin = (page) => call('relaunch_admin', { page });
+/** mở lại app bằng quyền Admin (UAC) ở trang `page` với tuỳ chọn giao diện `prefs` (storage.js snapshot) rồi đóng bản này; false = người dùng chọn Không. Nơi gọi dùng admin.relaunch() (admin.svelte.js) */
+export const relaunchAdmin = (page, prefs) => call('relaunch_admin', { page, prefs });
+/** Cửa sổ có quyền Admin: giữ tuỳ chọn giao diện { khoá: chuỗi } cho lần mở sau (bản thường: không làm gì). */
+export const uiPrefsSave = (prefs) => call('ui_prefs_save', { prefs });
 export const setWatch = (procs) => call('set_watch', { procs });
 
 export const procKill = (pids, tree = false) => call('proc_kill', { pids, tree });

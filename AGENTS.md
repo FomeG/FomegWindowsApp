@@ -75,6 +75,7 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 ### Frontend
 - Svelte 5 runes, plain JS. No UI, chart or icon libraries and no heavy dependencies (WebView RAM/CPU): tables = `DataTable.svelte`, charts = `Chart.svelte`, icons = `Glyph` (Segoe Fluent) / `NavIcon` (RustWTM line icons).
 - Every page except the Dashboard is lazy (`PAGES` in `App.svelte`). Never import a page or its store statically from `App.svelte` / `Sidebar` / `StatusBar`.
+- Write localStorage only through `src/lib/storage.js` (`setItem`, or `savePref` / `prefs.set`): the elevated window runs in private mode and hands its options over through `core/ui_prefs.rs`.
 - Page data lives in a module store (`*.svelte.js`) so switching pages doesn't rescan. Every store calls `import.meta.hot.decline()`.
 - Effects that write state must `untrack` the writes. Big lists: `$state.raw`, or plain Maps + a version counter.
 - UI changes follow `docs/design-system.md` (shared components, CSS variables only, both themes). Preview them on the mock with `npm run dev`.
