@@ -388,7 +388,7 @@
     return [
       { id: 'kill', label: n > 1 ? t('procs.menu.kill_n', { n }) : t('procs.menu.kill'), glyph: 'close', hint: 'Delete', danger: true },
       { id: 'killtree', label: t('procs.menu.killtree'), glyph: 'tree', danger: true },
-      { id: 'restart', label: t('procs.menu.restart'), glyph: 'refresh', disabled: !one },
+      { id: 'restart', label: t('procs.menu.restart'), glyph: 'restart', danger: true, disabled: !one || one.roots > 1, hint: one?.roots > 1 ? t('procs.restart.many', { n: one.roots }) : undefined },
       { sep: true },
       { id: 'details', label: t('procs.menu.details'), glyph: 'info', hint: 'Enter', disabled: !one },
       { id: 'open', label: t('procs.menu.open'), glyph: 'folder', disabled: !one?.exe },
@@ -453,7 +453,13 @@
   }
 
   async function restart(r) {
+    if (r.roots > 1) return;
     const name = nameOf(r);
+    const snapshot = procs.snapshot([r.pid]);
+    // luôn hỏi (không theo "đừng hỏi lại" của Kết thúc): chương trình bị đóng ngay, tài liệu chưa lưu sẽ mất
+    const yes = await store.confirm({ title: t('procs.restart.title'), message: t('procs.restart.msg', { name, pid: r.pid }), okLabel: t('procs.menu.restart'), danger: true });
+    if (!yes) return;
+    if (procs.stillSame(snapshot).gone.length) return toasts.error(t('procs.toast.restart_fail', { name }), [t('ai.review.kill.not_found')]);
     try {
       const res = await api.procRestart(r.pid);
       if (res?.ok) {
@@ -497,16 +503,17 @@
     else toasts.error(t('procs.toast.copy_fail'));
   }
 
-  function askAi(r) {
+  async function askAi(r) {
     const p = r.p || procs.map.get(r.pid);
     if (!p) return;
+    const cmd = await ai.safeCommand(p.cmd);
     const unk = t('procs.ai.unknown');
     const lines = [
       r.type === 'group' ? t('procs.ai.q_group', { name: p.name, n: r.count }) : t('procs.ai.q', { name: p.name }),
       t('procs.ai.desc', { v: p.desc || unk }),
       t('procs.ai.path', { v: p.exe || unk }),
       t('procs.ai.publisher', { v: p.publisher || unk }),
-      t('procs.ai.cmd', { v: p.cmd || unk }),
+      t('procs.ai.cmd', { v: cmd || unk }),
       t('procs.ai.usage', { cpu: fmtPct(r.cpu, 1), ram: fmtBytes(r.mem) }),
     ];
     ai.ask(lines.join('\n'));

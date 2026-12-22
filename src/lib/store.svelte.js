@@ -257,22 +257,36 @@ class Store {
     return ids;
   }
 
-  /** svcs: mảng Svc item. mode: auto | delayed | demand | disabled */
-  /** quiet: không báo toast. Trả Map tên dịch vụ -> lỗi | ''. */
+  /** Từ 2 dịch vụ trở lên: hỏi trước, kể tên (một lần bấm ô đầu bảng chọn cả vài trăm dịch vụ). */
+  #askServices(list, okLabel, key, note = '') {
+    const SHOW = 8;
+    const rest = list.length - SHOW;
+    const names = list.slice(0, SHOW).map((s) => s.name).join(', ') + (rest > 0 ? ' ' + t('startup.svc.confirm.more', { count: rest, n: rest }) : '');
+    return this.confirm({ title: okLabel, message: [t(key, { count: list.length, n: list.length, mode: okLabel }), names, note].filter(Boolean).join('\n'), okLabel, danger: true });
+  }
+
+  /** svcs: mảng Svc item. mode: auto | delayed | demand | disabled.
+   *  confirmed: nơi gọi đã hỏi rồi. quiet: không báo toast. Trả Map tên dịch vụ -> lỗi | ''. */
   async setMode(svcs, mode, { confirmed = false, quiet = false } = {}) {
     const results = new Map(svcs.filter((s) => s.start_type === mode).map((s) => [s.key1, '']));
     let list = svcs.filter((s) => !this.pending.has(s.id) && s.start_type !== mode);
     const errors = [];
-    if (mode === 'demand' || mode === 'disabled') {
-      for (const s of list) if (s.critical) { errors.push(`${s.name}: ${CRITICAL.tip}`); results.set(s.key1, CRITICAL.tip); }
-      list = list.filter((s) => !s.critical);
+    // dịch vụ quan trọng: không cho Thủ công / Tắt hẳn; đang Thủ công / Tắt hẳn thì cũng không đổi (đổi rồi không đặt lại được);
+    // đổi hàng loạt thì luôn bỏ qua
+    const locked = (s) => s.critical && (mode === 'demand' || mode === 'disabled' || s.start_type === 'demand' || s.start_type === 'disabled' || svcs.length > 1);
+    if (list.some(locked)) {
+      for (const s of list) if (locked(s)) { errors.push(`${s.name}: ${CRITICAL.tip}`); results.set(s.key1, CRITICAL.tip); }
+      list = list.filter((s) => !locked(s));
     }
     list = list.filter((s) => s.start_type !== 'boot' && s.start_type !== 'system');
     if (!list.length) {
       if (errors.length && !quiet) summarize(t('startup.svc.toast.change_to', { mode: START_LABELS[mode] }), t('startup.unit.services'), 0, errors);
       return results;
     }
-    if (mode === 'disabled' && !confirmed) {
+    if (list.length > 1 && mode !== 'disabled' && !confirmed) {
+      const off = list.filter((s) => s.start_type === 'disabled').length;
+      if (!(await this.#askServices(list, START_LABELS[mode], 'startup.svc.confirm.mode', off ? t('startup.svc.confirm.was_off', { count: off, n: off }) : ''))) return results;
+    } else if (mode === 'disabled' && !confirmed) {
       const yes = await this.confirm({
         title: t('startup.svc.confirm.title'),
         message: t('startup.svc.confirm.disable', { count: list.length }),
@@ -321,7 +335,7 @@ class Store {
   }
 
   /** action: start | stop. quiet: không báo toast. Trả Map tên dịch vụ -> lỗi | ''. */
-  async control(svcs, action, { quiet = false } = {}) {
+  async control(svcs, action, { confirmed = false, quiet = false } = {}) {
     const done = (s) => (action === 'start' ? s.state === 'running' : s.state === 'stopped');
     const results = new Map(svcs.filter(done).map((s) => [s.key1, '']));
     let list = svcs.filter((s) => !this.pending.has(s.id) && !done(s));
@@ -335,6 +349,7 @@ class Store {
       if (errors.length && !quiet) summarize(verb, t('startup.unit.services'), 0, errors);
       return results;
     }
+    if (list.length > 1 && !confirmed && !(await this.#askServices(list, verb, action === 'start' ? 'startup.svc.confirm.start' : 'startup.svc.confirm.stop'))) return results;
     const names = list.map((s) => s.key1);
     const ids = this.#svcPendingIds(names);
     for (const id of ids) this.pending.add(id);

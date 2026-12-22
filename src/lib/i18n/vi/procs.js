@@ -89,6 +89,11 @@ export default {
   'procs.menu.ai': 'Hỏi AI về tiến trình này',
 
   'procs.kill.tip': 'Kết thúc tác vụ (Delete)',
+  'procs.restart.title': 'Khởi động lại chương trình',
+  'procs.restart.msg': '{name} (PID {pid}) sẽ bị kết thúc rồi mở lại. Dữ liệu chưa lưu sẽ mất.',
+  'procs.restart.tip': 'Kết thúc rồi mở lại chương trình này',
+  'procs.restart.many': '{n} bản riêng',
+  'procs.restart.many_tip': 'Nhóm này có {n} bản chạy riêng. Mở nhóm rồi chọn đúng tiến trình cần khởi động lại.',
   'procs.kill.ok': 'Kết thúc',
   'procs.kill.no_ask': 'Không hỏi lại',
   'procs.kill.n_items': '{n} mục',

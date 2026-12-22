@@ -149,10 +149,13 @@ export function buildRows(map, o) {
     // gốc của nhóm: thành viên có cha không thuộc nhóm (hoặc pid nhỏ nhất)
     const inGroup = new Set(m.map((p) => p.pid));
     let root = null;
+    let roots = 0; // > 1: nhiều bản chạy riêng, "khởi động lại" không biết là bản nào
     for (const p of m) {
       cpu += p.cpu; mem += p.mem; disk += p.disk; gpu += p.gpu; thr += p.thr; hnd += p.hnd;
       if (p.start_ms < start) start = p.start_ms;
-      if (!inGroup.has(p.ppid) && (!root || p.pid < root.pid)) root = p;
+      if (inGroup.has(p.ppid)) continue;
+      roots++;
+      if (!root || p.pid < root.pid) root = p;
     }
     root = root || m[0];
     const label = root.desc || root.name;
@@ -161,7 +164,7 @@ export function buildRows(map, o) {
     let title = '';
     for (const p of m) { const w = windows.get(p.pid); if (w) { title = w; break; } }
     sections[sec].push({
-      key, type: 'group', depth: 1, p: root, pid: root.pid, label, sub: root.name, title,
+      key, type: 'group', depth: 1, p: root, pid: root.pid, roots, label, sub: root.name, title,
       exe: root.exe, cpu, mem, disk, gpu: Math.min(100, gpu), thr, hnd, start_ms: start,
       user: root.user, publisher: root.publisher, cmd: root.cmd, kind: root.kind,
       pids: m.map((p) => p.pid), members: m, count: m.length, expandable: true, expanded,

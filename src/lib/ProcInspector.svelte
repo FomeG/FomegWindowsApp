@@ -123,7 +123,7 @@
       {#if live}
         <button type="button" class="btn sm danger" onclick={() => onaction('kill')} title={t('procs.insp.kill_tip')}><Glyph name="close" size={10} /> {t('procs.kill.ok')}</button>
         <button type="button" class="btn sm" onclick={() => onaction('open')} disabled={!p?.exe}><Glyph name="folder" size={12} /> {t('procs.menu.open')}</button>
-        <button type="button" class="btn sm icon-only" onclick={() => onaction('restart')} title={t('procs.menu.restart')} aria-label={t('procs.menu.restart')}><Glyph name="refresh" size={12} /></button>
+        <button type="button" class="btn sm icon-only" disabled={target.roots > 1} onclick={() => onaction('restart')} title={target.roots > 1 ? t('procs.restart.many_tip', { n: target.roots }) : t('procs.restart.tip')} aria-label={t('procs.menu.restart')}><Glyph name="restart" size={12} /></button>
         <button type="button" class="btn sm icon-only" onclick={(e) => onmore(e)} title={t('procs.insp.more')} aria-label={t('procs.insp.more')}><Glyph name="more" size={12} /></button>
       {/if}
     {/snippet}
