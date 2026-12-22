@@ -8,6 +8,27 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **The app asks before actions that are easy to trigger by mistake.** "Restart" on the Processes page always asks first and works only when the group has a single running instance; changing the mode of, starting or stopping 2 or more services, disabling 2 or more startup items and deleting a saved API key also ask first and list the names. Switching a single startup item still takes effect right away.
+- **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
+
+### Fixed
+
+- **Saving environment variables no longer overwrites changes made by other programs.** If an installer adds a Path entry while you are editing, the app keeps it, applies your edits to the new list and lets you check it before saving. Undoing an older change takes back only that change, and unsaved edits survive switching to another variable or page.
+- **When data can't be read, the app stops and says so.** If an environment variable, a service's state, the Recycle Bin, a folder to delete or one of the app's own settings files can't be read, the app shows an error instead of treating it as empty and overwriting it or reporting success.
+- **Rows no longer move right after you turn an item off.** The Startup page keeps the item you just turned off in its place, so a second click can't turn off the program below it.
+- **Stray keystrokes no longer change your PC.** Arrow keys or typing on a service's startup type only open the list. The AI assistant's proposal popup no longer starts with the confirm button focused.
+- **The AI assistant's cleanup proposals no longer pre-tick items that need a second thought.** Items such as the Recycle Bin come with a note and the reason, so you decide.
+- **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again.
+
+### Security
+
+- **Passwords and keys are hidden more thoroughly before anything goes to the AI assistant.** Environment variables and command lines are checked by name and by content (addresses with a password, connection strings, common token types); "Ask AI" on the Processes, Startup and Services pages hides them the same way. The assistant sees values only for variables known to be harmless.
+- **The AI assistant and MCP don't open network paths on their own.** The folder-measuring tools accept only folders on this PC's drives.
+- **The app uses only Windows' own components.** System libraries and the MSI uninstaller are always opened from the Windows folder, and the app's window uses the app's own WebView2 settings.
+- **The app ignores environment variables that could change how it runs.** The account's `WEBVIEW2_*`, `COR_*`, `CORECLR_*` and `DOTNET_STARTUP_HOOKS` variables no longer affect the app.
+
 ## [0.3.2] - 2026-12-22
 
 Bug fixes: the app no longer closes by itself on some PCs, and takes more care before deleting.
