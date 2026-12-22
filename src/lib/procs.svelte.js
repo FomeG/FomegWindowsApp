@@ -5,7 +5,7 @@
 // trong một $derived phụ thuộc `version`, và chỉ các hàng đang thấy được tạo đối tượng mới/render lại.
 import * as api from './api.js';
 import { toasts } from './toasts.svelte.js';
-import { errText } from './format.js';
+import { errText, fold } from './format.js';
 import { t } from './i18n.svelte.js';
 
 const DEV = import.meta.env.DEV;
@@ -74,14 +74,13 @@ class Procs {
     // `removed` TRƯỚC `added`: khi PID bị tái sử dụng, cùng một pid có thể nằm ở cả hai danh sách.
     for (const pid of p.removed || []) { map.delete(pid); this.windows.delete(pid); ph.delete(pid); }
     for (const a of p.added || []) {
-      const lname = (a.name || '').toLowerCase();
       map.set(a.pid, {
         ...a,
         exe: a.exe || '',
         cmd: a.cmd || '',
         user: a.user || '',
         lexe: (a.exe || '').toLowerCase(),
-        hay: `${lname}\n${a.pid}\n${(a.desc || '').toLowerCase()}\n${(a.exe || '').toLowerCase()}\n${(a.cmd || '').toLowerCase()}`,
+        hay: fold(`${a.name || ''}\n${a.pid}\n${a.desc || ''}\n${a.exe || ''}\n${a.cmd || ''}`),
         cpu: 0, mem: 0, disk: 0, gpu: 0, thr: 0, hnd: 0,
       });
     }

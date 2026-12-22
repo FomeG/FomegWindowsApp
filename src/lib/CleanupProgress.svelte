@@ -3,7 +3,7 @@
   // Nhẹ: một dòng chữ + một thanh 4 px kéo bằng transform (không tính lại bố cục), cập nhật theo sự kiện của backend
   // (~4 lần/giây), không có hoạt ảnh chạy liên tục.
   import { cleanup } from './cleanup.svelte.js';
-  import { fmtBytes, fmtInt } from './format.js';
+  import { fmtBytes, fmtInt, fmtSecs } from './format.js';
   import { t } from './i18n.svelte.js';
   import Glyph from './Glyph.svelte';
 
@@ -19,7 +19,7 @@
     if (left <= 0) return '';
     return left < 60 ? t('cleanup.prog.eta_s', { n: Math.max(1, Math.round(left)) }) : t('cleanup.prog.eta_m', { n: Math.round(left / 60) });
   });
-  const secs = (ms) => (ms < 10000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);
+
   // t() có một tham số in đậm: trả [trước, sau] để vẽ {a}<b>{giá trị}</b>{b}
   const MARK = String.fromCharCode(1);
   const around = (key, name, params) => t(key, { ...params, [name]: MARK }).split(MARK);
@@ -32,7 +32,7 @@
     <span class="cp-text ellipsis">
       {#if done}
         {@const d = around('cleanup.prog.done', 'bytes')}
-        {d[0]}<b>{fmtBytes(p.freed_bytes)}</b>{d[1]} · {`${t('cleanup.prog.files', { count: p.removed, n: fmtInt(p.removed) })}${p.skipped ? ` · ${t('cleanup.prog.skipped', { n: fmtInt(p.skipped) })}` : ''} · ${secs(p.elapsed_ms)}`}
+        {d[0]}<b>{fmtBytes(p.freed_bytes)}</b>{d[1]} · {`${t('cleanup.prog.files', { count: p.removed, n: fmtInt(p.removed) })}${p.skipped ? ` · ${t('cleanup.prog.skipped', { n: fmtInt(p.skipped) })}` : ''} · ${fmtSecs(p.elapsed_ms)}`}
       {:else if measuring}
         {t('cleanup.prog.measuring')}
       {:else}

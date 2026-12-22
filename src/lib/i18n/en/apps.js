@@ -159,7 +159,7 @@ export default {
   'apps.insp.guessed_note': "The app doesn't declare an install folder – the folder below is inferred from the uninstaller / icon location.",
   'apps.insp.scope': 'Installed for',
   'apps.insp.arch': 'Architecture',
-  'apps.insp.not_used': 'Not used recently',
+  'apps.insp.not_used': 'No recent use seen',
   'apps.insp.unknown': 'Unknown',
   'apps.insp.gone_note': 'The declared install folder no longer exists: the app may have been deleted by hand, leaving only its entry in the list.',
   'apps.insp.unknown_admin': 'Unknown (admin rights needed)',

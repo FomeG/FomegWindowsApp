@@ -37,18 +37,18 @@ export const STATE_ORDER = { running: 0, starting: 1, stopping: 2, pending: 3, p
 export const CRITICAL = labels({ tip: 'common.critical_tip' });
 
 // Bộ định dạng số theo ngôn ngữ, tạo một lần cho mỗi (ngôn ngữ, số chữ số thập phân).
+// `useGrouping`: chỉ số đếm có dấu phân cách hàng nghìn; số kèm đơn vị thì không ("1010 KB", vì "1.010 KB" dễ đọc thành 1 phẩy 01).
 const nfCache = new Map();
-function nf(d) {
-  const k = i18n.intl + d;
+function nf(d, useGrouping = false) {
+  const k = i18n.intl + d + useGrouping;
   let f = nfCache.get(k);
   if (!f) {
-    f = new Intl.NumberFormat(i18n.intl, { maximumFractionDigits: d, minimumFractionDigits: d });
+    f = new Intl.NumberFormat(i18n.intl, { maximumFractionDigits: d, minimumFractionDigits: d, useGrouping });
     nfCache.set(k, f);
   }
   return f;
 }
-const nf0 = { format: (v) => nf(0).format(v) };
-const nf1 = { format: (v) => nf(1).format(v) };
+
 
 /** So sánh chữ (sắp xếp tên): giữ quy tắc tiếng Việt cho mọi ngôn ngữ để thứ tự không nhảy khi đổi ngôn ngữ. */
 export const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
@@ -56,8 +56,8 @@ export const collator = new Intl.Collator('vi', { sensitivity: 'base', numeric: 
 /** MB -> "45 MB" / "1,6 GB" / "–" */
 export function fmtMB(mb) {
   if (!(mb >= 0.5)) return '–';
-  if (mb >= 1024) return nf1.format(mb / 1024) + ' GB';
-  return nf0.format(mb) + ' MB';
+  if (mb >= 1023.5) return nf(1).format(mb / 1024) + ' GB'; // làm tròn sẽ ra 1024 MB
+  return nf(0).format(mb) + ' MB';
 }
 
 export function ramClass(mb) {
@@ -73,8 +73,25 @@ export function fmtGB(bytes, digits = 1) {
 }
 
 export function fmtInt(n) {
-  return nf0.format(n || 0);
+  return nf(0, true).format(n || 0);
 }
+
+/**
+ * Chữ dùng để tìm: chữ thường, bỏ dấu ("Tệp tạm" -> "tep tam"), để gõ có dấu hay không đều ra. Luôn gọi cho CẢ chữ gõ vào lẫn chữ
+ * trong bảng. Ô tìm (SearchBox) vẫn giữ đúng chữ người dùng gõ.
+ */
+export function fold(s) {
+  const low = (s || '').toLowerCase();
+  return /[^\x00-\x7f]/.test(low) ? low.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd') : low; // i18n-ignore
+}
+
+/** ms -> "0,4 s" / "12 s"; `long`: theo chữ của ngôn ngữ ("0,4 giây"). */
+export function fmtSecs(ms, long = false) {
+  const s = nf(ms < 9950 ? 1 : 0).format((ms || 0) / 1000);
+  return long ? t('common.dur.s', { s }) : s + ' s';
+}
+/** ms -> "12,3 ms" */
+export const fmtMs = (ms) => nf(ms < 99.95 ? 1 : 0).format(ms || 0) + ' ms';
 
 /** Mã phần tử của một hàng trong bảng cho `aria-activedescendant`: khoá của hàng có thể chứa dấu cách (đường dẫn), mã thì không được. */
 export const rowDomId = (table, key) => `${table}-${String(key).replace(/\s/g, '_')}`;
@@ -134,15 +151,12 @@ export async function copyText(text) {
   }
 }
 
-// Chuỗi tìm kiếm của mỗi mục (cache theo đối tượng; mục mới -> chuỗi mới).
+// Chuỗi tìm kiếm của mỗi mục, đã qua fold (cache theo đối tượng; mục mới -> chuỗi mới).
 const hayCache = new WeakMap();
 export function haystack(it) {
   let h = hayCache.get(it);
   if (h === undefined) {
-    h = [it.name, it.publisher, it.command, it.source, it.key1, it.key2, it.file_path, it.description]
-      .filter(Boolean)
-      .join('\n')
-      .toLowerCase();
+    h = fold([it.name, it.publisher, it.command, it.source, it.key1, it.key2, it.file_path, it.description].filter(Boolean).join('\n'));
     hayCache.set(it, h);
   }
   return h;
@@ -156,7 +170,7 @@ export function fmtBytes(b, digits = 1) {
   if (!(b > 0)) return '0 B';
   let i = 0;
   let v = b;
-  while (v >= 1024 && i < UNITS.length - 1) { v /= 1024; i++; }
+  while (v >= 1023.5 && i < UNITS.length - 1) { v /= 1024; i++; } // từ 1023,5 làm tròn sẽ ra 1024
   return nf(i === 0 ? 0 : v >= 100 ? 0 : digits).format(v) + ' ' + UNITS[i];
 }
 /** Byte/giây -> "5,5 MB/s" */
@@ -166,9 +180,9 @@ export function fmtRate(b) {
 /** Byte/giây -> bit/giây kiểu Task Manager: "48 Kbps", "1,2 Mbps" */
 export function fmtBits(b) {
   const bits = (b || 0) * 8;
-  if (bits < 1000) return nf(0).format(bits) + ' bps';
-  if (bits < 1e6) return nf(bits < 1e4 ? 1 : 0).format(bits / 1e3) + ' Kbps';
-  if (bits < 1e9) return nf(bits < 1e7 ? 1 : 0).format(bits / 1e6) + ' Mbps';
+  if (bits < 999.5) return nf(0).format(bits) + ' bps';
+  if (bits < 999.5e3) return nf(bits < 1e4 ? 1 : 0).format(bits / 1e3) + ' Kbps';
+  if (bits < 999.5e6) return nf(bits < 1e7 ? 1 : 0).format(bits / 1e6) + ' Mbps';
   return nf(1).format(bits / 1e9) + ' Gbps';
 }
 /** 27.43 -> "27%"; digits=1 -> "27,4%" */

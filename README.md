@@ -40,7 +40,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 
 **Dùng chung ở mọi trang dạng bảng:**
 
-- Ô tìm kiếm (Ctrl+F), tab lọc có số đếm. Cột kéo đổi được độ rộng, bấm tiêu đề cột để sắp xếp.
+- Ô tìm kiếm (Ctrl+F, gõ có dấu hay không dấu đều được), tab lọc có số đếm. Cột kéo đổi được độ rộng, bấm tiêu đề cột để sắp xếp.
 - Bấm một dòng để xem chi tiết ở ngăn bên phải. Ctrl / Shift + bấm để chọn nhiều dòng. Chuột phải (hoặc phím Menu, Shift+F10) mở menu thao tác.
 - Không chọn dòng nào thì ngăn bên phải hiện phần tổng quan của trang: con số chính, phân loại, mục nặng nhất.
 - F5 (hoặc Ctrl+R) để làm mới trang đang mở. Thanh trạng thái ở đáy cho chọn chu kỳ cập nhật 0,5 / 1 / 2 / 5 giây hoặc Tạm dừng.
@@ -335,7 +335,7 @@ Số đo trên máy thử:
 
 ## Ngôn ngữ
 
-- Giao diện có tiếng Việt (mặc định) và English. Đổi ở **Cài đặt → Giao diện → Ngôn ngữ**, đổi xong có hiệu lực ngay, không cần mở lại app.
+- Giao diện có tiếng Việt và English. Lần đầu mở, app dùng tiếng Việt nếu Windows có tiếng Việt hoặc máy đặt múi giờ Việt Nam, còn lại dùng English. Đổi ở **Cài đặt → Giao diện → Ngôn ngữ**, đổi xong có hiệu lực ngay, không cần mở lại app.
 - Trợ lý AI trả lời bằng ngôn ngữ đã chọn.
 - Vài nhãn được tạo lúc quét sẽ đổi ngôn ngữ ở lần quét sau.
 

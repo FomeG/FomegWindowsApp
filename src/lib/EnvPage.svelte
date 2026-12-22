@@ -7,7 +7,7 @@
   import { store } from './store.svelte.js';
   import { ai } from './ai.svelte.js';
   import { env, SCOPE_LABELS, isLiteral } from './env.svelte.js';
-  import { collator, fmtInt, copyText } from './format.js';
+  import { collator, fold, fmtInt, copyText } from './format.js';
   import { t } from './i18n.svelte.js';
   import { loadPref, savePref } from './prefs.svelte.js';
   import { win } from './win.svelte.js';
@@ -68,9 +68,9 @@
     issues: env.vars.filter((v) => v.issues > 0).length,
   });
   const rows = $derived.by(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = fold(q.trim());
     // tìm theo tên và giá trị (không tìm trong giá trị bí mật)
-    const hit = (v) => !needle || v.name.toLowerCase().includes(needle) || (!v.secret && (v.value.toLowerCase().includes(needle) || v.expanded.toLowerCase().includes(needle)));
+    const hit = (v) => !needle || fold(v.name).includes(needle) || (!v.secret && (fold(v.value).includes(needle) || fold(v.expanded).includes(needle)));
     const list = env.vars.filter((v) => inTab(v, tab) && hit(v));
     const dir = sort.desc ? -1 : 1;
     const cmp =

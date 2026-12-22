@@ -2,7 +2,7 @@
 // (khoá `x_one` / `x_other`, như i18next), số / ngày theo Intl. Tiếng Việt là mặc định và luôn có sẵn; tiếng Anh tải
 // khi cần (import động, không nằm trong gói chính). `t()` đọc `i18n.locale` ($state) nên giao diện đổi ngay, không tải lại.
 import vi from './i18n/vi/index.js';
-import { setItem } from './storage.js';
+import { setItem, firstRun } from './storage.js';
 
 export const LOCALES = [
   ['vi', 'Tiếng Việt'],
@@ -14,13 +14,19 @@ const KEY = 'ui:locale';
 
 const dicts = { vi };
 
+/** Lần mở đầu tiên: tiếng Việt khi Windows có tiếng Việt trong danh sách ngôn ngữ hoặc máy đặt múi giờ Việt Nam, còn lại tiếng Anh.
+ *  (Nhiều máy ở Việt Nam dùng Windows tiếng Anh nên không chỉ nhìn ngôn ngữ hiển thị.) */
+export function guessLocale(languages, timeZone) {
+  return languages.some((l) => /^vi\b/i.test(l)) || /^Asia\/(Saigon|Ho_Chi_Minh)$/.test(timeZone) ? 'vi' : 'en';
+}
+
 function saved() {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || 'null');
-    return LOCALES.some(([id]) => id === v) ? v : 'vi';
-  } catch {
-    return 'vi';
-  }
+    if (LOCALES.some(([id]) => id === v)) return v;
+    if (firstRun) return guessLocale(navigator.languages || [], Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+  } catch {}
+  return 'vi';
 }
 
 class I18n {
@@ -33,7 +39,7 @@ class I18n {
 
   /** Gọi một lần trước khi mount: nạp từ điển đã lưu và báo backend. */
   async init() {
-    await this.set(saved(), { persist: false });
+    await this.set(saved(), { persist: firstRun });
   }
 
   async set(locale, { persist = true } = {}) {

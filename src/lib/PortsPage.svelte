@@ -16,7 +16,7 @@
   import { toasts } from './toasts.svelte.js';
   import { freePorts, ownersOf } from './procEnd.js';
   import { PORTS_CHANGED, KNOWN, CAT, known, browsable, REACH, REACH_ORDER, parsePort, endBlocked, procText, relayHint } from './ports.js';
-  import { collator, errText, fmtBytes, fmtPct, fmtInt } from './format.js';
+  import { collator, fold, errText, fmtBytes, fmtPct, fmtInt, fmtMs } from './format.js';
   import DataTable from './DataTable.svelte';
   import SearchBox from './SearchBox.svelte';
   import Glyph from './Glyph.svelte';
@@ -172,12 +172,12 @@
     { key: 'addrs', label: t('ports.col.addrs'), width: 200, min: 90 },
   ]);
   const rows = $derived.by(() => {
-    const f = q;
+    const f = fold(q);
     const list = [];
     for (const u of uses) {
       if (!udp && u.proto !== 'tcp') continue;
       const k = known(u.port);
-      if (f && !(String(u.port).includes(f) || (u.name || '').toLowerCase().includes(f) || (k && k.tool.toLowerCase().includes(f)) || String(u.pid) === f)) continue;
+      if (f && !(String(u.port).includes(f) || fold(u.name).includes(f) || (k && fold(k.tool).includes(f)) || String(u.pid) === f)) continue;
       list.push({ ...u, id: `${u.proto}:${u.port}:${u.pid}`, k });
     }
     const { key, desc } = sort;
@@ -282,7 +282,7 @@
     </div>
     <div class="ph-actions">
       <button type="button" class="btn" onclick={() => ai.askPorts()} title={t('ports.ai.ask_tip')}><Glyph name="chat" size={12} /> {t('ports.ai.ask')}</button>
-      <RefreshButton onclick={load} info={loaded && !err ? `${tookMs.toFixed(1)} ms` : ''} title={t('ports.refresh_tip')} />
+      <RefreshButton onclick={load} info={loaded && !err ? fmtMs(tookMs) : ''} title={t('ports.refresh_tip')} />
     </div>
   </header>
 

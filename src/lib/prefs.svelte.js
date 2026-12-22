@@ -1,5 +1,5 @@
 // Tuỳ chọn giao diện được nhớ trong localStorage (theme, sidebar thu gọn, AI panel, khoảng biểu đồ…).
-import { setItem } from './storage.js';
+import { setItem, firstRun } from './storage.js';
 
 function load(key, def) {
   try {
@@ -19,12 +19,16 @@ function startupKindsPref() {
   return load('ui:startupAll', false) ? [] : ['Run', 'Folder'];
 }
 
-/** Theme đã lưu (chữ thường, không phải JSON như các khoá khác). Đặt lên trang ngay lúc nạp module: trước khi vẽ nên không nháy màu,
- *  và `prefs.theme` luôn đúng với trang. */
+/** Theme đã lưu (chữ thường, không phải JSON như các khoá khác); lần mở đầu tiên thì theo chế độ Sáng / Tối của Windows rồi nhớ luôn.
+ *  Đặt lên trang ngay lúc nạp module: trước khi vẽ nên không nháy màu, và `prefs.theme` luôn đúng với trang. */
 function savedTheme() {
   let theme = 'dark';
   try {
     if (localStorage.getItem('theme') === 'light') theme = 'light';
+    else if (firstRun) {
+      if (matchMedia('(prefers-color-scheme: light)').matches) theme = 'light';
+      setItem('theme', theme);
+    }
   } catch {}
   if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme;
   return theme;

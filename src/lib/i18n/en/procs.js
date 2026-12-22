@@ -183,7 +183,7 @@ export default {
   'procs.ov.ask_ai': 'Ask AI about this PC',
   'procs.ov.cores': '{n} cores',
   'procs.ov.threads': '{n} threads',
-  'procs.ov.mem_sub': '{avail} free / {total} · {pct} in use',
+  'procs.ov.mem_sub': '{avail} available / {total} · {pct} in use',
   'procs.ov.disk_sub': 'Read {read} · Write {write}',
   'procs.ov.net': 'Network',
   'procs.ov.no_net': 'Not connected',
@@ -195,7 +195,7 @@ export default {
 
   'procs.sum.machine': 'PC: {host} · {os}',
   'procs.sum.cpu': 'CPU: {name} ({cores} cores / {logical} threads) – {pct} in use',
-  'procs.sum.ram': 'RAM: {used} / {total} ({pct}), {avail} free',
+  'procs.sum.ram': 'RAM: {used} / {total} ({pct}), {avail} available',
   'procs.sum.board': 'Motherboard: {v}',
   'procs.sum.disk': '{name}: {active} active, read {read}, write {write}',
   'procs.sum.net': 'Network: ↓ {rx} · ↑ {tx}',

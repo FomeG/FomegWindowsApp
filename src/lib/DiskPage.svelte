@@ -9,7 +9,7 @@
   import { isTauri } from './api.js';
   import { toasts } from './toasts.svelte.js';
   import { ai } from './ai.svelte.js';
-  import { fmtBytes, fmtInt, fmtPct, copyText, errText, rowDomId } from './format.js';
+  import { fmtBytes, fmtInt, fmtPct, fmtSecs, copyText, errText, rowDomId } from './format.js';
   import { t, i18n } from './i18n.svelte.js';
   import Glyph from './Glyph.svelte';
   import AdminHint from './AdminHint.svelte';
@@ -145,7 +145,7 @@
     const p = du.progress;
     return p && p.elapsed_ms > 300 ? Math.round(p.files / (p.elapsed_ms / 1000)) : 0;
   });
-  const fmtSec = (ms) => t('common.dur.s', { s: ms < 10000 ? (ms / 1000).toLocaleString(i18n.intl, { maximumFractionDigits: 1 }) : Math.round(ms / 1000) });
+
   function driveName(d) {
     if (d.kind === 'network') return `${t('disk.drive.network')} (${d.letter})`;
     return `${d.label || t(d.kind === 'removable' ? 'disk.drive.removable' : d.kind === 'cdrom' ? 'disk.drive.cdrom' : 'disk.drive.local')} (${d.letter})`;
@@ -461,12 +461,12 @@
       {:else if p?.cancelled}
         <Glyph name="warning" size={12} /><span>{t('disk.status.cancelled')}</span>
       {:else}
-        <Glyph name="check" size={12} /><span>{t('disk.status.done', { time: fmtSec(p?.elapsed_ms || 0) })}</span>
+        <Glyph name="check" size={12} /><span>{t('disk.status.done', { time: fmtSecs(p?.elapsed_ms || 0, true) })}</span>
       {/if}
       {#if p}
         <!-- đọc bảng tệp của cả ổ để lấy một thư mục: chưa có số của thư mục đó -->
         {#if p.done || p.fraction == null || p.files}<span class="muted">{t('disk.status.stats', { files: fmtInt(p.files), dirs: fmtInt(p.dirs), bytes: fmtBytes(p.bytes) })}</span>{/if}
-        {#if !p.done && rate}<span class="muted">{t('disk.status.rate', { rate: fmtInt(rate), time: fmtSec(p.elapsed_ms) })}</span>{/if}
+        {#if !p.done && rate}<span class="muted">{t('disk.status.rate', { rate: fmtInt(rate), time: fmtSecs(p.elapsed_ms, true) })}</span>{/if}
         {#if du.rootDrive}{@const dr = du.rootDrive}<span class="muted" title={t('disk.status.free_tip')}>{t('disk.status.free', { letter: dr.letter, free: fmtBytes(dr.free), total: fmtBytes(dr.total) })}</span>{/if}
         {#if p.errors}<span class="warn-text" title={t('disk.status.errors_tip')}>{t('disk.status.errors', { n: fmtInt(p.errors) })}</span>{/if}
         {#if du.slowScan}<span class="muted"><AdminHint text={t('disk.status.admin')} /></span>{/if}

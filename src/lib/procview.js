@@ -6,7 +6,7 @@
 // - list: phẳng.
 // - tree: cây cha/con theo ppid.
 // Mỗi lần gọi tạo đối tượng hàng mới (rẻ: ~300 đối tượng nhỏ) để bảng ảo hoá thấy giá trị mới.
-import { collator } from './format.js';
+import { collator, fold } from './format.js';
 import { t } from './i18n.svelte.js';
 
 export const MIN5 = 5 * 60 * 1000;
@@ -65,7 +65,8 @@ function procRow(p, depth, extra) {
  *           expanded: Set<string>, collapsed: Set<number>, now: number, windows: Map<number,string>, memTotal: number }} o
  */
 export function buildRows(map, o) {
-  const { q, chip, hideSys, now, windows } = o;
+  const { chip, hideSys, now, windows } = o;
+  const q = fold(o.q);
   const isApp = (p) => windows.has(p.pid) || p.kind === 'app';
   const pass = (p) => {
     if (hideSys && p.kind === 'windows' && !isApp(p)) return false;

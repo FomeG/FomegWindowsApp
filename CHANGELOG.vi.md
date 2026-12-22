@@ -45,6 +45,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Hỏi Claude tốn ít tiền hơn.** Trợ lý bật bộ đệm cho cả cuộc trò chuyện: phần đã gửi ở câu trước và ở các bước tra cứu được tính theo giá bộ đệm, rẻ hơn nhiều so với gửi lại từ đầu. Số token dưới câu trả lời ghi tổng và phần đọc từ bộ đệm.
 - **Ứng dụng AI biết các công cụ MCP chỉ đọc.** Máy chủ MCP giờ ghi rõ điều đó cho từng công cụ, nên những ứng dụng hỏi xin phép theo thông tin này có thể bớt hỏi.
 - **Chữ mờ và công tắc đang tắt dễ nhìn hơn** ở cả theme tối và sáng.
+- **Tìm kiếm không cần gõ dấu.** Gõ "tep tam" cũng ra "Tệp tạm", ở mọi trang có ô tìm kiếm.
+- **Lần mở đầu tiên theo Windows.** Trên máy mới, app chọn tiếng Việt nếu Windows có tiếng Việt hoặc máy đặt múi giờ Việt Nam, còn lại chọn tiếng Anh, và dùng theme sáng hay tối như Windows. Máy đang dùng app thì giữ nguyên.
 
 ### Sửa lỗi
 
@@ -151,6 +153,9 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Đóng menu chuột phải xong là dùng tiếp được bàn phím.** Trước đây ở Ứng dụng, Dọn dẹp, Biến môi trường và Cổng, phím mũi tên, Space và Enter không còn tác dụng cho tới khi bấm lại vào bảng.
 - **Esc đóng ngăn chi tiết đang nằm đè lên bảng.** Nút đóng của ngăn ghi "Đóng (Esc)" nhưng phím này không có tác dụng ở Dọn dẹp, Ứng dụng và Biến môi trường. Mục đang gõ dở ở ô thêm của Biến môi trường cũng không còn mất khi đóng ngăn.
 - **Enter và Delete trên tiêu đề cột không còn tác động tới hàng đang chọn.** Ở Tiến trình và Ổ cứng, Enter mở chi tiết thay vì sắp xếp, còn Delete mở câu hỏi kết thúc hoặc xoá.
+- **Cỡ và thời gian viết đúng kiểu số của ngôn ngữ.** Cỡ sát mức đơn vị kế tiếp không còn hiện thành "1.024 KB", và thời gian ở nút làm mới dùng dấu phẩy khi app ở tiếng Việt.
+- **Icon Bộ nhớ hiện đúng trên Windows 10.** Trước đây là một ô vuông rỗng.
+- **RAM khả dụng không còn ghi là "còn trống"** ở Hiệu năng và Tiến trình, vì đó là hai con số khác nhau.
 
 ### Bảo mật
 

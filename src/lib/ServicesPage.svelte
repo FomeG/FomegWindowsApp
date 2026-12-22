@@ -5,7 +5,7 @@
   import { store } from './store.svelte.js';
   import * as api from './api.js';
   import { toasts } from './toasts.svelte.js';
-  import { collator, haystack, hiddenOf, errText, START_ORDER, STATE_ORDER, START_LABELS, STATE_LABELS, CRITICAL } from './format.js';
+  import { collator, fold, haystack, hiddenOf, errText, START_ORDER, STATE_ORDER, START_LABELS, STATE_LABELS, CRITICAL } from './format.js';
   import { t } from './i18n.svelte.js';
   import { InspState } from './inspector.svelte.js';
   import SplitView from './SplitView.svelte';
@@ -50,7 +50,7 @@
   const acct = (a) => (a ? a.slice(a.lastIndexOf('\\') + 1) : '');
 
   const base = $derived.by(() => {
-    const q = ui.q;
+    const q = fold(ui.q);
     const third = ui.third;
     const f = ui.start;
     return store.services.filter((s) => (!third || !s.is_ms) && startOk(s, f) && (!q || haystack(s).includes(q) || (s.pid && String(s.pid) === q)));
@@ -59,7 +59,7 @@
   const stopCount = $derived(base.reduce((n, s) => n + (s.state === 'stopped' ? 1 : 0), 0));
   const startCounts = $derived.by(() => {
     const c = { '': 0, auto: 0, demand: 0, disabled: 0 };
-    const q = ui.q;
+    const q = fold(ui.q);
     for (const s of store.services) {
       if ((ui.third && s.is_ms) || (q && !haystack(s).includes(q))) continue;
       c['']++;

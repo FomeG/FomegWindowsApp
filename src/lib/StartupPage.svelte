@@ -5,7 +5,7 @@
   import { untrack, tick } from 'svelte';
   import { store } from './store.svelte.js';
   import { prefs } from './prefs.svelte.js';
-  import { KIND_LABELS, KIND_ORDER, SCOPE_LABELS, collator, haystack, hiddenOf, scopeOf } from './format.js';
+  import { KIND_LABELS, KIND_ORDER, SCOPE_LABELS, collator, fold, haystack, hiddenOf, scopeOf } from './format.js';
   import { InspState } from './inspector.svelte.js';
   import SplitView from './SplitView.svelte';
   import ItemInspector from './ItemInspector.svelte';
@@ -46,7 +46,7 @@
 
   // lọc chung (tìm, Microsoft, đang chạy) -> đếm theo nguồn; rồi lọc nguồn -> đếm theo tab; rồi lọc tab
   const base = $derived.by(() => {
-    const q = ui.q;
+    const q = fold(ui.q);
     const needSnap = ui.onlyRunning;
     if (needSnap) store.snapVersion;
     return store.startup.filter((it) => (ui.showMs || !it.is_ms) && (!needSnap || isRunning(it)) && (!q || haystack(it).includes(q)));

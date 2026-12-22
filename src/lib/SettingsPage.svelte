@@ -15,6 +15,7 @@
   import { MCP_CLIENTS } from './mcpClients.js';
   import { updater } from './update.svelte.js';
   import Glyph from './Glyph.svelte';
+  import NavIcon from './NavIcon.svelte';
   import FilterTabs from './FilterTabs.svelte';
   import OptionRow from './OptionRow.svelte';
   import AiSettings from './AiSettings.svelte';
@@ -544,7 +545,7 @@
               </dl>
             </div>
             <div class="opt-card">
-              <h3 class="mc-head"><Glyph name="memory" size={14} /> {t('settings.m.memory')}</h3>
+              <h3 class="mc-head"><NavIcon name="memory" size={15} /> {t('settings.m.memory')}</h3>
               <dl class="props about">
                 <dt>{t('settings.m.total')}</dt><dd>{memText(info)}</dd>
                 {#each info.mem_modules as m, i (i)}

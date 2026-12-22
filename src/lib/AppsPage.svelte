@@ -11,7 +11,7 @@
   import { apps, leftId, isStale, usedKnown, ago, isStoreArea, KIND_LABELS } from './apps.svelte.js';
   import { procs } from './procs.svelte.js';
   import * as api from './api.js';
-  import { collator, fmtBytes, fmtInt, copyText, errText, hiddenOf } from './format.js';
+  import { collator, fold, fmtBytes, fmtInt, fmtSecs, copyText, errText, hiddenOf } from './format.js';
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
   import { InspState } from './inspector.svelte.js';
   import { toasts } from './toasts.svelte.js';
@@ -96,8 +96,8 @@
   const rows = $derived.by(() => {
     apps.sizeV;
     if (isLeft) return [];
-    const needle = q.trim().toLowerCase();
-    const list = apps.list.filter((a) => inTab(a, tab) && (!needle || a.name.toLowerCase().includes(needle) || a.publisher.toLowerCase().includes(needle)));
+    const needle = fold(q.trim());
+    const list = apps.list.filter((a) => inTab(a, tab) && (!needle || fold(a.name).includes(needle) || fold(a.publisher).includes(needle)));
     const { key, desc } = sort;
     const dir = desc ? -1 : 1;
     const by = (f) => (a, b) => (f(a) - f(b)) * dir || collator.compare(a.name, b.name);
@@ -112,8 +112,8 @@
   });
   const leftRows = $derived.by(() => {
     if (!isLeft || !apps.left) return [];
-    const needle = q.trim().toLowerCase();
-    const list = apps.left.map((f) => ({ ...f, id: leftId(f) })).filter((f) => !needle || f.path.toLowerCase().includes(needle) || f.owner.toLowerCase().includes(needle));
+    const needle = fold(q.trim());
+    const list = apps.left.map((f) => ({ ...f, id: leftId(f) })).filter((f) => !needle || fold(f.path).includes(needle) || fold(f.owner).includes(needle));
     const { key, desc } = lsort;
     const dir = desc ? -1 : 1;
     const cmp =
@@ -248,12 +248,12 @@
           </button>
         {/if}
         {#if isLeft}
-          <RefreshButton onclick={() => apps.scanLeft()} busy={apps.leftLoading} disabled={apps.leftBusy} label={t('apps.left.rescan')} busyLabel={t('apps.left.scanning')} info={apps.left ? `${(apps.leftInfo.took_ms / 1000).toFixed(1)} s` : ''} title={t('apps.left.rescan_tip')} />
+          <RefreshButton onclick={() => apps.scanLeft()} busy={apps.leftLoading} disabled={apps.leftBusy} label={t('apps.left.rescan')} busyLabel={t('apps.left.scanning')} info={apps.left ? fmtSecs(apps.leftInfo.took_ms) : ''} title={t('apps.left.rescan_tip')} />
           <button type="button" class="btn danger solid" onclick={() => apps.cleanLeft(leftHidden)} disabled={apps.leftBusy || !leftChosen.length} title={prefs.leftoverMode === 'permanent' ? t('apps.left.clean_tip_permanent') : t('apps.left.clean_tip')}>
             <Glyph name="delete" size={12} /> {apps.leftBusy ? t('apps.left.cleaning') : leftChosen.length ? t('apps.left.clean_n', { n: fmtInt(leftChosen.length), count: leftChosen.length }) : t('apps.left.clean')}
           </button>
         {:else}
-          <RefreshButton onclick={() => apps.load({ force: true })} busy={apps.loading} label={t('apps.refresh')} busyLabel={t('apps.refreshing')} info={apps.loaded ? `${(apps.tookMs / 1000).toFixed(1)} s` : ''} title={t('apps.refresh_tip')} />
+          <RefreshButton onclick={() => apps.load({ force: true })} busy={apps.loading} label={t('apps.refresh')} busyLabel={t('apps.refreshing')} info={apps.loaded ? fmtSecs(apps.tookMs) : ''} title={t('apps.refresh_tip')} />
         {/if}
       </div>
     </header>

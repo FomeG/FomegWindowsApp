@@ -247,7 +247,7 @@ export default {
 
   // tat_khoi_dong
   'ai.review.startup.title': 'Review suggested startup changes',
-  'ai.review.startup.hint': 'Disable = the item no longer runs when Windows starts (the program is not uninstalled; turn it back on in Startup apps). Uncheck items you want to keep.',
+  'ai.review.startup.hint': 'Disable = the item no longer runs when Windows starts (the program is not uninstalled; you can turn it on again on the Startup page). Uncheck items you want to keep.',
   'ai.review.startup.done': 'Disabled',
   'ai.review.startup.not_found': 'Not in the startup list',
   'ai.review.startup.already_off': 'Already disabled',

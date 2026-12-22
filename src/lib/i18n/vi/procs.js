@@ -183,7 +183,7 @@ export default {
   'procs.ov.ask_ai': 'Hỏi AI về máy này',
   'procs.ov.cores': '{n} nhân',
   'procs.ov.threads': '{n} luồng',
-  'procs.ov.mem_sub': 'Còn trống {avail} / {total} · {pct} đã dùng',
+  'procs.ov.mem_sub': 'Khả dụng {avail} / {total} · {pct} đã dùng',
   'procs.ov.disk_sub': 'Đọc {read} · Ghi {write}',
   'procs.ov.net': 'Mạng',
   'procs.ov.no_net': 'Không có kết nối',
@@ -195,7 +195,7 @@ export default {
 
   'procs.sum.machine': 'Máy: {host} · {os}',
   'procs.sum.cpu': 'CPU: {name} ({cores} nhân / {logical} luồng) – đang dùng {pct}',
-  'procs.sum.ram': 'RAM: {used} / {total} ({pct}), còn trống {avail}',
+  'procs.sum.ram': 'RAM: {used} / {total} ({pct}), khả dụng {avail}',
   'procs.sum.board': 'Bo mạch chủ: {v}',
   'procs.sum.disk': '{name}: bận {active}, đọc {read}, ghi {write}',
   'procs.sum.net': 'Mạng: ↓ {rx} · ↑ {tx}',

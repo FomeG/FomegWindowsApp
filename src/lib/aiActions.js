@@ -9,7 +9,7 @@
 //   key: khoá duy nhất (bỏ trùng), label: chữ hiển thị trong thẻ.
 
 import { t, labels } from './i18n.svelte.js';
-import { fmtInt } from './format.js';
+import { fmtInt, fold } from './format.js';
 
 /** Tên tệp exe (chữ có dấu cũng được), dùng trong RegExp. */
 const EXE = '[^\\\\/:*?"<>|]+?\\.exe';
@@ -107,7 +107,7 @@ export const ACTION_KINDS = {
 };
 
 // thao tác dịch vụ: chữ trợ lý viết (không dấu / có dấu / tiếng Anh) -> mã
-const norm = (s) => s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/[\s()-]+/g, '_').replace(/^_|_$/g, ''); // i18n-ignore: đọc chữ của model / backend
+const norm = (s) => fold(s.trim()).replace(/[\s()-]+/g, '_').replace(/^_|_$/g, ''); // i18n-ignore: đọc chữ của model / backend
 const SERVICE_OPS = {
   thu_cong: 'demand', manual: 'demand', demand: 'demand',
   tat_han: 'disabled', tat: 'disabled', disabled: 'disabled', disable: 'disabled',

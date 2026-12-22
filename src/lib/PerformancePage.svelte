@@ -17,7 +17,7 @@
 
   // Danh sách tài nguyên (ổn định theo id thiết bị)
   const resources = $derived.by(() => {
-    const list = [{ id: 'cpu', kind: 'cpu', name: 'CPU', glyph: 'processor', color: C.cpu }, { id: 'mem', kind: 'mem', name: t('perf.mem'), glyph: 'memory', color: C.mem }];
+    const list = [{ id: 'cpu', kind: 'cpu', name: 'CPU', glyph: 'processor', color: C.cpu }, { id: 'mem', kind: 'mem', name: t('perf.mem'), color: C.mem }];
     for (const d of m?.disks || []) list.push({ id: 'disk:' + d.id, kind: 'disk', dev: d.id, name: d.name, glyph: 'disk', color: C.disk });
     for (const n of m?.nets || []) list.push({ id: 'net:' + n.id, kind: 'net', dev: n.id, name: n.name, glyph: n.kind === 'wifi' ? 'wifi' : 'ethernet', color: C.net });
     for (const g of m?.gpus || []) list.push({ id: 'gpu:' + g.id, kind: 'gpu', dev: g.id, name: `GPU ${g.id}`, glyph: 'monitor', color: C.gpu });

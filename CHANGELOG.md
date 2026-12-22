@@ -45,6 +45,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Questions to Claude cost less.** The assistant turns on caching for the whole conversation: what was already sent in earlier questions and look-up steps is billed at the cache price, much lower than sending it again. The token count below an answer shows the total and how much came from the cache.
 - **AI apps know that the MCP tools are read-only.** The MCP server now says so for each tool, so apps that ask for permission based on it may ask less often.
 - **Faint text and switches that are off are easier to see** in both the dark and the light theme.
+- **Search ignores accents.** Typing "tep tam" also finds "Tệp tạm", on every page with a search box.
+- **The first start follows Windows.** On a new PC the app picks Vietnamese when Windows has Vietnamese or the time zone is Vietnam’s, otherwise English, and the light or dark theme Windows uses. PCs that already use the app keep their settings.
 
 ### Fixed
 
@@ -151,6 +153,9 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The keyboard keeps working after a right-click menu closes.** On Apps, Cleanup, Environment variables and Ports, the arrow keys, Space and Enter did nothing until you clicked the table again.
 - **Esc closes the details pane that lies over the table.** Its button said "Close (Esc)", but the key did nothing on Cleanup, Apps and Environment variables. An entry half typed into the add box of Environment variables is no longer lost when the pane closes.
 - **Enter and Delete on a column header no longer act on the selected row.** On Processes and Disk, Enter opened the details instead of sorting and Delete opened the question to end or delete.
+- **Sizes and times use the number style of the language.** Sizes just under the next unit no longer show as "1,024 KB", and times on the refresh button use a comma when the app is in Vietnamese.
+- **The Memory icon shows on Windows 10.** It used to be an empty box.
+- **English page names match the sidebar.** Startup, Disk and Cleanup had different titles on their pages. Available memory is no longer called "free", and an app without usage records says "No recent use seen" instead of "Not used recently".
 
 ### Security
 

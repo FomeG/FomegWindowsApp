@@ -1,7 +1,7 @@
 // en – khu vực startup. Khoá dạng 'startup.xxx'.
 export default {
   // Startup page
-  'startup.title': 'Startup apps',
+  'startup.title': 'Startup',
   'startup.subtitle': 'Everything that starts with Windows. Use the switch to enable or disable, click a row for details.',
   'startup.pane.hide': 'Hide details pane',
   'startup.pane.show': 'Show details pane',

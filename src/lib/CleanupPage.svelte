@@ -10,7 +10,7 @@
   import { cleanup, GROUP_LABELS, SAFETY, partsText } from './cleanup.svelte.js';
   import { procs } from './procs.svelte.js';
   import * as api from './api.js';
-  import { collator, fmtBytes, fmtInt, errText, hiddenOf, needsAdmin } from './format.js';
+  import { collator, fold, fmtBytes, fmtInt, fmtSecs, errText, hiddenOf, needsAdmin } from './format.js';
   import { t } from './i18n.svelte.js';
   import { loadPref, savePref } from './prefs.svelte.js';
   import { toasts } from './toasts.svelte.js';
@@ -77,8 +77,8 @@
     if (tab !== 'all' && tab !== 'chosen' && !counts[tab] && cleanup.scanId) tab = 'all';
   });
   const rows = $derived.by(() => {
-    const needle = q.trim().toLowerCase();
-    const list = vis.filter((it) => inTab(it, tab) && (!needle || it.name.toLowerCase().includes(needle) || it.id.includes(needle) || it.paths.some((p) => p.toLowerCase().includes(needle))));
+    const needle = fold(q.trim());
+    const list = vis.filter((it) => inTab(it, tab) && (!needle || fold(it.name).includes(needle) || it.id.includes(needle) || it.paths.some((p) => fold(p).includes(needle))));
     const { key, desc } = sort;
     const dir = desc ? -1 : 1;
 
@@ -185,7 +185,7 @@
             <Glyph name={insp.on ? 'paneClose' : 'pane'} size={13} />
           </button>
         {/if}
-        <RefreshButton onclick={() => cleanup.scan()} busy={cleanup.phase === 'scan'} disabled={busy} label={t('cleanup.rescan')} busyLabel={t('cleanup.rescanning')} info={cleanup.scanId ? `${(cleanup.tookMs / 1000).toFixed(1)} s` : ''} title={t('cleanup.rescan_tip')} />
+        <RefreshButton onclick={() => cleanup.scan()} busy={cleanup.phase === 'scan'} disabled={busy} label={t('cleanup.rescan')} busyLabel={t('cleanup.rescanning')} info={cleanup.scanId ? fmtSecs(cleanup.tookMs) : ''} title={t('cleanup.rescan_tip')} />
         <button type="button" class="btn danger solid" onclick={cleanNow} disabled={busy || !chosen.length} title={t('cleanup.clean_tip')}>
           <Glyph name="delete" size={12} /> {cleanup.phase === 'clean' ? t('cleanup.cleaning') : chosen.length ? t('cleanup.clean_n', { count: chosen.length, n: fmtInt(chosen.length) }) : t('cleanup.clean')}
         </button>

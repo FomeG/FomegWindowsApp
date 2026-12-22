@@ -37,7 +37,7 @@ export default {
   'perf.mem.cached_l': 'Đã lưu đệm {v}',
   'perf.mem.free_l': 'Trống {v}',
   'perf.mem.in_use': 'Đang dùng',
-  'perf.mem.available': 'Còn trống',
+  'perf.mem.available': 'Khả dụng',
   'perf.mem.committed': 'Đã cam kết',
   'perf.mem.cached': 'Đã lưu đệm',
   'perf.mem.paged': 'Vùng phân trang',

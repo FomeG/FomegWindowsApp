@@ -316,7 +316,7 @@
       </section>
 
       <section class="insp-card res">
-        <div class="res-head"><Glyph name="memory" size={14} /><b>{selCount > 1 ? t('startup.ov.heaviest_sel') : t('startup.ov.heaviest')}</b></div>
+        <div class="res-head"><NavIcon name="memory" size={15} /><b>{selCount > 1 ? t('startup.ov.heaviest_sel') : t('startup.ov.heaviest')}</b></div>
         {#each heavy as it (it.id)}
           <button type="button" class="res-row link-row" onclick={() => pick(it)} title={t('startup.ov.view_details')}>
             <span class="ellipsis">{it.name}</span><span class="mono muted"><RamCell id={it.id} shared={it.shared} /></span>

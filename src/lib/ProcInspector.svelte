@@ -210,7 +210,7 @@
         </section>
 
         <section class="insp-card res">
-          <div class="res-head"><Glyph name="memory" size={15} /><b>{L.mem}</b><span class="res-val" style="color:rgb({C.mem})">{fmtGB(m.mem.used)}</span></div>
+          <div class="res-head"><NavIcon name="memory" size={16} /><b>{L.mem}</b><span class="res-val" style="color:rgb({C.mem})">{fmtGB(m.mem.used)}</span></div>
           {#each ramLines as l (l)}<div class="res-line" title={l}>{l}</div>{/each}
           <div class="res-sub muted">{t('procs.ov.mem_sub', { avail: fmtGB(m.mem.avail), total: fmtGB(m.mem.total), pct: fmtPct(memPct) })}</div>
           <div class="res-bar"><span style="width:{memPct}%; background:rgb({C.mem})"></span></div>

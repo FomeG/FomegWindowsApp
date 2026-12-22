@@ -1,6 +1,6 @@
 // en – khu vực disk. Khoá dạng 'disk.xxx'.
 export default {
-  'disk.title': 'Disk usage',
+  'disk.title': 'Disk',
   'disk.subtitle': 'See which folders and files take up space. Right-click for the Windows menu.',
   'disk.col.name': 'Name',
   'disk.col.size': 'Size',

@@ -1,4 +1,5 @@
-// Mã glyph (vùng Private Use) trong Segoe Fluent Icons / Segoe MDL2 Assets.
+// Mã glyph (vùng Private Use) trong Segoe Fluent Icons / Segoe MDL2 Assets. Chỉ dùng mã có ở CẢ HAI font: Windows 10 chỉ có MDL2,
+// thiếu mã thì hiện ô vuông rỗng (icon như vậy vẽ trong NavIcon.svelte, vd. thanh RAM).
 export const GLYPHS = {
   menu: 0xe700,
   wifi: 0xe701,
@@ -11,7 +12,7 @@ export const GLYPHS = {
   filter: 0xe71c,
   search: 0xe721,
   power: 0xe7e8,
-  memory: 0xeea0,
+
   chat: 0xe8bd,
   console: 0xe756,
   delete: 0xe74d,
