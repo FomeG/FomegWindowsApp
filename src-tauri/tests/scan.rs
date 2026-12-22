@@ -23,6 +23,9 @@ fn scan_runs_fast() {
         assert_eq!(ids.len(), r.startup.len(), "id phải duy nhất");
     }
     let r = scan::run();
+    for it in r.startup.iter().chain(&r.services).filter(|i| !i.is_ms && util::is_ms_publisher(&i.publisher)) {
+        println!("  tự khai Microsoft nhưng không tính: [{}] {} | {} | {}", it.kind, it.name, it.file_path, util::ellipsis(&it.command, 120));
+    }
     for it in r.startup.iter().filter(|i| !i.is_ms).take(12) {
         println!("  [{}] {} | {} | on={} | {} | {}", it.kind, it.name, it.publisher, it.on, it.file_path, it.source);
     }

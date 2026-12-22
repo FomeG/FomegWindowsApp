@@ -155,6 +155,7 @@ export default {
   'procs.insp.started': 'Bắt đầu',
   'procs.insp.copy_path': 'Sao chép đường dẫn',
   'procs.insp.copy_cmd': 'Sao chép dòng lệnh',
+  'procs.insp.odd_place': 'Trùng tên một tiến trình của Windows nhưng chạy từ thư mục khác. Nên xem lại nếu bạn không biết chương trình này.',
   'procs.insp.no_path': 'Không đọc được (truy cập bị từ chối)',
 
   'procs.ov.title': 'Tổng quan hệ thống',

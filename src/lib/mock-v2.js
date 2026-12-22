@@ -81,6 +81,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       elevated: o.elevated ?? false,
       user: o.user ?? 'ADMIN',
       kind: o.kind ?? 'background',
+      odd_place: !!o.odd_place,
       _cpu: o.cpu ?? 0, // CPU nền (%)
       _mem: o.mem ?? (2 + rand() * 20) * MB,
       _disk: o.disk ?? 0,

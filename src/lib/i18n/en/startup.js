@@ -27,6 +27,8 @@ export default {
   'startup.reset_tip': 'Back to the default sources: {list} (change it in Settings → Pages)',
   'startup.count_one': '{count} startup item, {on} enabled',
   'startup.count_other': '{count} startup items, {on} enabled',
+  'startup.hidden_ms_one': '{count} Microsoft item hidden',
+  'startup.hidden_ms_other': '{count} Microsoft items hidden',
   'startup.count_sources': '· sources: {list}',
   'startup.admin': 'Changing services, tasks and entries of the whole PC needs administrator rights',
   'startup.toggle_label': 'Enable/disable {name}',

@@ -674,6 +674,7 @@ export function createMockBackend() {
       await sleep(jitter(30));
       const uses = MOCK_PORTS.filter((p) => (udp || p[0] === 'tcp') && !killedPorts.has(p[3])).map(([proto, port, addrs, pid, name, conns, cpu, mb]) => ({
         proto, port, addrs, pid, conns, reach: reachOf(addrs), name, exe: `C:\\mock\\${name}`,
+        block: pid === 4 ? 'system' : /^svchost/i.test(name) ? 'svchost' : /^(lsass|wininit|services|csrss)/i.test(name) ? 'critical' : name ? '' : 'unknown',
         cpu: Math.max(0, cpu + (cpu ? (rand() - 0.5) * cpu : 0)), mem: Math.round(mb * 1048576 * (0.97 + rand() * 0.06)),
       }));
       return { uses, took_ms: 1.2 + rand(), pending: false };

@@ -147,7 +147,7 @@ fn scan_packaged(out: &mut Vec<Item>) {
             let Ok(tk) = pkk.open_subkey(&task) else { continue };
             let Ok(st) = tk.get_value::<u32, _>("State") else { continue };
             let short = pkg.split('_').next().unwrap_or(&pkg).to_string();
-            let is_ms = short.to_ascii_lowercase().starts_with("microsoft");
+            let is_ms = super::trust::ms_package(&pkg);
             let publisher = if is_ms {
                 "Microsoft Corporation".to_string()
             } else {

@@ -29,7 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
 };
 
-use crate::core::util::{from_wide_buf, wide, windir};
+use crate::core::trust;
+use crate::core::util::{from_wide_buf, wide};
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
@@ -62,6 +63,8 @@ pub struct ProcStatic {
     pub ppid: u32,
     pub name: String,
     pub exe: String,
+    /// trùng tên một tiến trình hệ thống của Windows nhưng exe nằm ở chỗ khác
+    pub odd_place: bool,
     pub desc: String,
     pub publisher: String,
     pub cmd: String,
@@ -104,7 +107,6 @@ pub struct ProcSampler {
     live: HashMap<u32, LiveProc>,
     last: Option<Instant>,
     logical_cpus: u32,
-    windows_root: String,
     details: Details,
     windows: WindowScan,
     window_exes: HashSet<String>,
@@ -418,6 +420,7 @@ impl Details {
             ppid: raw.ppid as u32,
             name: raw.name.decode(snapshot),
             exe: String::new(),
+            odd_place: false,
             desc: String::new(),
             publisher: String::new(),
             cmd: String::new(),
@@ -540,30 +543,8 @@ fn version_value(block: &[u8], query: &str) -> Option<(usize, usize)> {
     (ok.as_bool() && len != 0).then_some((value as usize, len as usize))
 }
 
-fn is_windows(data: &ProcStatic, exe_lower: &str, windows_root: &str) -> bool {
-    const SYSTEM_NAMES: &[&str] = &[
-        "system",
-        "secure system",
-        "registry",
-        "memory compression",
-        "memcompression",
-        "smss.exe",
-        "csrss.exe",
-        "wininit.exe",
-        "winlogon.exe",
-        "services.exe",
-        "lsass.exe",
-        "lsaiso.exe",
-        "svchost.exe",
-        "fontdrvhost.exe",
-        "dwm.exe",
-    ];
-    data.pid == 4
-        || (exe_lower.is_empty() && data.session == 0)
-        || exe_lower.starts_with(windows_root)
-        || SYSTEM_NAMES
-            .iter()
-            .any(|name| data.name.eq_ignore_ascii_case(name))
+fn is_windows(data: &ProcStatic) -> bool {
+    data.pid == 4 || (data.exe.is_empty() && data.session == 0) || trust::in_windows(&data.exe) || trust::system_process(&data.name, &data.exe)
 }
 
 struct WindowScan {
@@ -663,17 +644,12 @@ impl ProcSampler {
     pub fn new() -> Self {
         // Đếm CPU trên mọi nhóm xử lý để tính tỷ lệ trên toàn máy.
         let logical_cpus = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }.max(1);
-        let mut windows_root = windir().to_lowercase();
-        if !windows_root.ends_with('\\') {
-            windows_root.push('\\');
-        }
         Self {
             buf: vec![0; 4 * 1024 * 1024 / size_of::<u64>()],
             offsets: Vec::with_capacity(512),
             live: HashMap::with_capacity(512),
             last: None,
             logical_cpus,
-            windows_root,
             details: Details::new(),
             windows: WindowScan {
                 titles: HashMap::new(),
@@ -764,7 +740,8 @@ impl ProcSampler {
                         data.desc.clone_from(&file.desc);
                         data.publisher.clone_from(&file.publisher);
                     }
-                    let is_windows = is_windows(&data, &exe_lower, &self.windows_root);
+                    let is_windows = is_windows(&data);
+                    data.odd_place = !is_windows && trust::system_name(&data.name);
                     added.push(pid);
                     entry
                         .insert_entry(LiveProc {

@@ -596,15 +596,14 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
                 out.push(ProcLookup { target: t.clone(), pid: key.parse().unwrap_or(0), name: String::new(), exe: String::new(), desc: String::new(), mem: 0, children: 0, blocked: Some(tr!("procs.lookup.not_found")) });
             }
             for p in found.into_iter().take(40) {
-                let n = p.name.to_ascii_lowercase();
-                let blocked = if p.pid == 0 || p.pid == 4 || ["system", "registry", "memory compression", "csrss.exe", "wininit.exe", "winlogon.exe", "smss.exe", "services.exe", "lsass.exe"].contains(&n.as_str()) {
-                    Some(tr!("procs.lookup.critical"))
-                } else if p.pid == me {
+                let blocked = if p.pid == me {
                     Some(tr!("procs.lookup.self"))
-                } else if n == "svchost.exe" {
-                    Some(tr!("procs.lookup.svchost"))
                 } else {
-                    None
+                    match crate::core::trust::end_block(p.pid, &p.name, &p.exe) {
+                        "system" | "critical" => Some(tr!("procs.lookup.critical")),
+                        "svchost" => Some(tr!("procs.lookup.svchost")),
+                        _ => None,
+                    }
                 };
                 out.push(ProcLookup {
                     target: t.clone(),
@@ -1365,6 +1364,7 @@ fn fill_port_procs(st: &AppState, uses: &mut [crate::core::ports::PortUse]) -> b
                 Some(p) => {
                     u.name.clone_from(&p.name);
                     u.exe.clone_from(&p.exe);
+                    u.block = crate::core::trust::end_block(u.pid, &u.name, &u.exe);
                     u.cpu = p.cpu;
                     u.mem = p.mem;
                 }

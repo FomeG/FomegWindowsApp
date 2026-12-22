@@ -171,6 +171,7 @@
             <button type="button" class="icon-btn xs" title={t('procs.insp.copy_path')} aria-label={t('procs.insp.copy_path')} onclick={() => copy(p.exe, 'procs.copied.path')} disabled={!p.exe}><Glyph name="copy" size={12} /></button>
           </div>
           <div class="mono small break insp-path">{#if p.exe}{p.exe}{:else}{t('procs.insp.no_path')} <AdminHint />{/if}</div>
+          {#if p.odd_place}<div class="small warn-text insp-path"><Glyph name="warning" size={11} /> {t('procs.insp.odd_place')}</div>{/if}
         </div>
         <div class="cmd-block">
           <div class="cmd-head">

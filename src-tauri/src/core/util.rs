@@ -210,7 +210,7 @@ static PUB_CACHE: LazyLock<Mutex<PubCache>> = LazyLock::new(|| {
     Mutex::new(PubCache { map, dirty: false })
 });
 
-fn stamp(path: &str) -> Option<(u64, u64)> {
+pub(super) fn stamp(path: &str) -> Option<(u64, u64)> {
     let md = std::fs::metadata(path).ok()?;
     let m = md.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     Some((m, md.len()))
@@ -221,6 +221,11 @@ pub fn cached_publisher(path: &str) -> Option<String> {
     let c = PUB_CACHE.lock().ok()?;
     let e = c.map.get(&path.to_lowercase())?;
     (e.m == m && e.s == s).then(|| e.c.clone())
+}
+
+/// Các tệp trong cache tự khai là của Microsoft.
+pub fn cached_ms_paths() -> Vec<String> {
+    PUB_CACHE.lock().map(|c| c.map.iter().filter(|(_, e)| is_ms_publisher(&e.c)).map(|(p, _)| p.clone()).collect()).unwrap_or_default()
 }
 
 /// Đọc CompanyName từ version resource của file (có cache).
@@ -294,6 +299,7 @@ fn company_name(path: &str) -> String {
     }
 }
 
+/// CompanyName tự khai là của Microsoft. Muốn biết có đúng không thì dùng `trust::is_ms`.
 pub fn is_ms_publisher(p: &str) -> bool {
     p.to_ascii_lowercase().contains("microsoft")
 }

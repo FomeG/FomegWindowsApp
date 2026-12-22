@@ -57,6 +57,7 @@
     return c;
   });
   const inKinds = $derived(allKinds ? base : base.filter((it) => kindSet.has(it.kind)));
+  const hiddenMs = $derived(ui.showMs ? 0 : store.startup.reduce((n, it) => n + (it.is_ms && (allKinds || kindSet.has(it.kind)) ? 1 : 0), 0));
   const onCount = $derived(inKinds.reduce((n, it) => n + (it.on ? 1 : 0), 0));
 
   // Mục vừa bật / tắt bằng công tắc của hàng: giữ nguyên chỗ tới khi đổi tab / bộ lọc / sắp xếp hoặc quét lại, để hàng dưới
@@ -188,6 +189,7 @@
     <p class="muted small count-line">
       {t('startup.count', { count: rows.length, on: rows.reduce((n, it) => n + (it.on ? 1 : 0), 0) })}
       {#if !allKinds}{t('startup.count_sources', { list: ui.kinds.map((k) => KIND_LABELS[k]).join(', ') })}{/if}
+      {#if hiddenMs}· {t('startup.hidden_ms', { count: hiddenMs })}{/if}
       <AdminHint text={t('startup.admin')} />
     </p>
 

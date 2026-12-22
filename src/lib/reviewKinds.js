@@ -114,7 +114,7 @@ const ports = {
     return items.map((x) => {
       const all = by.get(x.port) || [];
       const uses = all.some((u) => u.proto === 'tcp') ? all.filter((u) => u.proto === 'tcp') : all;
-      const blocked = !uses.length ? t('ai.review.ports.empty') : uses.map((u) => endBlocked(u.pid, u.name)).find(Boolean) || '';
+      const blocked = !uses.length ? t('ai.review.ports.empty') : uses.map(endBlocked).find(Boolean) || '';
       const reach = uses.find((u) => u.reach === 'all')?.reach || uses[0]?.reach;
       const relay = uses.map((u) => relayHint(u.name)).find(Boolean);
       return {

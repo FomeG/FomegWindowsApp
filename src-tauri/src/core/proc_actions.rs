@@ -1,6 +1,7 @@
 //! Thao tác tiến trình và mở giao diện Explorer bằng Windows API.
 
 use std::collections::HashMap;
+use crate::core::trust;
 use crate::tr;
 use std::ffi::{c_void, OsString};
 use std::mem::{size_of, size_of_val};
@@ -183,27 +184,10 @@ fn image_path(process: HANDLE) -> windows::core::Result<Vec<u16>> {
     }
 }
 
-fn check_critical(process: HANDLE, path: &[u16]) -> Result<(), String> {
-    let name = path
-        .rsplit(|&c| c == u16::from(b'\\'))
-        .next()
-        .unwrap_or(path);
-    let name = String::from_utf16_lossy(name);
-    if [
-        "csrss.exe",
-        "wininit.exe",
-        "winlogon.exe",
-        "smss.exe",
-        "services.exe",
-        "lsass.exe",
-        "System",
-        "Registry",
-        "Memory Compression",
-        "MemCompression",
-    ]
-    .iter()
-    .any(|n| n.eq_ignore_ascii_case(&name))
-    {
+fn check_critical(process: HANDLE, pid: u32, path: &[u16]) -> Result<(), String> {
+    let path = String::from_utf16_lossy(path);
+    let name = path.rsplit('\\').next().unwrap_or(&path);
+    if matches!(trust::end_block(pid, name, &path), "system" | "critical") {
         return Err(tr!(CRITICAL));
     }
     check_critical_state(process)
@@ -312,7 +296,7 @@ impl Target {
         }
         let image = image_path(handle.0)
             .map_err(|err| action_error("procs.act.read_name", &err))?;
-        check_critical(handle.0, &image)?;
+        check_critical(handle.0, pid, &image)?;
         Ok(Self {
             handle,
             image,

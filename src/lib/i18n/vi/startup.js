@@ -26,6 +26,7 @@ export default {
   'startup.reset': 'Về mặc định',
   'startup.reset_tip': 'Về nguồn mặc định: {list} (đổi trong Cài đặt → Các trang)',
   'startup.count': '{count} mục khởi động, {on} đang bật',
+  'startup.hidden_ms': '{count} mục của Microsoft đang ẩn',
   'startup.count_sources': '· nguồn: {list}',
   'startup.admin': 'Đổi dịch vụ, tác vụ và mục của cả máy cần quyền Admin',
   'startup.toggle_label': 'Bật/tắt {name}',

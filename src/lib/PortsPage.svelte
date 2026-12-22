@@ -108,7 +108,7 @@
 
   const procText = (list) => [...new Set(list.map((u) => `${u.name || '?'} (${u.pid})`))].join(', ');
   const reachOf = (list) => list.reduce((best, u) => (REACH_ORDER[u.reach] > REACH_ORDER[best] ? u.reach : best), 'local');
-  const blockedOf = (list) => list.map((u) => endBlocked(u.pid, u.name)).find(Boolean) || null;
+  const blockedOf = (list) => list.map(endBlocked).find(Boolean) || null;
   const relayOf = (list) => list.map((u) => relayHint(u.name)).find(Boolean) || null;
 
   // ---------- giải phóng cổng ----------
@@ -233,7 +233,7 @@
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const r = menu.r;
-    const why = endBlocked(r.pid, r.name);
+    const why = endBlocked(r);
     return [
       { id: 'open', label: t('ports.act.open_url', { port: r.port }), glyph: 'open', disabled: !browsable(r.port, r.proto) },
       { id: 'show', label: t('ports.act.show_proc'), glyph: 'info', hint: t('ports.act.dblclick') },

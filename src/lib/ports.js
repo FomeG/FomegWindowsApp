@@ -127,14 +127,8 @@ export function parsePort(text) {
 }
 
 /** Vì sao không nên kết thúc tiến trình giữ cổng từ trang Cổng (null = được). */
-export function endBlocked(pid, name) {
-  const n = (name || '').toLowerCase();
-  if (pid === 0 || pid === 4 || n === 'system' || n === 'system idle process')
-    return t('ports.block.system');
-  if (n === 'svchost.exe') return t('ports.block.svchost');
-  if (['lsass.exe', 'wininit.exe', 'services.exe', 'csrss.exe', 'smss.exe'].includes(n)) return t('ports.block.critical');
-  if (!name) return t('ports.block.unknown');
-  return null;
+export function endBlocked(u) {
+  return u.block ? t(`ports.block.${u.block}`) : null;
 }
 
 /** Cảnh báo cho tiến trình chỉ chuyển tiếp cổng hộ thứ khác. */

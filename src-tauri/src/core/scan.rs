@@ -4,7 +4,8 @@ use std::time::Instant;
 use crate::tr;
 
 use super::services::{self, SvcInfo};
-use super::util::{cached_publisher, exe_path, is_ms_publisher, publisher};
+use super::util::{cached_ms_paths, cached_publisher, exe_path, is_ms_publisher, publisher};
+use super::trust;
 use super::{folders, is_critical, registry, tasks, Item, ScanResult};
 
 fn timed<T>(f: impl FnOnce() -> T) -> (T, u64) {
@@ -18,6 +19,10 @@ pub fn run() -> ScanResult {
     let mut res = ScanResult::default();
 
     let (reg, fold, task, svc) = std::thread::scope(|s| {
+        // chữ ký của các tệp Microsoft đã gặp ở lần trước: kiểm luôn trong lúc chờ Task Scheduler
+        s.spawn(|| in_parallel(&cached_ms_paths(), |p| {
+            trust::ms_file(p);
+        }));
         let reg = s.spawn(|| timed(|| {
             let mut v = Vec::new();
             let skipped = registry::scan(&mut v);
@@ -94,27 +99,31 @@ pub fn run() -> ScanResult {
             .into_iter()
             .collect();
         todo.sort();
-        if !todo.is_empty() {
-            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
-            let chunk = todo.len().div_ceil(threads).max(1);
-            std::thread::scope(|s| {
-                for part in todo.chunks(chunk) {
-                    s.spawn(move || {
-                        for p in part {
-                            publisher(p);
-                        }
-                    });
-                }
-            });
-        }
+        in_parallel(&todo, |p| {
+            publisher(p);
+        });
     });
-    res.timings.push((tr!("startup.scan.t_publisher"), pub_ms));
+    // Tệp tự khai là của Microsoft mà nằm ngoài thư mục Windows: kiểm chữ ký song song (nhớ tới khi đóng app).
+    let (_, sign_ms) = timed(|| {
+        let todo: Vec<String> = startup
+            .iter()
+            .chain(services.iter())
+            .filter(|i| i.kind != "Packaged" && !trust::in_windows(&i.file_path) && is_ms_publisher(&publisher(&i.file_path)))
+            .map(|i| i.file_path.clone())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        in_parallel(&todo, |p| {
+            trust::ms_file(p);
+        });
+    });
+    res.timings.push((tr!("startup.scan.t_publisher"), pub_ms + sign_ms));
 
     for it in startup.iter_mut().chain(services.iter_mut()) {
         if it.kind != "Packaged" {
             it.publisher = publisher(&it.file_path);
-            // Task trong \Microsoft\ đã được đánh dấu is_ms từ trước.
-            it.is_ms = it.is_ms || is_ms_publisher(&it.publisher);
+            // Task trong \Microsoft\ đã được đánh dấu is_ms từ trước (chỉ Admin tạo được ở đó).
+            it.is_ms = it.is_ms || trust::is_ms(it);
         }
     }
     super::util::save_publisher_cache();
@@ -150,6 +159,20 @@ pub fn run() -> ScanResult {
     res.services = services;
     res.took_ms = t0.elapsed().as_millis() as u64;
     res
+}
+
+/// Chạy `f` cho từng đường dẫn trên vài luồng.
+fn in_parallel(paths: &[String], f: impl Fn(&str) + Sync) {
+    if paths.is_empty() {
+        return;
+    }
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+    let f = &f;
+    std::thread::scope(|s| {
+        for part in paths.chunks(paths.len().div_ceil(threads)) {
+            s.spawn(move || part.iter().for_each(|p| f(p)));
+        }
+    });
 }
 
 fn dedupe_ids(items: &mut [Item]) {
@@ -191,6 +214,6 @@ pub fn refresh_service(name: &str) -> Result<Item, String> {
     let info = services::query_one(name)?;
     let mut it = svc_item(info);
     it.publisher = publisher(&it.file_path);
-    it.is_ms = is_ms_publisher(&it.publisher);
+    it.is_ms = trust::is_ms(&it);
     Ok(it)
 }

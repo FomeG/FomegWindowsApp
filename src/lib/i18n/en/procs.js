@@ -155,6 +155,7 @@ export default {
   'procs.insp.started': 'Started',
   'procs.insp.copy_path': 'Copy path',
   'procs.insp.copy_cmd': 'Copy command line',
+  'procs.insp.odd_place': 'Has the name of a Windows process but runs from another folder. Check it if you don’t know this program.',
   'procs.insp.no_path': "Can't read (access denied)",
 
   'procs.ov.title': 'System overview',

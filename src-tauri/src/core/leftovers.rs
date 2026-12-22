@@ -318,8 +318,7 @@ fn real_path(p: &str) -> Option<String> {
 
 /// Thư mục do Windows giữ (chủ sở hữu là TrustedInstaller): app chỉ báo, không xoá tay.
 fn windows_owned(path: &str) -> bool {
-    const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
-    util::owner_sid(path).as_deref() == Some(TRUSTED_INSTALLER)
+    util::owner_sid(path).as_deref() == Some(super::trust::TRUSTED_INSTALLER)
 }
 
 /// Thư mục không được xoá (chặn chung của app, hoặc do Windows giữ) -> chỉ báo.

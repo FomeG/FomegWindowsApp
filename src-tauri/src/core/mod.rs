@@ -30,6 +30,7 @@ pub mod services;
 pub mod shell;
 pub mod smbios;
 pub mod tasks;
+pub mod trust;
 pub mod usage;
 pub mod util;
 

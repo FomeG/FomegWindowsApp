@@ -184,7 +184,8 @@ true the next `procs` event has `reset: true` with every process in `added`.
 - `rows`: one per live process: `[pid, cpu %, private working set bytes, disk bytes/s (read+write), gpu %, threads, handles]`.
   CPU % is of the whole machine (like Task Manager, 0..100).
 - `kind`: `"app"` (has a visible top-level window, or its ancestor in the same exe group does),
-  `"background"`, or `"windows"` (system process: under %windir% or session 0 MS binaries).
+  `"background"`, or `"windows"` (system process: in a part of %windir% only admins can write to, a system process name running
+  from System32, or session 0 without a readable path). `odd_place`: named like a Windows system process but running from another folder.
   `kind` can change: the frontend should treat `windows` (sent every ~3 s, else `null`) as the source of truth for
   "has a window" and `added[].kind` as the initial guess.
 - `exe`, `cmd`, `user` may be `""` when access is denied.
@@ -386,7 +387,7 @@ The review popup checks each path with `du_lookup`, offers "Xoá vĩnh viễn" (
 | `open_port` | `port` | opens `http://localhost:<port>` in the default browser via explorer.exe (not elevated); the URL is built from the number only |
 | `open_tool` | `name: services\|tasks\|startup_folder` | opens `<System32>\mmc.exe "<System32>\services.msc"` / `taskschd.msc`, or the user's Startup folder (`FOLDERID_Startup`) through `<Windows>\explorer.exe`; never ShellExecute (the elevated app must not run the account's own `.msc` / folder association from `HKCU\Software\Classes`); other names are rejected |
 
-`PortUse`: `{ proto: "tcp"|"udp", port, addrs: ["0.0.0.0", "::"], pid, conns (established TCP), reach: "local"|"network"|"all", name, exe, cpu, mem (bytes) }`.
+`PortUse`: `{ proto: "tcp"|"udp", port, addrs: ["0.0.0.0", "::"], pid, conns (established TCP), reach: "local"|"network"|"all", name, exe, block: ""|"system"|"critical"|"svchost"|"unknown" (why it can't be ended), cpu, mem (bytes) }`.
 `name/exe/cpu/mem` come from the monitor's last sample: `ports_list` stores the PIDs (with a timestamp) and the monitor copies
 just those PIDs' info each tick while the page asked within the last 6 s, so the Ports page needs no `set_watch`. Ending a
 port's program uses `proc_kill`. The UI polls every 2 s only while the page is open, the window is visible and updates aren't paused.
