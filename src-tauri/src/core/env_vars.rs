@@ -314,6 +314,17 @@ fn validate(name: &str, new: Option<&Val>) -> Result<(), String> {
     }
 }
 
+/// Path hệ thống không được mất System32 (cmd, ping, powershell… không chạy được nữa). Path đang hỏng sẵn vẫn sửa được.
+fn keeps_system32(scope: &str, name: &str, old: Option<&Val>, new: Option<&Val>) -> bool {
+    if scope != "system" || !name.eq_ignore_ascii_case("PATH") {
+        return true;
+    }
+    let map: HashMap<String, String> = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().to_uppercase(), v.to_string_lossy().into_owned())).collect();
+    let sys = entry_key(&expand(r"%SystemRoot%\System32", &map));
+    let has = |v: Option<&Val>| v.is_some_and(|v| v.value.split(';').any(|e| entry_key(&expand(e, &map)) == sys));
+    !has(old) || has(new)
+}
+
 fn write(scope: &str, name: &str, new: Option<&Val>) -> Result<(), String> {
     let (root, sub) = hive(scope)?;
     let (k, _) = root.create_subkey_with_flags(sub, KEY_SET_VALUE).map_err(reg_err)?;
@@ -339,6 +350,9 @@ fn apply(scope: &str, name: &str, new: Option<Val>, undo_of: Option<u64>) -> Res
     let old = read_one(scope, name);
     if old == new {
         return Ok(None);
+    }
+    if !keeps_system32(scope, name, old.as_ref(), new.as_ref()) {
+        return Err(tr!("env.err.system32"));
     }
     write(scope, name, new.as_ref())?;
     let mut h = history();
@@ -461,6 +475,12 @@ mod tests {
         assert!(validate("path", Some(&Val { value: " ; ".into(), expand: false })).is_err(), "không để trống Path");
         assert!(validate("X", Some(&Val { value: "a".repeat(MAX_VALUE + 1), expand: false })).is_err());
         assert!(validate("MY_VAR", None).is_ok());
+        let v = |s: &str| Val { value: s.into(), expand: true };
+        let (full, short) = (v(r"C:\Git\cmd;%SystemRoot%\system32\"), v(r"C:\Git\cmd"));
+        assert!(!keeps_system32("system", "Path", Some(&full), Some(&short)), "Path hệ thống mất System32");
+        assert!(keeps_system32("system", "Path", Some(&full), Some(&v(&format!(r"{}\System32", std::env::var("SystemRoot").unwrap())))));
+        assert!(keeps_system32("system", "Path", Some(&short), Some(&v("C:\\x"))), "vốn đã thiếu thì vẫn sửa được");
+        assert!(keeps_system32("user", "Path", Some(&full), Some(&short)));
         assert!(hive("other").is_err());
     }
 

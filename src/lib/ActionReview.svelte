@@ -11,7 +11,7 @@
   import Glyph from './Glyph.svelte';
   import { t } from './i18n.svelte.js';
 
-  /** [{ key, label, reason, sub?, side?, icon, blocked, checked, status: ''|'ok'|'fail', error }] */
+  /** [{ key, label, reason, sub?, warn?, side?, icon, blocked, checked, status: ''|'ok'|'fail', error }] */
   let rows = $state([]);
   let loading = $state(false);
   let busy = $state(false);
@@ -48,17 +48,20 @@
     };
   });
 
+  /** Mỗi khoá một hàng: hai hàng trùng khoá làm Svelte dừng vẽ cả danh sách. */
+  const unique = (list) => { const seen = new Set(); return list.filter((x) => !seen.has(x.key) && seen.add(x.key)); };
+
   async function load(r) {
     const kind = REVIEW_KINDS[r.kind];
     if (!kind) return;
     anchor = -1;
     expanded = new Set();
-    rows = r.items.map((x) => ({ key: x.key, label: x.label, reason: x.reason, icon: 'document', blocked: '', checked: false, side: '', status: '', error: '' }));
+    rows = unique(r.items).map((x) => ({ key: x.key, label: x.label, reason: x.reason, icon: 'document', blocked: '', checked: false, side: '', status: '', error: '' }));
     loading = true;
     try {
       const got = await kind.load(r.items);
       if (ai.review !== r) return; // đã đóng / mở đề xuất khác
-      rows = got.map((x) => ({ status: '', error: '', ...x }));
+      rows = unique(got).map((x) => ({ status: '', error: '', ...x }));
     } catch (e) {
       toasts.error(t('ai.review.check_failed'), [errText(e)]);
     } finally {
@@ -151,8 +154,9 @@
               <span class="small warn-text">{r.error}</span>
             {:else if r.blocked}
               <span class="small warn-text">{r.blocked}</span>
-            {:else if r.reason}
-              <span class="muted small ellipsis" title={r.reason}>{r.reason}</span>
+            {:else}
+              {#if r.reason}<span class="muted small ellipsis" title={r.reason}>{r.reason}</span>{/if}
+              {#if r.sub}<span class="small ellipsis {r.warn ? 'warn-text' : 'muted'}" title={r.sub}>{r.sub}</span>{/if}
             {/if}
           </span>
           <span class="del-size small">{#if loading}<span class="spin xs"></span>{:else}{(K.view ? K.view(r, opts) : r).side}{/if}</span>
