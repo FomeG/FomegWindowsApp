@@ -6,8 +6,11 @@
 //   không (GetFileAttributesW, một lần gọi; đường dẫn mạng \\máy\… không đụng tới để không treo), trùng trong cùng biến,
 //   hay đã có ở biến cùng tên của hệ thống (Path hiệu lực = hệ thống rồi người dùng, nên mục đó ở người dùng là thừa).
 // - Ghi: kiểm tra tên / độ dài, không cho xoá biến Windows cần (Path, ComSpec, windir…) và không cho để trống Path;
-//   giá trị cũ vào lịch sử (`env_history.json`, 100 lần gần nhất) để hoàn tác; rồi báo Windows (WM_SETTINGCHANGE
-//   "Environment") để Explorer và các chương trình mở SAU đó thấy giá trị mới (chương trình đang chạy thì không).
+//   giá trị cũ vào lịch sử (`env_history.json`, 100 lần gần nhất) TRƯỚC khi ghi registry, để hoàn tác; rồi báo Windows
+//   (WM_SETTINGCHANGE "Environment") để Explorer và các chương trình mở SAU đó thấy giá trị mới (chương trình đang chạy thì không).
+// - Chỉ ghi khi giá trị trong registry vẫn là giá trị người dùng đang nhìn thấy (`base`): trình cài đặt có thể vừa thêm mục
+//   vào Path. Đã khác -> không ghi, trả về giá trị hiện tại (Outcome::conflict) để giao diện gộp hoặc hỏi lại.
+// - Không đọc được (khác với "không có") -> dừng, không ghi.
 // - Giá trị của biến có tên như KEY / TOKEN / PASSWORD bị che khi đưa cho trợ lý AI (`ai_report`).
 
 use std::collections::{HashMap, HashSet};
@@ -18,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use winreg::enums::{RegType, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE};
 use winreg::{RegKey, RegValue};
 
+use super::util::reg_absent;
 use crate::tr;
 
 #[link(name = "kernel32")]
@@ -95,8 +99,30 @@ pub struct Change {
     pub undo_of: Option<u64>,
 }
 
+/// Kết quả đặt / xoá / hoàn tác. Cả hai None = giá trị vốn đã như vậy.
+#[derive(Serialize, Default, Debug)]
+pub struct Outcome {
+    pub change: Option<Change>,
+    /// chưa ghi gì: giá trị trong Windows đã khác với giá trị giao diện đang giữ
+    pub conflict: Option<Conflict>,
+}
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Conflict {
+    /// giá trị đang có (None = biến không còn)
+    pub current: Option<Val>,
+}
+
+/// Phần không đọc được (đã dịch); None = đọc được.
+#[derive(Serialize, Default)]
+pub struct ReadErrors {
+    pub user: Option<String>,
+    pub system: Option<String>,
+    pub history: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct ListOut {
+    pub errors: ReadErrors,
     pub vars: Vec<Var>,
     /// ghi được biến hệ thống (đang chạy Admin)
     pub can_system: bool,
@@ -128,16 +154,30 @@ fn decode(v: &RegValue) -> Option<Val> {
     Some(Val { value: String::from_utf16_lossy(&units[..end]), expand })
 }
 
-/// Các biến của một phạm vi theo thứ tự registry. Không đọc được khoá (hiếm) -> rỗng.
-fn read_scope(scope: &str) -> Vec<(String, Val)> {
-    let Ok((root, sub)) = hive(scope) else { return Vec::new() };
-    let Ok(k) = root.open_subkey_with_flags(sub, KEY_READ) else { return Vec::new() };
-    super::util::reg_values(&k).into_iter().filter(|(n, _)| !n.is_empty()).filter_map(|(n, v)| decode(&v).map(|x| (n, x))).collect()
+/// Khoá chứa biến của một phạm vi. None = chưa có (tài khoản chưa có biến nào); khoá hệ thống thì luôn phải có.
+fn open(scope: &str) -> Result<Option<RegKey>, String> {
+    let (root, sub) = hive(scope)?;
+    match root.open_subkey_with_flags(sub, KEY_READ) {
+        Ok(k) => Ok(Some(k)),
+        Err(e) if scope == "user" && reg_absent(&e) => Ok(None),
+        Err(e) => Err(tr!("env.err.unreadable", error = e.to_string())),
+    }
 }
 
-fn read_one(scope: &str, name: &str) -> Option<Val> {
-    let (root, sub) = hive(scope).ok()?;
-    root.open_subkey_with_flags(sub, KEY_READ).ok()?.get_raw_value(name).ok().and_then(|v| decode(&v))
+/// Các biến của một phạm vi theo thứ tự registry.
+fn read_scope(scope: &str) -> Result<Vec<(String, Val)>, String> {
+    let Some(k) = open(scope)? else { return Ok(Vec::new()) };
+    Ok(super::util::reg_values(&k).into_iter().filter(|(n, _)| !n.is_empty()).filter_map(|(n, v)| decode(&v).map(|x| (n, x))).collect())
+}
+
+/// Ok(None) chỉ khi chắc chắn không có biến này.
+fn read_one(scope: &str, name: &str) -> Result<Option<Val>, String> {
+    let Some(k) = open(scope)? else { return Ok(None) };
+    match k.get_raw_value(name) {
+        Ok(v) => decode(&v).map(Some).ok_or_else(|| tr!("env.err.other_type", name = name)),
+        Err(e) if reg_absent(&e) => Ok(None),
+        Err(e) => Err(tr!("env.err.unreadable", error = e.to_string())),
+    }
 }
 
 /// %TÊN% -> giá trị trong `map` (tên viết hoa); không có thì giữ nguyên như Windows. Kết quả vượt quá độ dài một biến có thể
@@ -246,7 +286,10 @@ pub fn list() -> ListOut {
     unsafe {
         SetThreadErrorMode(1, std::ptr::null_mut()); // ổ rời chưa có đĩa: không hiện hộp thoại lỗi
     }
-    let (user, system) = (read_scope("user"), read_scope("system"));
+    let mut errors = ReadErrors::default();
+    let user = read_scope("user").unwrap_or_else(|e| { errors.user = Some(e); Vec::new() });
+    let system = read_scope("system").unwrap_or_else(|e| { errors.system = Some(e); Vec::new() });
+    let history = history().unwrap_or_else(|e| { errors.history = Some(e); Vec::new() });
     let map = expand_map(&user, &system);
     let sys_lists: HashMap<String, HashSet<String>> = system
         .iter()
@@ -258,7 +301,7 @@ pub fn list() -> ListOut {
         .collect();
     let mut vars: Vec<Var> = user.into_iter().map(|(n, v)| build("user", n, v, &map, &sys_lists)).collect();
     vars.extend(system.into_iter().map(|(n, v)| build("system", n, v, &map, &sys_lists)));
-    ListOut { vars, can_system: crate::is_elevated(), took_ms: t0.elapsed().as_millis() as u64, history: history() }
+    ListOut { vars, can_system: crate::is_elevated(), took_ms: t0.elapsed().as_millis() as u64, history, errors }
 }
 
 // ---------------- ghi ----------------
@@ -267,21 +310,15 @@ fn history_path() -> Option<std::path::PathBuf> {
     super::util::data_dir().map(|d| d.join("env_history.json"))
 }
 
-pub fn history() -> Vec<Change> {
-    history_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn history() -> Result<Vec<Change>, String> {
+    let p = history_path().ok_or_else(|| tr!("env.err.history", error = "LOCALAPPDATA"))?;
+    super::util::read_json(&p).map_err(|e| tr!("env.err.history", error = e.to_string()))
 }
 
-fn save_history(h: &[Change]) {
-    let Some(p) = history_path() else { return };
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    if let Ok(b) = serde_json::to_vec(h) {
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, b).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
-        }
-    }
+fn save_history(h: &[Change]) -> Result<(), String> {
+    let p = history_path().ok_or_else(|| tr!("env.err.history", error = "LOCALAPPDATA"))?;
+    let b = serde_json::to_vec(h).map_err(|e| e.to_string())?;
+    super::util::write_atomic(&p, &b).map_err(|e| tr!("env.err.history", error = e.to_string()))
 }
 
 static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -339,42 +376,63 @@ fn write(scope: &str, name: &str, new: Option<&Val>) -> Result<(), String> {
     }
 }
 
-fn apply(scope: &str, name: &str, new: Option<Val>, undo_of: Option<u64>) -> Result<Option<Change>, String> {
+/// Giữ WRITE_LOCK từ lúc đọc giá trị cũ tới lúc ghi xong. `base` = giá trị giao diện đang giữ (None = chưa có biến);
+/// `make` nhận giá trị đang có, trả giá trị mới.
+fn apply(scope: &str, name: &str, base: Option<&str>, undo_of: Option<u64>, make: impl FnOnce(Option<&Val>) -> Option<Val>) -> Result<Outcome, String> {
     let _g = WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    hive(scope)?;
+    let old = read_one(scope, name)?;
+    if old.is_none() && scope == "system" && name.eq_ignore_ascii_case("PATH") {
+        // Windows luôn có Path hệ thống: "không thấy" nghĩa là đọc hỏng, ghi lúc này sẽ thay cả Path
+        return Err(tr!("env.err.unreadable", error = "Path"));
+    }
+    let new = make(old.as_ref());
     validate(name, new.as_ref())?;
-    let old = read_one(scope, name);
     if old == new {
-        return Ok(None);
+        return Ok(Outcome::default());
+    }
+    if old.as_ref().map(|o| o.value.as_str()) != base {
+        return Ok(Outcome { change: None, conflict: Some(Conflict { current: old }) });
     }
     if !keeps_system32(scope, name, old.as_ref(), new.as_ref()) {
         return Err(tr!("env.err.system32"));
     }
-    write(scope, name, new.as_ref())?;
-    let mut h = history();
-    let c = Change { id: h.iter().map(|c| c.id).max().unwrap_or(0) + 1, at: chrono::Utc::now().timestamp_millis(), scope: scope.into(), name: name.into(), old, new, undo_of };
+    // bước hoàn tác phải nằm trên đĩa trước khi giá trị cũ mất khỏi registry
+    let before = history()?;
+    let c = Change { id: before.iter().map(|c| c.id).max().unwrap_or(0) + 1, at: chrono::Utc::now().timestamp_millis(), scope: scope.into(), name: name.into(), old, new, undo_of };
+    let mut h = before.clone();
     h.push(c.clone());
     let extra = h.len().saturating_sub(HISTORY_MAX);
     h.drain(..extra);
-    save_history(&h);
+    save_history(&h)?;
+    if let Err(e) = write(scope, name, c.new.as_ref()) {
+        let _ = save_history(&before);
+        return Err(e);
+    }
+    // chỉ ghi tên, không bao giờ ghi giá trị (có thể là khoá / mật khẩu)
+    let what = if undo_of.is_some() { "hoàn tác" } else if c.new.is_none() { "xoá" } else if c.old.is_none() { "tạo" } else { "sửa" };
+    super::util::log_line(&format!("[Biến môi trường] {what} {name} ({scope})"));
     broadcast();
-    Ok(Some(c))
+    Ok(Outcome { change: Some(c), conflict: None })
 }
 
 /// Đặt (Some) hoặc xoá (None) một biến. Kiểu REG_EXPAND_SZ khi giá trị có %…% hoặc biến cũ đã là kiểu đó.
-pub fn set(scope: &str, name: &str, value: Option<String>) -> Result<Option<Change>, String> {
+pub fn set(scope: &str, name: &str, value: Option<String>, base: Option<&str>) -> Result<Outcome, String> {
     let name = name.trim();
-    let new = value.map(|v| {
-        let old = read_one(scope, name);
-        Val { expand: v.contains('%') || old.is_some_and(|o| o.expand), value: v }
-    });
-    apply(scope, name, new, None)
+    // xuống dòng ở hai đầu là do dán; ở giữa thì giữ (khoá PEM nhiều dòng là hợp lệ). Không làm ở validate(): hoàn tác phải
+    // đặt lại được đúng giá trị cũ.
+    let value = value.map(|v| v.trim_matches(['\r', '\n']).to_owned());
+    if is_protected(name) && !name.eq_ignore_ascii_case("PATH") && value.as_ref().is_some_and(|v| v.trim().is_empty()) {
+        return Err(tr!("env.err.empty_protected", name = name));
+    }
+    apply(scope, name, base, None, |old| value.map(|v| Val { expand: v.contains('%') || old.is_some_and(|o| o.expand), value: v }))
 }
 
-/// Hoàn tác thay đổi `id`: đặt lại giá trị trước đó (cũng được ghi vào lịch sử nên hoàn tác tiếp được).
-pub fn restore(id: u64) -> Result<Option<Change>, String> {
-    let c = history().into_iter().find(|c| c.id == id).ok_or_else(|| tr!("env.err.no_change"))?;
-    apply(&c.scope, &c.name, c.old, Some(id))
+/// Hoàn tác thay đổi `id`: đặt lại giá trị trước đó (cũng được ghi vào lịch sử nên hoàn tác tiếp được). Biến đã đổi tiếp sau
+/// thay đổi này -> conflict, không ghi.
+pub fn restore(id: u64) -> Result<Outcome, String> {
+    let c = history()?.into_iter().find(|c| c.id == id).ok_or_else(|| tr!("env.err.no_change"))?;
+    let base = c.new.map(|v| v.value);
+    apply(&c.scope, &c.name, base.as_deref(), Some(id), |_| c.old)
 }
 
 // ---------------- cho trợ lý AI ----------------
@@ -480,6 +538,15 @@ mod tests {
         assert!(hive("other").is_err());
     }
 
+    #[test]
+    fn required_variables_stay_filled() {
+        // bị từ chối trước khi đụng registry
+        for (n, v) in [("ComSpec", ""), ("pathext", " \r\n"), ("TEMP", "\n")] {
+            assert!(set("user", n, Some(v.into()), None).is_err(), "{n}");
+        }
+        assert!(set("other", "X", Some("1".into()), None).is_err());
+    }
+
     /// Ghi thật vào HKCU\Environment một biến tạm, đọc lại, hoàn tác, rồi xoá – không đụng biến khác.
     #[test]
     fn machine_writes_user_variable_and_undoes() {
@@ -487,21 +554,34 @@ mod tests {
         struct Clean(String);
         impl Drop for Clean {
             fn drop(&mut self) {
-                let _ = set("user", &self.0, None);
+                let now = read_one("user", &self.0).ok().flatten().map(|v| v.value);
+                let _ = set("user", &self.0, None, now.as_deref());
             }
         }
         let clean = Clean(format!("FOMEG_TEST_{}", std::process::id()));
         let name = clean.0.clone();
-        let c = set("user", &name, Some(r"%USERPROFILE%\x".into())).unwrap().unwrap();
+        const X: &str = r"%USERPROFILE%\x";
+        let read = || read_one("user", &name).unwrap();
+        let c = set("user", &name, Some(format!("\r\n{X}\n")), None).unwrap().change.unwrap();
         assert!(c.old.is_none());
-        let v = read_one("user", &name).unwrap();
-        assert!(v.expand, "có %…% -> REG_EXPAND_SZ");
-        assert!(set("user", &name, Some(r"%USERPROFILE%\x".into())).unwrap().is_none(), "không đổi gì -> không ghi");
-        let c2 = set("user", &name, Some("plain".into())).unwrap().unwrap();
-        restore(c2.id).unwrap();
-        assert_eq!(read_one("user", &name).unwrap().value, r"%USERPROFILE%\x");
-        set("user", &name, None).unwrap();
-        assert!(read_one("user", &name).is_none());
+        let v = read().unwrap();
+        assert!(v.expand && v.value == X, "có %…% -> REG_EXPAND_SZ, bỏ xuống dòng ở hai đầu");
+        let same = set("user", &name, Some(X.into()), None).unwrap();
+        assert!(same.change.is_none() && same.conflict.is_none(), "không đổi gì -> không ghi");
+        let c2 = set("user", &name, Some("plain".into()), Some(X)).unwrap().change.unwrap();
+        // chương trình khác đổi biến trong lúc trang đang mở: không ghi đè, trả giá trị hiện tại
+        write("user", &name, Some(&Val { value: "ngoài".into(), expand: false })).unwrap();
+        for out in [set("user", &name, Some("của mình".into()), Some("plain")), set("user", &name, None, Some("plain")), restore(c2.id)] {
+            let out = out.unwrap();
+            assert!(out.change.is_none());
+            assert_eq!(out.conflict.unwrap().current.unwrap().value, "ngoài");
+        }
+        assert_eq!(read().unwrap().value, "ngoài");
+        write("user", &name, Some(&Val { value: "plain".into(), expand: false })).unwrap();
+        assert_eq!(restore(c2.id).unwrap().change.unwrap().undo_of, Some(c2.id));
+        assert_eq!(read().unwrap().value, X);
+        set("user", &name, None, Some(X)).unwrap();
+        assert!(read().is_none());
         let l = list();
         assert!(l.vars.iter().any(|v| v.scope == "user" && v.name.eq_ignore_ascii_case("PATH")) || l.vars.iter().any(|v| v.scope == "system"));
         println!("{} biến, {} ms\n{}", l.vars.len(), l.took_ms, short(&ai_report(Some("path")), 1500));

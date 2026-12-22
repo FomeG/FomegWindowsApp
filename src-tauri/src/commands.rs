@@ -121,7 +121,7 @@ pub async fn leftovers_remove_packages(names: Vec<String>) -> Result<Vec<serde_j
 /// Không nhắc phần còn sót của app đã gỡ này nữa.
 #[tauri::command]
 pub async fn leftovers_forget(name: String) -> Result<(), String> {
-    blocking(move || crate::core::leftovers::forget(&name)).await
+    blocking(move || crate::core::leftovers::forget(&name)).await?
 }
 
 /// Lần đo dung lượng đang chạy (gọi đo mới / rời trang = dừng lần cũ).
@@ -1029,11 +1029,11 @@ pub async fn du_delete(state: St<'_>, paths: Vec<String>, permanent: bool) -> Re
         let error = match &res {
             Ok(true) => None,
             // bị huỷ / bỏ qua ở hộp thoại của Windows mà mục còn đó -> nói rõ lý do (trước đây giao diện báo "bị khoá")
-            Ok(false) => before.iter().any(|(p, _)| shell::exists(p)).then(|| tr!("du.err.cancelled")),
+            Ok(false) => before.iter().any(|(p, _)| !shell::gone(p)).then(|| tr!("du.err.cancelled")),
             Err(e) => Some(e.clone()),
         };
         for (p, _) in &before {
-            log_delete(permanent, p, shell::exists(p).then(|| error.as_deref().unwrap_or("chưa xoá hết")));
+            log_delete(permanent, p, (!shell::gone(p)).then(|| error.as_deref().unwrap_or("chưa xoá hết")));
         }
         Ok(DuDeleteOut { done: matches!(res, Ok(true)), error, inexact })
     })
@@ -1202,7 +1202,10 @@ fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) ->
         }
         match du::entry_info(&path) {
             Some(i) => todo.push((path, Some(i))),
-            None => out.push(DuDeleted { path, ok: false, error: Some(tr!("du.err.gone")), inexact: false }),
+            None => {
+                let e = if shell::gone(&path) { tr!("du.err.gone") } else { tr!("du.err.unreadable") };
+                out.push(DuDeleted { path, ok: false, error: Some(e), inexact: false });
+            }
         }
     }
     let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
@@ -1219,7 +1222,7 @@ fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) ->
                 Ok(true) => {}
             }
         }
-        let ok = !shell::exists(path);
+        let ok = shell::gone(path);
         let error = if ok {
             None
         } else {
@@ -1301,15 +1304,16 @@ pub async fn env_list() -> Result<crate::core::env_vars::ListOut, String> {
     blocking(crate::core::env_vars::list).await
 }
 
-/// Đặt (`value`) hoặc xoá (`value: null`) biến `name` của `scope` (user|system). None = giá trị không đổi.
+/// Đặt (`value`) hoặc xoá (`value: null`) biến `name` của `scope` (user|system). `base` = giá trị gốc giao diện đang giữ (null =
+/// chưa có biến); trong Windows đã khác -> không ghi, trả `conflict`.
 #[tauri::command]
-pub async fn env_set(scope: String, name: String, value: Option<String>) -> Result<Option<crate::core::env_vars::Change>, String> {
-    blocking(move || crate::core::env_vars::set(&scope, &name, value)).await?
+pub async fn env_set(scope: String, name: String, value: Option<String>, base: Option<String>) -> Result<crate::core::env_vars::Outcome, String> {
+    blocking(move || crate::core::env_vars::set(&scope, &name, value, base.as_deref())).await?
 }
 
 /// Hoàn tác thay đổi `id` của lịch sử.
 #[tauri::command]
-pub async fn env_restore(id: u64) -> Result<Option<crate::core::env_vars::Change>, String> {
+pub async fn env_restore(id: u64) -> Result<crate::core::env_vars::Outcome, String> {
     blocking(move || crate::core::env_vars::restore(id)).await?
 }
 

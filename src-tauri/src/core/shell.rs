@@ -256,9 +256,19 @@ pub fn pick_folder(hwnd: HWND) -> Result<Option<String>, String> {
     }
 }
 
-/// Đường dẫn còn tồn tại không (sau một lệnh shell như Xoá / Cắt).
+/// Đường dẫn còn tồn tại không (sau một lệnh shell như Xoá / Cắt). Không đọc được cũng trả false: trước khi báo "đã xoá"
+/// phải dùng gone().
 pub fn exists(path: &str) -> bool {
     std::path::Path::new(path).symlink_metadata().is_ok()
+}
+
+/// CHẮC CHẮN không còn: Windows trả lời "không có" và ổ đĩa vẫn đọc được (rút ổ giữa chừng không phải là đã xoá).
+pub fn gone(path: &str) -> bool {
+    match std::path::Path::new(path).symlink_metadata() {
+        Err(e) if e.raw_os_error() == Some(2) => true,
+        Err(e) if e.raw_os_error() == Some(3) => std::path::Path::new(path).ancestors().last().is_some_and(|root| root.metadata().is_ok()),
+        _ => false,
+    }
 }
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -365,6 +375,18 @@ verbs: {verbs:?}");
         assert!(open_url("file:///C:/Windows").is_err());
         assert!(open_tool("cmd").is_err(), "công cụ ngoài danh sách");
         assert!(open_tool("").is_err());
+    }
+
+    #[test]
+    fn gone_needs_a_clear_answer() {
+        let dir = std::env::temp_dir();
+        assert!(!gone(&dir.to_string_lossy()));
+        assert!(gone(&dir.join("fomeg-khong-co").to_string_lossy()));
+        assert!(gone(&dir.join("fomeg-khong-co").join("a").to_string_lossy()), "thư mục cha cũng không có");
+        // ổ không có trên máy (vd. USB vừa rút): không phải là "đã xoá"
+        if let Some(d) = ('D'..='Y').rev().find(|d| std::path::Path::new(&format!("{d}:\\")).metadata().is_err_and(|e| e.raw_os_error() == Some(3))) {
+            assert!(!gone(&format!("{d}:\\a\\b")), "{d}:");
+        }
     }
 
     #[test]

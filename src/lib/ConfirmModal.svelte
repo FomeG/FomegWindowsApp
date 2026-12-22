@@ -39,7 +39,7 @@
   <div class="modal" bind:this={box} role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-msg">
     <h2 id="modal-title">{c.title || t('shell.confirm.title')}</h2>
     <!-- message / okLabel có thể là hàm của ô tích (chữ đổi ngay khi tích) -->
-    <p id="modal-msg">{typeof c.message === 'function' ? c.message(c.checked) : c.message}</p>
+    <p id="modal-msg" style="white-space: pre-line; overflow-wrap: anywhere">{typeof c.message === 'function' ? c.message(c.checked) : c.message}</p>
     {#if c.checkLabel}
       <label class="check modal-check" class:danger={c.checkDanger && c.checked}><input type="checkbox" bind:checked={c.checked} /> {c.checkLabel}</label>
       {#if c.checked && c.checkWarn}<p class="small warn-text modal-warn"><Glyph name="warning" size={12} /> {c.checkWarn}</p>{/if}

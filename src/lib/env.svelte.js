@@ -1,6 +1,7 @@
 // Dữ liệu trang Biến môi trường (Hệ thống → Biến môi trường), giữ khi chuyển trang.
 // Backend đọc registry ~1–5 ms nên mỗi lần mở trang / sau mỗi lần ghi đều đọc lại (luôn mới, không cần cache).
 import * as api from './api.js';
+import { store } from './store.svelte.js';
 import { toasts } from './toasts.svelte.js';
 import { errText } from './format.js';
 import { t, labels } from './i18n.svelte.js';
@@ -40,9 +41,57 @@ export function applyOps(v, ops) {
   return value;
 }
 
+/** Tách chữ dán vào thành các mục: ngăn cách bằng ";" hoặc xuống dòng. */
+export const splitEntries = (s) => (s || '').split(/[;\r\n]+/).map((x) => x.trim()).filter(Boolean);
+
+/**
+ * Áp những gì đã sửa trên một danh sách (base -> draft) lên danh sách đang có trong Windows (cur): bỏ mục đã bỏ, chèn mục đã
+ * thêm cạnh đúng mục đứng trước nó, giữ thứ tự đã sắp; mục do chương trình khác thêm thì giữ nguyên chỗ.
+ */
+export function rebase(base, draft, cur) {
+  const count = (l) => l.reduce((m, x) => m.set(entryKey(x), (m.get(entryKey(x)) || 0) + 1), new Map());
+  const take = (m, k) => (m.get(k) || 0) > 0 && !!m.set(k, m.get(k) - 1);
+  const inBase = count(base);
+  const kept = [];
+  const plan = draft.map((raw) => {
+    const d = { raw, k: entryKey(raw), added: !take(inBase, entryKey(raw)) };
+    if (!d.added) kept.push(d);
+    return d;
+  });
+  // phần còn lại của inBase = các bản đã bỏ; trùng thì bỏ bản sau
+  let out = cur.map((raw) => ({ raw, k: entryKey(raw) })).reverse().filter((x) => !take(inBase, x.k)).reverse();
+  // xếp các mục còn giữ theo thứ tự của bản nháp, trong đúng những chỗ chúng đang đứng
+  const left = count(kept.map((d) => d.raw));
+  const slots = out.map((x, i) => (take(left, x.k) ? i : -1)).filter((i) => i >= 0);
+  const here = count(slots.map((i) => out[i].raw));
+  const order = kept.filter((d) => take(here, d.k));
+  out = out.slice();
+  slots.forEach((at, n) => (out[at] = order[n]));
+  // mục mới: ngay sau mục đứng trước nó trong bản nháp; chương trình khác cũng vừa thêm thì thôi
+  let at = -1;
+  for (const d of plan) {
+    const i = out.indexOf(d);
+    if (i >= 0) at = i;
+    else if (d.added && !out.some((x) => x.k === d.k && !kept.includes(x))) out.splice(++at, 0, d);
+  }
+  return out.map((x) => x.raw);
+}
+
+const listOf = (value) => (value || '').split(';').map((x) => x.trim()).filter(Boolean);
+let rowSeq = 0;
+
 class EnvStore {
   vars = $state.raw([]);
   history = $state.raw([]);
+  /** phần không đọc được: { user, system, history } (chữ lỗi hoặc null) */
+  errors = $state.raw({});
+  /** Bản nháp chưa lưu theo id biến: { base: giá trị gốc lúc bắt đầu sửa, rows: [{ id, raw }] | null, text, outside } – chỉ trong
+   *  bộ nhớ (biến có thể chứa khoá). outside: giá trị trong Windows đổi trong lúc đang sửa (Set mục mới, hoặc true). */
+  drafts = $state.raw(new Map());
+  /** biểu mẫu "Thêm biến" */
+  form = $state({ name: '', scope: 'user', value: '' });
+  /** id mục đang gõ dở trong ngăn chi tiết (đừng tải lại danh sách lúc này) */
+  editing = $state('');
   canSystem = $state(true);
   loaded = $state(false);
   loading = $state(false);
@@ -61,6 +110,8 @@ class EnvStore {
       const r = await api.envList();
       this.vars = (r?.vars || []).map((v) => ({ ...v, id: varId(v.scope, v.name) }));
       this.history = (r?.history || []).slice().reverse();
+      this.errors = r?.errors || {};
+      this.#rebaseDrafts();
       this.canSystem = !!r?.can_system;
       this.tookMs = r?.took_ms || 0;
       this.error = '';
@@ -70,6 +121,57 @@ class EnvStore {
     } finally {
       this.loading = false;
     }
+  }
+
+  /** Biến đang có bản nháp mà giá trị trong Windows vừa đổi: giữ phần người dùng đã sửa, áp lên giá trị mới. */
+  #rebaseDrafts() {
+    if (!this.drafts.size) return;
+    const next = new Map();
+    for (const [id, d] of this.drafts) {
+      const v = this.vars.find((x) => x.id === id);
+      if (!v) {
+        if (this.errors[id.split(':')[0]]) next.set(id, d); // không đọc được, chưa phải là mất
+        else toasts.warn(t('env.toast.draft_gone', { name: d.name }));
+      } else if (v.value === d.base) next.set(id, d);
+      else if (d.rows && v.list) {
+        const known = new Set([...listOf(d.base), ...d.rows.map((r) => r.raw)].map(entryKey));
+        const old = d.rows.slice();
+        const rows = rebase(listOf(d.base), d.rows.map((r) => r.raw), v.entries.map((e) => e.raw)).map((raw) => {
+          const i = old.findIndex((r) => r.raw === raw);
+          return i < 0 ? { id: `n${++rowSeq}`, raw } : old.splice(i, 1)[0];
+        });
+        if (rows.map((r) => r.raw).join(';') === v.entries.map((e) => e.raw).join(';')) continue;
+        const outside = new Set([...(d.outside || []), ...rows.map((r) => entryKey(r.raw)).filter((k) => !known.has(k))]);
+        next.set(id, { ...d, base: v.value, rows, outside });
+      } else if (d.text != null && d.text !== v.value) next.set(id, { ...d, base: v.value, outside: true });
+    }
+    this.drafts = next;
+  }
+
+  /** Các mục đang hiện của một biến danh sách: bản nháp nếu có, không thì giá trị trong Windows. */
+  rowsOf(v) {
+    return this.drafts.get(v.id)?.rows ?? v.entries.map((e, i) => ({ id: `e${i}`, raw: e.raw }));
+  }
+  textOf(v) {
+    return this.drafts.get(v.id)?.text ?? v.value;
+  }
+  newRow(raw) {
+    return { id: `n${++rowSeq}`, raw };
+  }
+  /** Sửa bản nháp ({ rows } hoặc { text }); trở lại đúng giá trị gốc thì bỏ bản nháp. */
+  edit(v, patch) {
+    const next = new Map(this.drafts);
+    const d = { name: v.name, base: v.value, rows: null, text: null, outside: null, ...next.get(v.id), ...patch };
+    const same = d.rows ? d.rows.map((r) => r.raw).join(';') === v.entries.map((e) => e.raw).join(';') : d.text === v.value;
+    if (same) next.delete(v.id);
+    else next.set(v.id, d);
+    this.drafts = next;
+  }
+  discard(id) {
+    if (!this.drafts.has(id)) return;
+    const next = new Map(this.drafts);
+    next.delete(id);
+    this.drafts = next;
   }
 
   ensure() {
@@ -86,13 +188,17 @@ class EnvStore {
   }
 
   /**
-   * Ghi (value = chuỗi) hoặc xoá (value = null) một biến rồi tải lại.
+   * Ghi (value = chuỗi) hoặc xoá (value = null) một biến rồi tải lại. Chỉ ghi khi giá trị trong Windows vẫn là giá trị đang
+   * hiện; đã khác -> không ghi, tải lại (bản nháp được giữ và áp lên giá trị mới) và báo để người dùng xem lại.
    * quiet: không báo toast (popup đề xuất AI tự báo một lần). Trả Change | null; lỗi -> ném lại.
    */
   async set(scope, name, value, { quiet = false } = {}) {
     this.saving = true;
+    const id = varId(scope, name);
     try {
-      const c = await api.envSet(scope, name, value);
+      const { change: c, conflict } = await api.envSet(scope, name, value, this.find(scope, name)?.value ?? null);
+      if (conflict) throw t('env.err.changed');
+      this.discard(id);
       if (!quiet) {
         if (!c) toasts.success(t('env.toast.same'), []);
         else toasts.success(value == null ? t('env.toast.deleted', { name }) : t('env.toast.saved', { name }), [t('env.toast.restart_hint')]);
@@ -107,11 +213,28 @@ class EnvStore {
     }
   }
 
-  /** Hoàn tác một thay đổi của lịch sử. */
+  /** Hoàn tác một thay đổi của lịch sử. Biến đã đổi tiếp sau đó -> hỏi: danh sách thì chỉ gỡ đúng thay đổi này (giữ các mục thêm
+   *  sau), biến thường thì hỏi trước khi thay giá trị hiện tại. */
   async restore(c) {
     this.saving = true;
     try {
-      await api.envRestore(c.id);
+      const r = await api.envRestore(c.id);
+      if (r.conflict) {
+        const cur = r.conflict.current;
+        const v = this.find(c.scope, c.name);
+        const merge = c.old && c.new && cur && v?.list;
+        const value = merge ? rebase(listOf(c.new.value), listOf(c.old.value), listOf(cur.value)).join(';') : c.old?.value ?? null;
+        const show = (x) => (x == null ? t('env.undo.none') : !v || v.secret ? '••••••••' : x.length > 160 ? `${x.slice(0, 160)}…` : x);
+        const yes = await store.confirm({
+          title: t('env.undo.title', { name: c.name }),
+          message: merge ? t('env.undo.merge') : t('env.undo.replace', { now: show(cur?.value), old: show(value) }),
+          okLabel: t('env.ov.undo'),
+          danger: !merge,
+        });
+        if (!yes) return;
+        const again = await api.envSet(c.scope, c.name, value, cur?.value ?? null);
+        if (again.conflict) throw t('env.err.changed');
+      }
       toasts.success(t('env.toast.restored', { name: c.name }), [t('env.toast.restart_hint')]);
     } catch (e) {
       toasts.error(t('env.toast.restore_failed', { name: c.name }), [errText(e)]);

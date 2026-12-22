@@ -304,7 +304,7 @@ pub fn control(name: &str, start: bool) -> Result<(), String> {
             Some(s) if start && s.dwCurrentState == SERVICE_STOPPED && t0.elapsed() > Duration::from_millis(500) => {
                 return Err(tr!("services.err.stopped_after_start"))
             }
-            None => break,
+            None => return Err(tr!("services.err.status_unknown")),
             _ => std::thread::sleep(Duration::from_millis(120)),
         }
     }

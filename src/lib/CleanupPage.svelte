@@ -220,8 +220,8 @@
       {:else if key === 'bytes'}
         {#if it.pending}
           <span class="faint small"><span class="spin xs"></span> {t('cleanup.cell.measuring')}</span>
-        {:else if it.error && !it.paths.length && it.id !== 'recycle'}
-          <span class="faint small ellipsis" title={it.error}>{t('cleanup.cell.need_admin')}</span>
+        {:else if it.error && !it.paths.length}
+          <span class="faint small ellipsis" title={it.error}>{it.id === 'recycle' ? it.error : t('cleanup.cell.need_admin')}</span>
         {:else}
           {@const bytes = cleanup.freeable(it)}
           <span class="size-cell" title={cleanup.retainedDetails(it).join('\n')}>

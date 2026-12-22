@@ -214,7 +214,7 @@ fn open_root(hive: winreg::HKEY, flags: u32) -> Option<RegKey> {
 /// Lỗi mở khoá registry có nghĩa là khoá KHÔNG CÒN (không có tệp / đường dẫn, đang chờ xoá); lỗi khác (không đủ quyền,
 /// registry bận…) chỉ là chưa đọc được.
 fn key_gone(e: &std::io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(2 | 3 | 1018))
+    super::util::reg_absent(e)
 }
 
 fn s(k: &RegKey, name: &str) -> String {
