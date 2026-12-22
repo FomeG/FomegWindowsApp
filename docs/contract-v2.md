@@ -372,7 +372,7 @@ All args are snake_case. Every command reads or writes the disk and runs on a ba
 ## Agent tools (read-only) — `core/agent_tools.rs`, `core/mcp.rs`
 Shared by the in-app assistant (tool-use loop in `ai_send`) and `fomeg-windows-app-mcp.exe` (MCP over stdio). Names: `system_overview`,
 `hardware`, `metrics_history` (app only, `minutes` 1–360, limited to what the app keeps), `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`,
-`service_details`, `recent_changes` (the change history above with names and the state now), `ports`, `drives`, `disk_usage` (current Disk scan, app only), `scan_folder` (measures one folder now, ≤ 12 s, tree `depth` 1–3), `folder_files`,
+`service_details`, `recent_changes` (the change history above with names and the state now), `ports`, `drives`, `disk_usage` (current Disk scan, app only), `largest_files` (from the current Disk scan, app only; optionally inside `path`), `scan_folder` (measures one folder now, ≤ 12 s, tree `depth` 1–3, and its 10 largest files), `folder_files`,
 `cleanup_report`, `installed_apps`, `app_folders` (folders of one app, measured, shared ones marked), `leftovers`, `environment_variables`, `app_info`.
 Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or starts anything.
 `app_info` also reports the performance history length and whether the app starts with Windows (its entry in the Run key); `startup_items` marks that entry (`autostart::is_own`).
@@ -395,7 +395,8 @@ Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or s
 One scan at a time. `du_start` opens the new root first and only then replaces the scan on screen, so a mistyped path or a dead
 network drive keeps the current result. The full folder tree lives in Rust; the UI asks only
 for the children of folders it shows, so a whole drive (≈600k folders) costs ~45 MB in Rust and almost nothing in JS.
-Files are NOT kept in the tree: `du_files` lists one folder's files on demand (the "[N tệp]" row).
+Files are NOT kept in the tree: `du_files` lists one folder's files on demand (the "[N tệp]" row). The only exception is a
+fixed-size list of the largest files (`du_biggest`).
 
 | Command | Args | Returns |
 |---|---|---|
@@ -404,6 +405,7 @@ Files are NOT kept in the tree: `du_files` lists one folder's files on demand (t
 | `du_progress` | – | current `Progress` or `null` (used to restore the page) |
 | `du_children` | `scan, ids[], sort: size\|alloc\|files\|dirs\|name\|mtime, desc, limit` | `[{ node: Node, path, children: Node[] (top-k by sort), more }]`; `null` if `scan` is no longer the current scan |
 | `du_files` | `path, limit` | `{ total, items: [{ name, size, alloc, mtime, online? }] }` largest first; `online` = full size of a file that is only in the cloud (`size` = what it takes on this PC) |
+| `du_biggest` | `scan` | `{ files: [{ path, name, dir, size, alloc, mtime, locked? }], over? }`: at most 200 files that take the most space on disk in what was scanned so far, ranked by `alloc` (online-only and sparse files count for what they really take); `dir` = node of the folder; `locked: true` = kept by Windows or in a place the app never deletes from (pagefile.sys, hiberfil.sys, `C:\Windows`…), so the page offers no delete; `null` if `scan` is no longer the current scan. A deleted file, or files in a deleted or re-measured folder, leave the list by themselves. `over` = the list is shorter because only files taking more than this many bytes are known (a folder read from the MFT, or many deletions) |
 | `du_cancel` | – | stops the scan (what was measured stays usable) or, when the scan is over, the re-measure that is running |
 | `du_close` | – | stops and frees the tree, and drops a `du_start` that is still opening its root |
 | `du_delete` | `paths[], permanent` | `{ done, error?, inexact: string[] }`. `done` = nothing was aborted. `error` = Windows' message (the deletion may be partial), or the translated `du.err.cancelled` when the operation was cancelled / skipped (a Windows dialog answered No / Skip / Cancel, e.g. "too big for the Recycle Bin, delete permanently?", or a silent abort) and a path is still there. `inexact` = paths whose numbers in the tree may still be off (see "Tree sync" below). Refuses every path `du::delete_blocked` blocks (see "Delete guard" below). Each path is logged. Items sent to the Recycle Bin still take space, so the drive's `$Recycle.Bin` is re-measured in the background (see "Background refresh") |
@@ -492,7 +494,7 @@ The review popup checks each path with `du_lookup`, offers "Xoá vĩnh viễn" (
 | `ports_list` | `udp` | `{ uses: [PortUse], took_ms, pending }`. Listening TCP ports (+ bound UDP if `udp`), one row per (proto, port, pid), sorted by port. ~2 ms (IP Helper `GetExtendedTcpTable`/`GetExtendedUdpTable`, LISTENER + CONNECTIONS tables). `pending` = some PIDs have no CPU figure yet (the monitor was just woken; ask again in ~0.4 s) |
 | `port_probe` | `port` | `"free" \| "reserved" \| "held"`. For a port nobody listens on: binds a TCP socket on 127.0.0.1 once (no listen, no SO_REUSEADDR) and closes it. `reserved` = access denied (a range kept by Windows for Hyper-V / WSL / Docker), `held` = bound by a program that isn't listening. Any other result counts as free. The page asks 350 ms after typing stops |
 | `open_port` | `port` | opens `http://localhost:<port>` in the default browser via explorer.exe (not elevated); the URL is built from the number only |
-| `open_tool` | `name: services\|tasks\|startup_folder` | opens `<System32>\mmc.exe "<System32>\services.msc"` / `taskschd.msc`, or the user's Startup folder (`FOLDERID_Startup`) through `<Windows>\explorer.exe`; never ShellExecute (the elevated app must not run the account's own `.msc` / folder association from `HKCU\Software\Classes`); other names are rejected |
+| `open_tool` | `name: services\|tasks\|startup_folder\|storage` | `storage` = the Storage page of Windows Settings (`ms-settings:storagesense`, link on the Cleanup page), opened by the user's own Explorer when the app is elevated. The others: opens `<System32>\mmc.exe "<System32>\services.msc"` / `taskschd.msc`, or the user's Startup folder (`FOLDERID_Startup`) through `<Windows>\explorer.exe`; never ShellExecute (the elevated app must not run the account's own `.msc` / folder association from `HKCU\Software\Classes`); other names are rejected |
 
 `PortUse`: `{ proto: "tcp"|"udp", port, addrs: ["0.0.0.0", "::"], pid, conns (established TCP), reach: "local"|"network"|"all", name, exe, start_ms (0 = unknown), block: ""|"system"|"critical"|"svchost"|"own"|"gone"|"unknown" (why it can't be ended), holders?, cpu, mem (bytes) }`.
 `gone` = Windows still lists the port under a program that has exited: a child process inherited it. `holders: [{ pid, name, start_ms, block }]` are its children that still run; the page shows their names and ends them only after the user confirms.

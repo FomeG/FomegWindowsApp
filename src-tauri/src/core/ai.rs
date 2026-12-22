@@ -67,7 +67,7 @@ dịch vụ, cổng, ổ đĩa, dọn dẹp, phần cứng, hiệu năng, biến
 ảnh / danh sách; có thể gọi nhiều công cụ trong một lượt. Ví dụ: tổng RAM của một ứng dụng kèm các tiến trình con \
 (WebView2, trình duyệt) → process_tree; một tiến trình là gì, có an toàn không → process_report; trong một thư mục \
 có gì, cái gì chiếm chỗ (vd. một mục của trang Dọn dẹp) → scan_folder rồi folder_files, TỰ quét chứ không bảo người dùng \
-quét ở trang Ổ cứng. Gợi ý gỡ ứng dụng / tắt khởi động / dừng dịch vụ thì xét cả \"dùng lần cuối\" / \"chạy lần cuối\" \
+quét ở trang Ổ cứng; tệp nào lớn nhất → largest_files. Gợi ý gỡ ứng dụng / tắt khởi động / dừng dịch vụ thì xét cả \"dùng lần cuối\" / \"chạy lần cuối\" \
 (installed_apps với sort=last_used, startup_items, services) và ngày sửa của thư mục (app_folders, leftovers): lâu không \
 dùng + nặng = đáng gỡ; nhưng đó chỉ là dấu hiệu (chương trình chạy nền tự động cũng được tính), nói rõ khi dữ liệu \
 \"không rõ\". Không công cụ nào thay đổi \

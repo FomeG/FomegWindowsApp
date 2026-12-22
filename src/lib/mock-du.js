@@ -244,6 +244,23 @@ export function createDuMock(emit) {
       if (gone?.size) items.splice(0, items.length, ...items.filter((x) => !gone.has(x.name.toLowerCase())));
       return { total: items.length, items: items.slice(0, limit) };
     },
+    async du_biggest({ scan }) {
+      await sleep(20);
+      if (!cur || cur.id !== scan) return null;
+      const s = cur;
+      const base = pathOf(s, s.nodes[0]).replace(/\\$/, '');
+      const root = s.nodes[0];
+      const list = /^c:$/i.test(base)
+        ? [['hiberfil.sys', 6.3, 1], ['pagefile.sys', 7.9, 1], ['swapfile.sys', 0.25, 1], ['swsetup\\recovery.wim', 4.8], ['LDPlayer\\data.vmdk', 38.2], ['Users\\An\\Videos\\Quay màn hình 2026-11-02.mp4', 22.4], ['Users\\An\\AppData\\Local\\Docker\\wsl\\disk\\docker_data.vhdx', 61.7], ['Users\\An\\Downloads\\Win11_24H2_Vietnamese_x64.iso', 5.4], ['Windows\\Installer\\1a2b3c.msp', 0.9, 1], ['Users\\An\\Pictures\\Ảnh gia đình.zip', 3.1]]
+        : [['assets.pak', 31.5], ['base.pak', 12.2], ['movie.mp4', 4.1]];
+      const seen = Math.ceil(list.length * frac(s));
+      const more = Array.from({ length: 60 }, (_, i) => [`tmp\\layer-${i}.bin`, 0.8 - i * 0.012]);
+      const files = [...list.slice(0, seen), ...(frac(s) >= 1 ? more : [])]
+        .map(([rel, gb, locked], i) => ({ path: `${base}\\${rel}`, name: rel.split('\\').pop(), dir: root.id, size: Math.round(gb * GB * (i === 4 ? 1.6 : 1)), alloc: Math.round(gb * GB), mtime: Date.now() - (hash(rel) % 500) * 86400000, ...(locked ? { locked: true } : {}) }))
+        .filter((f) => !deleted.includes(f.path))
+        .sort((a, b) => b.alloc - a.alloc);
+      return { files, ...(frac(s) >= 1 && files.length < 200 ? { over: 64 * MB } : {}) };
+    },
     async du_cancel() {
       stops++;
       if (!cur || progress(cur).done) return;

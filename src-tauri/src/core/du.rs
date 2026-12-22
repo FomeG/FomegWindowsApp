@@ -161,6 +161,12 @@ impl Entry<'_> {
     fn counted(&self) -> u64 {
         counted(self.size, self.alloc, self.attrs, self.tag)
     }
+    /// Ghi tệp này (nằm trong thư mục `dir`) vào danh sách tệp lớn nhất nếu đủ lớn.
+    fn note_big(&self, dir: u32, big: &mut Big) {
+        if big.wants(self.alloc) {
+            big.push(BigFile { dir, name: String::from_utf16_lossy(self.name).into(), size: self.counted(), alloc: self.alloc, mtime: secs(self.mtime), links: Vec::new() });
+        }
+    }
     /// Cờ của nút cho thư mục này. Junction do bộ cài Windows tạo được liệt kê với thẻ 0: vẫn là liên kết.
     fn dir_flags(&self) -> u8 {
         let cloud = is_cloud(self.tag);
@@ -287,8 +293,78 @@ struct Dir {
     flags: u8,
 }
 
+// Tệp lớn nhất: không giữ tên mọi tệp, chỉ giữ số mục cố định nên bộ nhớ không tăng theo số tệp trên ổ. Xếp theo chỗ chiếm thật
+// trên đĩa: tệp chỉ có trên mạng, tệp thưa (sparse) có thể ghi kích thước rất lớn mà gần như không chiếm chỗ.
+
+/// Số tệp mỗi lần quét giữ lại: nhiều hơn số đưa ra giao diện (`BIG_SHOW`) để xoá bớt rồi vẫn còn đủ mà hiện.
+const BIG_KEEP: usize = 500;
+pub const BIG_SHOW: usize = 200;
+
+#[derive(Clone)]
+struct BigFile {
+    /// nút của thư mục chứa tệp (trong lúc đọc MFT: số bản ghi của thư mục đó)
+    dir: u32,
+    name: Box<str>,
+    size: u64,
+    alloc: u64,
+    /// giây Unix
+    mtime: u32,
+    /// (chỉ trong lúc đọc MFT) các tên khác của tệp: bản ghi thư mục cha, tên
+    links: Vec<(u32, Box<str>)>,
+}
+
+/// Mọi tệp chiếm hơn `cut` byte đều có trong `v`. Nhờ vậy phần đầu danh sách luôn đúng: xoá bớt tệp thì danh sách ngắn đi, không bao
+/// giờ thiếu một tệp lớn hơn những tệp đang hiện.
+struct Big {
+    v: Vec<BigFile>,
+    cut: u64,
+    keep: usize,
+}
+
+impl Default for Big {
+    fn default() -> Self {
+        Big::new(BIG_KEEP, 0)
+    }
+}
+
+impl Big {
+    fn new(keep: usize, cut: u64) -> Self {
+        Big { v: Vec::new(), cut, keep }
+    }
+    fn wants(&self, alloc: u64) -> bool {
+        alloc > self.cut
+    }
+    fn push(&mut self, f: BigFile) {
+        if self.wants(f.alloc) {
+            self.v.push(f);
+            self.shrink();
+        }
+    }
+    /// Gộp danh sách của một phần khác trong cùng lần quét.
+    fn merge(&mut self, o: Big) {
+        if o.v.is_empty() && o.cut <= self.cut {
+            return;
+        }
+        self.v.extend(o.v);
+        if o.cut > self.cut {
+            self.cut = o.cut;
+            self.v.retain(|f| f.alloc >= o.cut);
+        }
+        self.shrink();
+    }
+    /// Chỉ cắt khi đã dư gấp đôi, nên mỗi lần thêm vẫn rẻ.
+    fn shrink(&mut self) {
+        if self.v.len() >= self.keep * 2 {
+            let (_, out, _) = self.v.select_nth_unstable_by_key(self.keep, |f| std::cmp::Reverse(f.alloc));
+            self.cut = self.cut.max(out.alloc);
+            self.v.truncate(self.keep);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Tree {
+    big: Big,
     chunks: Vec<Vec<Dir>>,
     names: Vec<Vec<u8>>,
     len: u32,
@@ -456,6 +532,20 @@ impl Tree {
         }
         s
     }
+    fn within(&self, mut id: u32, root: u32) -> bool {
+        while id != NONE && id != root {
+            id = self.get(id).parent;
+        }
+        id == root
+    }
+    /// Thay các tệp lớn của nhánh `root` (chỉ tệp nằm ngay trong nó khi `direct`) bằng danh sách vừa đọc lại từ đĩa.
+    fn renew_big(&mut self, root: u32, direct: bool, mut fresh: Big) {
+        let (old, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.big.v).into_iter().partition(|f| if direct { f.dir == root } else { self.within(f.dir, root) });
+        self.big.v = rest;
+        // liệt kê thì thấy cả tên khác của những tệp đã tính ở thư mục khác: ở các thư mục đó chỉ giữ những tệp vốn đã có trong danh sách
+        fresh.v.retain(|f| !self.shared.contains_key(&f.dir) || old.iter().any(|o| o.dir == f.dir && o.name == f.name));
+        self.big.merge(fresh);
+    }
     /// Tên của `id` và các thư mục cha khớp `comps` (tính từ cuối đường dẫn lên, không phân biệt hoa thường ASCII).
     fn ends_with(&self, mut id: u32, comps: &[&str]) -> bool {
         for c in comps {
@@ -588,6 +678,8 @@ pub struct Scan {
     /// đọc MFT: số khối phải đọc / đã đọc (0 = không đọc MFT) -> thanh tiến độ thật của trang Ổ cứng
     mft_total: AtomicU64,
     mft_done: AtomicU64,
+    /// bản sao của `Tree.big.cut` cho các luồng liệt kê: bỏ qua tệp nhỏ mà không cần khoá cây
+    big_cut: AtomicU64,
 }
 
 /// Phần đã đọc của lần quét bằng MFT: None khi không đọc MFT (`total` = 0) hoặc đã xong.
@@ -675,6 +767,29 @@ pub struct FileOut {
     /// tệp chỉ có trên mạng: kích thước đầy đủ (`size` = phần đang chiếm trên máy)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub online: Option<u64>,
+}
+
+/// Một dòng của danh sách tệp lớn nhất.
+#[derive(Serialize)]
+pub struct BigOut {
+    pub path: String,
+    pub name: String,
+    /// nút của thư mục chứa tệp
+    pub dir: u32,
+    pub size: u64,
+    pub alloc: u64,
+    pub mtime: i64,
+    /// tệp của Windows (pagefile.sys, hiberfil.sys…) hoặc nằm ở nơi app không xoá: giao diện không cho xoá
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+}
+
+#[derive(Serialize)]
+pub struct BiggestOut {
+    pub files: Vec<BigOut>,
+    /// > 0: danh sách ngắn hơn số được hỏi vì chỉ biết những tệp chiếm hơn bấy nhiêu byte; còn tệp nhỏ hơn không kể
+    #[serde(skip_serializing_if = "is_zero")]
+    pub over: u64,
 }
 
 #[derive(Serialize)]
@@ -855,6 +970,7 @@ impl Scan {
             mft,
             mft_total: AtomicU64::new(0),
             mft_done: AtomicU64::new(0),
+            big_cut: AtomicU64::new(0),
         }
     }
 
@@ -964,6 +1080,8 @@ impl Scan {
         path.push(0);
         subs.clear();
         names.clear();
+        let id = job.id;
+        let mut big = Big::new(BIG_KEEP, self.big_cut.load(Ordering::Relaxed));
         let (mut nf, mut sz, mut al) = (0u32, 0u64, 0u64);
         let res = list_dir(&path, buf, |e| {
             if e.attrs & ATTR_DIRECTORY != 0 {
@@ -973,6 +1091,7 @@ impl Scan {
                 nf += 1;
                 sz += e.counted();
                 al += e.alloc;
+                e.note_big(id, &mut big);
             }
         });
         path.pop();
@@ -985,11 +1104,12 @@ impl Scan {
         self.bytes.fetch_add(sz, Ordering::Relaxed);
         self.dirs.fetch_add(1, Ordering::Relaxed);
 
-        let id = job.id;
         let mut t = lock(&self.tree);
         if t.detached(id) {
             return; // thư mục đã bị xoá khỏi cây trong lúc quét: bỏ kết quả
         }
+        t.big.merge(big);
+        self.big_cut.store(t.big.cut, Ordering::Relaxed);
         if res.is_err() {
             t.get_mut(id).flags |= F_DENIED;
         }
@@ -1127,6 +1247,23 @@ impl Scan {
         })
     }
 
+    /// Tối đa `limit` tệp chiếm nhiều chỗ nhất trên đĩa trong phần đã quét, lớn nhất trước.
+    pub fn biggest(&self, limit: usize) -> BiggestOut {
+        let t = lock(&self.tree);
+        let mut v: Vec<&BigFile> = t.big.v.iter().collect();
+        v.sort_unstable_by(|a, b| b.alloc.cmp(&a.alloc).then_with(|| a.name.cmp(&b.name)).then(a.dir.cmp(&b.dir)));
+        v.truncate(limit);
+        let files: Vec<BigOut> = v
+            .into_iter()
+            .map(|f| {
+                let dir = t.path(f.dir);
+                let path = format!("{}\\{}", dir.trim_end_matches('\\'), f.name);
+                BigOut { locked: blocked_path(&path.to_lowercase()), path, name: f.name.to_string(), dir: f.dir, size: f.size, alloc: f.alloc, mtime: i64::from(f.mtime) * 1000 }
+            })
+            .collect();
+        BiggestOut { over: if files.len() < limit { t.big.cut } else { 0 }, files }
+    }
+
     pub fn path_of(&self, id: u32) -> Option<String> {
         let t = lock(&self.tree);
         t.valid(id).then(|| t.path(id))
@@ -1154,6 +1291,7 @@ impl Scan {
             return;
         }
         let d = *t.get(id);
+        t.renew_big(id, false, Big::default());
         t.unlink(id);
         t.get_mut(id).flags |= F_REMOVED;
         t.bubble(d.parent, d.size, d.alloc, d.files, d.dirs + 1, true);
@@ -1183,7 +1321,7 @@ impl Scan {
     ///
     /// `Busy` = thư mục này chưa được lần quét đang chạy liệt kê tệp -> không làm gì (lần quét sẽ đếm đúng trạng thái hiện tại).
     pub fn resync_files(&self, id: u32) -> SyncResult {
-        let path = {
+        let (path, cut) = {
             let t = lock(&self.tree);
             if !t.valid(id) {
                 return SyncResult::Gone;
@@ -1196,18 +1334,20 @@ impl Scan {
             if d.flags & (F_CLOSED | F_DENIED) != 0 {
                 return SyncResult::Stale;
             }
-            t.path(id)
+            (t.path(id), t.big.cut)
         };
         let mut p = long_path(&path);
         p.push(0);
         let _cloud = Placeholders::show();
         let mut buf = vec![0u64; BUF_U64];
+        let mut big = Big::new(BIG_KEEP, cut);
         let (mut nf, mut sz, mut al) = (0u32, 0u64, 0u64);
         let res = list_dir(&p, &mut buf, |e| {
             if e.attrs & ATTR_DIRECTORY == 0 {
                 nf += 1;
                 sz += e.counted();
                 al += e.alloc;
+                e.note_big(id, &mut big);
             }
         });
         if res.is_err() {
@@ -1224,6 +1364,7 @@ impl Scan {
         let own = t.own(id);
         let (ds, da, df) = (sz as i64 - own.size as i64, al as i64 - own.alloc as i64, i64::from(nf) - i64::from(own.files));
         t.bubble_delta(id, ds, da, df, 0);
+        t.renew_big(id, true, big);
         drop(t);
         self.count(ds, df, 0);
         SyncResult::Updated
@@ -1292,9 +1433,14 @@ impl Scan {
             check.extend(matched);
         }
         let mut fix = Vec::new();
+        // thư mục có tệp lớn ở cây phụ -> nút tương ứng ở cây chính
+        let mut homes: std::collections::HashMap<u32, u32> = st.big.v.iter().map(|f| (f.dir, NONE)).collect();
         let mut stack = vec![(id, 0u32)];
         while let Some((m, sn)) = stack.pop() {
             let sd = *st.get(sn);
+            if let Some(h) = homes.get_mut(&sn) {
+                *h = m;
+            }
             if let Some(x) = t.shared.get(&m) {
                 let own = st.own(sn);
                 fix.push((m, Shared { files: x.files.min(own.files), size: x.size.min(own.size), alloc: x.alloc.min(own.alloc) }));
@@ -1346,6 +1492,9 @@ impl Scan {
         if old.left > 0 {
             t.finish(old.parent); // lần quét đã dừng: nhánh này giờ mới xong
         }
+        let mut big = Big::new(BIG_KEEP, st.big.cut.max(t.big.cut));
+        big.v = st.big.v.iter().filter(|f| f.alloc >= big.cut).filter_map(|f| Some(BigFile { dir: *homes.get(&f.dir).filter(|&&h| h != NONE)?, ..f.clone() })).collect();
+        t.renew_big(id, false, big);
         let new = *t.get(id);
         // phần chênh của cả nhánh lên các thư mục cha (số của chính `id` đã đặt tuyệt đối ở trên)
         let (ds, da) = (new.size as i64 - old.size as i64, new.alloc as i64 - old.alloc as i64);
@@ -1408,6 +1557,18 @@ impl Scan {
                 let cloud = if d.flags & F_CLOUD != 0 { " [đồng bộ đám mây: xoá ở đây là xoá cả trên mạng]" } else { "" };
                 let _ = writeln!(s, "{} {} ({} tệp){cloud}", sz(size), t.path(id), num(u64::from(d.files)));
                 heap.extend(t.kids(id).map(|c| (t.get(c).size, c)).filter(|x| x.0 >= min));
+            }
+
+            // đang hỏi về một thư mục thì nhường chỗ cho phần của thư mục đó (cả khối bị cắt ở SUMMARY_MAX)
+            let mut top: Vec<&BigFile> = t.big.v.iter().filter(|f| focus.is_none() && f.alloc >= min.max(JUNK_MIN)).collect();
+            top.sort_unstable_by_key(|f| std::cmp::Reverse(f.alloc));
+            if !top.is_empty() {
+                s.push_str("Tệp lớn nhất (chiếm trên đĩa):\n");
+                for f in top.iter().take(8) {
+                    let path = format!("{}\\{}", t.path(f.dir).trim_end_matches('\\'), f.name);
+                    let own = if blocked_path(&path.to_lowercase()) { " [Windows giữ: không xoá]" } else { "" };
+                    let _ = writeln!(s, "{} {path} (sửa {}){own}", sz(f.alloc), ym(f.mtime));
+                }
             }
 
             // nghi là rác / cache theo tên đường dẫn
@@ -1712,6 +1873,12 @@ impl Scan {
     pub fn after_delete(&self, path: &str, before: &EntryInfo) -> Option<SyncResult> {
         // tệp còn tên khác: xoá một tên không giải phóng gì, và cây đọc từ MFT chỉ tính tệp đó một lần
         if !before.is_dir && before.links > 1 && lock(&self.tree).mft {
+            if super::shell::gone(path) {
+                let mut t = lock(&self.tree);
+                let dir = parent_path(path).and_then(|p| t.find(&self.root, &p));
+                let name = path.rsplit('\\').next().unwrap_or_default();
+                t.big.v.retain(|f| Some(f.dir) != dir || !f.name.eq_ignore_ascii_case(name));
+            }
             return None;
         }
         self.sync_path_as(path, before.is_dir, SYNC_BUDGET)
@@ -2005,11 +2172,13 @@ fn real_name(p: &str) -> Option<String> {
 
 fn blocked_spelling(p: &str) -> bool {
     let l = p.trim_end_matches('\\').to_lowercase();
+    blocked_path(&l) || cloud_roots().contains(&l)
+}
+
+/// Phần chỉ so chuỗi của `blocked_spelling` (chữ thường, không `\` cuối): đủ rẻ để đánh dấu từng dòng của một danh sách.
+fn blocked_path(l: &str) -> bool {
     if l.len() <= 2 {
         return true; // gốc ổ
-    }
-    if cloud_roots().contains(&l) {
-        return true;
     }
     let env = |k: &str| std::env::var(k).unwrap_or_default().trim_end_matches('\\').to_lowercase();
     let within = |dir: &str| l == dir || l.strip_prefix(dir).is_some_and(|r| r.starts_with('\\'));
@@ -2166,8 +2335,76 @@ mod tests {
         }
         let mut v = Vec::new();
         walk(s, 0, &mut v);
+        // danh sách tệp lớn nhất cũng phải đúng như quét lại từ đầu
+        v.extend(s.biggest(100).files.into_iter().map(|f| (format!("tệp {}", f.path), f.size, f.alloc, 0, 0)));
         v.sort();
         v
+    }
+
+    fn big(dir: u32, name: &str, alloc: u64) -> BigFile {
+        BigFile { dir, name: name.into(), size: alloc, alloc, mtime: 0, links: Vec::new() }
+    }
+
+    /// Giữ số mục cố định mà vẫn đúng: thiếu tệp nào thì tệp đó không lớn hơn tệp nào đang có, kể cả khi nhiều tệp bằng nhau.
+    #[test]
+    fn the_largest_files_stay_right_with_a_fixed_size() {
+        let names = |b: &Big| {
+            let mut v: Vec<_> = b.v.iter().map(|f| f.alloc).collect();
+            v.sort_unstable_by_key(|a| std::cmp::Reverse(*a));
+            v
+        };
+        let mut seed = 7u64;
+        let all: Vec<u64> = (0..1000).map(|_| { seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1); seed >> 54 }).collect();
+        let mut sorted = all.clone();
+        sorted.sort_unstable_by_key(|a| std::cmp::Reverse(*a));
+        // chia cho ba luồng rồi gộp
+        let mut total = Big::new(20, 0);
+        for part in all.chunks(400) {
+            let mut b = Big::new(20, 0);
+            part.iter().for_each(|&a| b.push(big(0, "x", a)));
+            assert!(b.v.len() < 40);
+            total.merge(b);
+        }
+        assert!(total.v.len() >= 20 && total.v.len() < 40);
+        assert_eq!(names(&total), sorted[..total.v.len()]);
+        let mut same = Big::new(20, 0);
+        (0..500).for_each(|_| same.push(big(0, "x", 9)));
+        assert!(same.v.len() >= 20 && !same.wants(9) && same.wants(10));
+        // tệp 0 byte trên đĩa (chỉ có trên mạng, nằm gọn trong bản ghi) không bao giờ vào
+        let mut none = Big::default();
+        none.push(big(0, "x", 0));
+        assert!(none.v.is_empty());
+    }
+
+    #[test]
+    fn largest_files_rank_by_space_on_disk_and_lock_what_windows_owns() {
+        let s = Scan::idle(1, r"C:\".into(), Mft::No, Vec::new());
+        {
+            let mut t = lock(&s.tree);
+            let games = t.add(0, "Games", 0, 0);
+            let win = t.add(0, "Windows", 0, 0);
+            t.big.v = vec![big(games, "a.pak", 50), big(0, "pagefile.sys", 70), big(win, "x.dll", 60), big(games, "b.pak", 80)];
+            t.big.v[0].size = 9000; // tệp thưa: ghi lớn mà chiếm ít
+        }
+        let v = s.biggest(3);
+        assert_eq!(v.over, 0);
+        let got: Vec<_> = v.files.iter().map(|f| (f.path.as_str(), f.locked)).collect();
+        assert_eq!(got, [(r"C:\Games\b.pak", false), (r"C:\pagefile.sys", true), (r"C:\Windows\x.dll", true)]);
+        // tệp nhiều tên mà một tên bị xoá: thư mục có tệp dùng chung thì lần đọc lại không thêm tên lạ
+        let mut t = lock(&s.tree);
+        let games = t.find(r"C:\", r"C:\Games").unwrap();
+        t.shared.insert(games, Shared::default());
+        let again = |names: &[&str]| Big { v: names.iter().map(|n| big(games, n, 90)).collect(), ..Big::default() };
+        t.renew_big(games, true, again(&["b.pak", "same-file-other-name.pak"]));
+        assert_eq!(t.big.v.iter().filter(|f| f.dir == games).map(|f| &*f.name).collect::<Vec<_>>(), ["b.pak"]);
+        t.shared.clear();
+        t.renew_big(games, true, again(&["b.pak", "new.pak"]));
+        assert_eq!(t.big.v.iter().filter(|f| f.dir == games).count(), 2);
+        drop(t);
+        s.forget(games);
+        lock(&s.tree).big.cut = 40;
+        let v = s.biggest(9);
+        assert_eq!((v.files.len(), v.over), (2, 40), "thiếu thì nói chỉ biết tệp lớn hơn bao nhiêu");
     }
 
     fn fresh(root: &std::path::Path) -> Arc<Scan> {
@@ -2292,6 +2529,7 @@ mod tests {
         let a = {
             let mut t = lock(&s.tree);
             t.bubble(0, 100, alloc, 1, 1, false);
+            t.big.push(BigFile { size: 100, ..big(0, "top.bin", alloc) });
             t.get_mut(0).flags |= F_LISTED;
             let a = t.add(0, "a", 0, 0);
             t.get_mut(0).left += 1;
@@ -2394,6 +2632,11 @@ mod tests {
             std::fs::write(base.join(p), vec![1u8; n]).unwrap();
         }
         std::fs::hard_link(base.join("ngoai.bin"), root.join("B/ten-khac.bin")).unwrap();
+        // đủ lớn để vào danh sách tệp lớn nhất dù đọc bảng tệp của cả ổ: một ở trong, một có tên đầu tiên ở ngoài
+        for (p, n) in [("gốc/A/lon.vhdx", 96 << 20), ("ngoai-lon.bin", 80 << 20)] {
+            std::fs::File::create(base.join(p)).unwrap().set_len(n).unwrap();
+        }
+        std::fs::hard_link(base.join("ngoai-lon.bin"), root.join("B/ten-khac-lon.bin")).unwrap();
         let link = base.join("lối tắt");
         let made = std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/j"]).arg(&link).arg(&root).output().unwrap();
         assert!(made.status.success(), "{made:?}");
@@ -2407,9 +2650,16 @@ mod tests {
         let listed = fresh(&root);
         assert!(lock(&fast.tree).mft && lock(&linked.tree).mft, "phải đọc được MFT khi có quyền Admin (ghi đệm: {vol:?})");
         eprintln!("{} ms, liệt kê {} ms", fast.progress().elapsed_ms, listed.progress().elapsed_ms);
-        assert_eq!(snapshot(&fast), snapshot(&listed));
-        assert_eq!((fast.progress().files, fast.progress().bytes), (4, 159_000));
-        assert_eq!((linked.progress().files, linked.progress().bytes), (4, 159_000));
+        // danh sách tệp lớn chỉ biết từ ngưỡng của cả ổ trở lên
+        let over = fast.biggest(usize::MAX).over;
+        assert!(over < 80 << 20, "{over}");
+        let known = |s: &Scan| snapshot(s).into_iter().filter(|x| !x.0.starts_with("tệp ") || x.2 > over).collect::<Vec<_>>();
+        assert_eq!(known(&fast), known(&listed));
+        let top: Vec<_> = fast.biggest(2).files.into_iter().map(|f| f.name).collect();
+        assert_eq!(top, ["lon.vhdx", "ten-khac-lon.bin"]);
+        let total = 159_000 + (176 << 20);
+        assert_eq!((fast.progress().files, fast.progress().bytes), (6, total));
+        assert_eq!((linked.progress().files, linked.progress().bytes), (6, total));
         std::fs::remove_dir(&link).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
     }

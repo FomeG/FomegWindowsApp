@@ -144,6 +144,7 @@ export default {
   'ai.tool.disk_usage': 'folder sizes',
   'ai.tool.folder_files': 'files in folder',
   'ai.tool.scan_folder': 'folder scan',
+  'ai.tool.largest_files': 'largest files',
   'ai.tool.cleanup_report': 'cleanup results',
   'ai.tool.app_info': 'app info',
   'ai.tool.installed_apps': 'installed apps',

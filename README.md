@@ -136,6 +136,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
   - App đọc thẳng bảng tệp (MFT), có thanh tiến độ.
   - Tệp có nhiều tên (hard link) chỉ tính một lần, nên tổng khớp với dung lượng đã dùng của ổ.
 - Ổ không phải NTFS, hoặc khi chỉ quét một thư mục, thì app liệt kê từng thư mục bằng nhiều luồng.
+- Thẻ **Tệp lớn nhất** kể 200 tệp chiếm nhiều chỗ nhất trên đĩa, ở bất kỳ thư mục nào trong phần đã quét. Tệp của Windows (pagefile.sys, hiberfil.sys…) có nhãn riêng và không xoá được.
 - Chuột phải mở menu của app: mở trong Explorer, **Quét thư mục này**, **Hỏi trợ lý AI về thư mục này**, sao chép đường dẫn, xoá, thuộc tính. Muốn dùng menu đầy đủ của Windows thì mở mục đó trong Explorer.
 - Phím Delete xoá vào Thùng rác, Shift+Delete xoá vĩnh viễn. Cả hai đều hỏi lại trước khi xoá.
 - Xoá xong, dung lượng và dung lượng trống cập nhật ngay, không cần quét lại.
@@ -157,6 +158,7 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
   - Tệp đang được dùng tự được bỏ qua.
   - Thư mục log chỉ được dọn khi bên trong toàn là tệp log.
   - Thư mục gốc được giữ, app chỉ xoá nội dung bên trong.
+- Bản Windows cũ và tệp cập nhật lớn thì dọn trong Windows: bấm **Mở trang Lưu trữ** để tới đúng trang đó của Cài đặt Windows.
 - **Dọn = xoá vĩnh viễn** (không qua Thùng rác) và luôn hỏi xác nhận trước. Trong lúc dọn, một dòng tiến độ hiện số tệp, dung lượng đã giải phóng và thời gian còn lại.
 
 <!-- ảnh: screenshots/don-dep.png – trang Dọn dẹp tab Ứng dụng, ngăn chi tiết với cây Cache / Log / Báo cáo lỗi -->
@@ -208,7 +210,7 @@ Mở trợ lý bằng **Ctrl+J** ở bất kỳ trang nào. Bạn cũng có th�
   - **Tùy chỉnh (OpenAI-compatible)**: mọi dịch vụ tương thích OpenAI (LM Studio, Ollama, OpenRouter, proxy…). Cần nhập Base URL, API key không bắt buộc.
 
   Bấm **Tải danh sách model** để chọn model, và **Kiểm tra kết nối** để thử khoá / địa chỉ.
-- **Tự tra cứu máy.** Trợ lý có 21 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng (tới 6 giờ), khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
+- **Tự tra cứu máy.** Trợ lý có 22 công cụ chỉ đọc. Ví dụ: tiến trình, lịch sử hiệu năng (tới 6 giờ), khởi động, dịch vụ, cổng, ổ đĩa, quét một thư mục, ứng dụng đã cài, phần còn sót, kết quả dọn dẹp, biến môi trường, cấu hình máy. Phía trên câu trả lời hiện từng bước "Đang xem / Đã xem …". Tắt được bằng tuỳ chọn "Cho trợ lý tự tra cứu máy".
 - **Gửi kèm tình trạng máy** là tuỳ chọn (mặc định tắt): nếu bật, mỗi câu hỏi gửi kèm CPU, RAM, GPU, ổ đĩa, các tiến trình nặng, số mục khởi động và dịch vụ. Khi trợ lý không được tự tra cứu máy thì kèm cả tên các mục khởi động đang bật.
 - **Gửi dòng lệnh** (mặc định bật): dòng lệnh của tiến trình, mục khởi động và dịch vụ được gửi sau khi che bí mật. Tắt thì trợ lý và máy chủ MCP chỉ gửi đường dẫn tệp chạy.
 - Trợ lý trả lời bằng ngôn ngữ giao diện đang chọn.
@@ -239,7 +241,7 @@ Bấm nút trên thẻ sẽ mở một popup. App kiểm tra lại từng mục 
 
 ## Dùng với agent ngoài (MCP)
 
-App kèm sẵn `fomeg-windows-app-mcp.exe`, một máy chủ MCP **chỉ đọc**. Nó dùng cùng bộ 21 công cụ với trợ lý trong app, nên các agent AI bên ngoài xem được máy này nhưng không thay đổi được gì.
+App kèm sẵn `fomeg-windows-app-mcp.exe`, một máy chủ MCP **chỉ đọc**. Nó dùng cùng bộ 22 công cụ với trợ lý trong app, nên các agent AI bên ngoài xem được máy này nhưng không thay đổi được gì.
 
 - Máy chủ giao tiếp qua stdio, không mở cổng mạng và không hỏi UAC. Ứng dụng AI tự chạy nó khi cần.
 - Mỗi lần mở, app giải nén (hoặc cập nhật) tệp này vào `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe`.
@@ -252,7 +254,7 @@ Ví dụ với Claude Code (PowerShell):
 claude mcp add --scope user fomeg-windows-app -- "$env:LOCALAPPDATA\fomeg-windows-app\fomeg-windows-app-mcp.exe"
 ```
 
-Danh sách công cụ: `system_overview`, `hardware`, `metrics_history`, `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`, `service_details`, `recent_changes`, `ports`, `drives`, `disk_usage`, `scan_folder`, `folder_files`, `cleanup_report`, `installed_apps`, `app_folders`, `leftovers`, `environment_variables`, `app_info`.
+Danh sách công cụ: `system_overview`, `hardware`, `metrics_history`, `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`, `service_details`, `recent_changes`, `ports`, `drives`, `disk_usage`, `largest_files`, `scan_folder`, `folder_files`, `cleanup_report`, `installed_apps`, `app_folders`, `leftovers`, `environment_variables`, `app_info`.
 
 <!-- ảnh: screenshots/cai-dat-mcp.png – Cài đặt → Agent (MCP), đã chọn Claude Code, thấy các bước và lệnh -->
 

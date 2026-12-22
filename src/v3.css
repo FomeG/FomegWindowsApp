@@ -443,6 +443,7 @@ select.inp { flex: none; width: 100%; }
 .du-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 18px; }
 .du-status .glyph { color: var(--green); }
 .du-table { flex: 1; min-height: 0; }
+.du-big { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .du-head { position: sticky; top: 0; z-index: 2; display: grid; height: 34px; min-width: 900px; background: var(--panel-2); border-bottom: 1px solid var(--border); }
 .du-th { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; }
 .du-th.r { justify-content: flex-end; }

@@ -139,6 +139,7 @@ export default {
   'ai.tool.disk_usage': 'dung lượng thư mục',
   'ai.tool.folder_files': 'tệp trong thư mục',
   'ai.tool.scan_folder': 'quét thư mục',
+  'ai.tool.largest_files': 'tệp lớn nhất',
   'ai.tool.cleanup_report': 'kết quả dọn dẹp',
   'ai.tool.app_info': 'thông tin ứng dụng',
   'ai.tool.installed_apps': 'ứng dụng đã cài',

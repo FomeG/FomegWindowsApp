@@ -26,6 +26,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Xem lại và hoàn tác thay đổi ở Khởi động và Dịch vụ.** Khung tổng quan bên phải có mục Thay đổi gần đây: 100 lần gần nhất bạn bật / tắt hoặc đổi kiểu khởi động, kèm nút Hoàn tác. Đổi nhiều mục một lúc thì hoàn tác được cả nhóm, dịch vụ trở lại đúng kiểu cũ (kể cả Tự động (trễ)). Trợ lý AI cũng xem được danh sách này khi bạn hỏi vừa tắt gì.
 - **Biết mục khởi động nào đã mất tệp chạy.** Ở trang Khởi động và Dịch vụ, mục trỏ tới tệp không còn trên máy có nhãn "Mất tệp", và trang Khởi động có thêm thẻ "Mất tệp" để lọc ra tắt một lượt. Ổ mạng và ổ đang tháo ra không bị tính.
 - **Bỏ ứng dụng chết khỏi danh sách.** Trang Ứng dụng có thẻ "Mất trình gỡ" cho những ứng dụng không gỡ được nữa. Nếu trình gỡ đã bị xoá tay, nút "Bỏ khỏi danh sách" xoá dòng đó khỏi danh sách của Windows, không đụng tệp nào và lưu một bản sao .reg để khôi phục. Nếu là gói như Visual C++ thiếu bản cài lưu sẵn, app chỉ cách tải lại đúng bản đó để gỡ.
+- **Xem ngay các tệp lớn nhất.** Trang Ổ cứng có thêm thẻ "Tệp lớn nhất": 200 tệp chiếm nhiều chỗ nhất trên đĩa trong phần đã quét, dù nằm sâu ở thư mục nào; mở, xoá và chuột phải như trong cây thư mục. Tệp của Windows như pagefile.sys, hiberfil.sys được ghi rõ và không xoá được. Trợ lý AI và máy chủ MCP cũng đọc được danh sách này.
+- **Đường tắt tới trang Lưu trữ của Windows.** Trang Dọn dẹp có nút "Mở trang Lưu trữ" để vào thẳng Cài đặt của Windows, nơi dọn được bản cài đặt Windows trước đây và tệp cập nhật.
 
 ### Thay đổi
 
@@ -163,6 +165,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **RAM khả dụng không còn ghi là "còn trống"** ở Hiệu năng và Tiến trình, vì đó là hai con số khác nhau.
 - **Danh sách bị thiếu mà không nói.** Khi một phần dịch vụ, tác vụ theo lịch hay ứng dụng Microsoft Store không đọc được, trang Khởi động, Dịch vụ và Ứng dụng giờ báo là danh sách đang thiếu.
 - **Nhật ký ghi đủ hơn.** Mỗi mục dọn dẹp có một dòng riêng (xoá được bao nhiêu, mục nào lỗi), và các thao tác thất bại với mục khởi động, dịch vụ, tiến trình, ứng dụng, phần còn sót và biến môi trường cũng được ghi kèm lý do. Trước đây nhiều lỗi chỉ hiện trên màn hình rồi mất.
+- **Bảng không còn thanh cuộn ngang thừa.** Khi mọi cột đã vừa cửa sổ, các bảng vẫn có một thanh cuộn ngang chỉ nhích được vài điểm ảnh.
+- **Trang Ổ cứng không còn hiện bảng trống khi quét lại.** Trước đây đóng kết quả lúc đang cuộn xuống dưới rồi quét tiếp thì cây thư mục có thể trống cho tới khi bạn cuộn.
 
 ### Bảo mật
 

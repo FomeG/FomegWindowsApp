@@ -1274,6 +1274,13 @@ pub async fn du_children(state: St<'_>, scan: u64, ids: Vec<u32>, sort: String, 
     blocking(move || Some(ids.into_iter().filter_map(|id| s.children(id, &sort, desc, limit)).collect())).await
 }
 
+/// Các tệp chiếm nhiều chỗ nhất trong lần quét `scan`, lớn nhất trước. null = lần quét này không còn.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn du_biggest(state: St<'_>, scan: u64) -> Result<Option<du::BiggestOut>, String> {
+    let Some(s) = du_current(&state).filter(|s| s.id == scan) else { return Ok(None) };
+    blocking(move || Some(s.biggest(du::BIG_SHOW))).await
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_files(path: String, limit: usize) -> Result<du::FilesOut, String> {
     blocking(move || du::list_files(&path, limit.clamp(1, 20000))).await?
@@ -1822,11 +1829,11 @@ pub async fn open_port(port: u16) -> Result<(), String> {
     blocking(move || crate::core::ports::open_local(port)).await?
 }
 
-/// Mở công cụ quản trị của Windows (services / tasks / startup_folder). Chỉ nhận tên trong danh sách cho phép; mở bằng
+/// Mở công cụ của Windows (services / tasks / startup_folder / storage). Chỉ nhận tên trong danh sách cho phép; mở bằng
 /// đường dẫn tuyệt đối, không qua ShellExecute (shell::open_tool).
 #[tauri::command]
 pub async fn open_tool(name: String) -> Result<(), String> {
-    if !matches!(name.as_str(), "services" | "tasks" | "startup_folder") {
+    if !matches!(name.as_str(), "services" | "tasks" | "startup_folder" | "storage") {
         return Err(tr!("app.err.bad_tool"));
     }
     blocking(move || shell::open_tool(&name)).await?
@@ -1851,6 +1858,10 @@ impl crate::core::agent_tools::AppData for AppView {
     fn disk_summary(&self, focus: Option<&str>) -> Option<String> {
         let scan = lock(&self.0.du).clone()?;
         Some(scan.ai_summary(focus))
+    }
+
+    fn disk_scan(&self) -> Option<Arc<du::Scan>> {
+        lock(&self.0.du).clone()
     }
 
     fn cleaner(&self) -> Option<&crate::core::cleanup::Cleaner> {

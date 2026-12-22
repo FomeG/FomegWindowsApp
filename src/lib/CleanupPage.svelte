@@ -126,6 +126,9 @@
   async function openPath(p) {
     try { await api.duOpen(p, true); } catch (e) { toasts.error(t('cleanup.toast.open_failed'), [errText(e)]); }
   }
+  async function openWindowsStorage() {
+    try { await api.openTool('storage'); } catch (e) { toasts.error(t('cleanup.windows.failed'), [errText(e)]); }
+  }
   function pick(it) {
     focusId = it.id;
     tick().then(() => table?.reveal(it.id));
@@ -212,6 +215,7 @@
       {#if cleanup.pendingCount}· <span class="spin xs"></span> {t('cleanup.count.pending', { count: cleanup.pendingCount, n: fmtInt(cleanup.pendingCount) })}{/if}
       · {t('cleanup.count.cache_hint')}
       {#if !cleanup.admin}<AdminHint text={t('cleanup.count.admin')} />{/if}
+      · {t('cleanup.windows.text')} <button type="button" class="link-btn small" onclick={openWindowsStorage} title={t('cleanup.windows.tip')}>{t('cleanup.windows.open')}</button>
     </p>
 
     {#snippet cell(it, key)}

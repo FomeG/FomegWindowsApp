@@ -26,6 +26,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Review and undo changes on Startup and Services.** The overview pane on the right has Recent changes: the last 100 times you switched something on or off or changed a start type, each with an Undo button. A bulk change is undone as a group, and services return to their exact earlier type (including Automatic (Delayed)). The AI assistant can read this list when you ask what you turned off.
 - **See which startup entries lost their program.** On the Startup and Services pages, entries that point to a file no longer on this PC are labelled "File missing", and the Startup page has a "File missing" tab so you can turn them off together. Network drives and unplugged drives are not counted.
 - **Remove dead apps from the list.** The Apps page has a "No uninstaller" tab for apps that can no longer be uninstalled. If the uninstaller was deleted by hand, "Remove from list" deletes that line from the Windows app list, touches no files and keeps a .reg copy to restore it. For packages such as Visual C++ whose saved setup file is missing, the app explains how to download that version again to uninstall it.
+- **See the largest files at once.** The Disk page has a new "Largest files" tab: the 200 files that take the most space on disk in what was scanned, however deep they are; open, delete and right-click work as in the folder tree. Files of Windows such as pagefile.sys and hiberfil.sys are marked and cannot be deleted. The AI assistant and the MCP server can read this list too.
+- **Shortcut to the Storage page of Windows.** The Cleanup page has an "Open the Storage page" button that goes straight to Windows Settings, where previous Windows installations and update files can be removed.
 
 ### Changed
 
@@ -163,6 +165,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **English page names match the sidebar.** Startup, Disk and Cleanup had different titles on their pages. Available memory is no longer called "free", and an app without usage records says "No recent use seen" instead of "Not used recently".
 - **Lists that were incomplete without saying so.** When some services, scheduled tasks or Microsoft Store apps cannot be read, the Startup, Services and Apps pages now say that the list is incomplete.
 - **The log is more complete.** Every cleanup item gets its own line (how much was removed, which item failed), and failed actions on startup entries, services, processes, apps, leftovers and environment variables are logged with the reason. Many errors used to appear on screen and then vanish.
+- **No more needless horizontal scroll bar in tables.** Even when all columns fit in the window, tables had a horizontal scroll bar that moved only a few pixels.
+- **The Disk page no longer shows an empty table after a new scan.** If you closed a result while scrolled down and scanned again, the folder tree could stay empty until you scrolled.
 
 ### Security
 

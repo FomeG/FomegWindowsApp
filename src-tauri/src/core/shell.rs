@@ -400,8 +400,18 @@ pub fn open_tool(name: &str) -> Result<(), String> {
                 .ok_or_else(|| tr!("shell.err.open", target = "shell:startup", e = tr!("shell.err.not_found")))?;
             open_folder(&dir)
         }
+        "storage" => open_settings("ms-settings:storagesense"),
         _ => Err(tr!("app.err.bad_tool")),
     }
+}
+
+/// Một trang trong app Cài đặt của Windows. App quyền Admin thì nhờ Explorer của người dùng mở, để không gì chạy với quyền Admin.
+fn open_settings(page: &str) -> Result<(), String> {
+    if !crate::is_elevated() {
+        return explorer(page);
+    }
+    let exe = Path::new(&super::util::windir()).join("explorer.exe");
+    run_as_user(&exe.to_string_lossy(), &format!("\"{page}\"")).map_err(|e| tr!("shell.err.open", target = page, e = super::util::win_err(&e)))
 }
 
 /// `<System32>\mmc.exe "<System32>\<file>"`.

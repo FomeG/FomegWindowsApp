@@ -219,6 +219,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::du_start,
             commands::du_progress,
             commands::du_children,
+            commands::du_biggest,
             commands::du_files,
             commands::du_cancel,
             commands::du_close,

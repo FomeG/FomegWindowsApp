@@ -134,6 +134,34 @@ test('đo lại một thư mục: một lần mỗi lúc, dừng được, khôn
   assert.deepEqual(await again, []);
 });
 
+test('tệp lớn nhất: chỉ hỏi khi đang xem, lấy lại sau khi xoá, bỏ khi quét chỗ khác', async () => {
+  const asked = () => calls.filter(([c]) => c === 'du_biggest').length;
+  let list = [{ path: 'C:\\X\\A\\to.iso', name: 'to.iso', dir: 1, size: 9, alloc: 9, mtime: 0 }];
+  answers.set('du_biggest', ({ scan }) => (current?.id === scan ? { files: list } : null));
+  await du.start('C:\\X');
+  await settle();
+  assert.deepEqual([asked(), du.big], [0, null]);
+  du.setView('big');
+  await settle();
+  assert.deepEqual([asked(), du.big.files], [1, list]);
+  // xoá từ danh sách này: mục trong danh sách tệp của thư mục (đối tượng khác, cùng tên) cũng mất, tổng giảm đúng một
+  const a = [...du.paths].find(([, p]) => p === 'C:\\X\\A')[0];
+  du.files.set(a, { total: 5, items: [{ name: 'to.iso' }, { name: 'b' }], loading: false });
+  const gone = list[0];
+  list = [];
+  await du.deletedFile(a, gone);
+  await settle();
+  assert.deepEqual([du.big.files, du.files.get(a).items.map((f) => f.name), du.files.get(a).total], [[], ['b'], 4]);
+  await du.deletedFile(a, gone); // không có trong danh sách: tổng giữ nguyên
+  assert.equal(du.files.get(a).total, 4);
+  du.setView('tree');
+  await du.start('C:\\W');
+  await settle();
+  const n = asked();
+  await du.refresh();
+  assert.deepEqual([asked(), du.big, n], [n, null, n]);
+});
+
 test('không ai xem trang (rời trang, cửa sổ khuất): chỉ theo tiến độ, cây lấy lại một lần khi xem lại', async () => {
   win.init();
   await du.init();

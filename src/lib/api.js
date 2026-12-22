@@ -152,6 +152,8 @@ export const duDrives = () => call('du_drives');
 export const duStart = (root) => call('du_start', { root });
 export const duProgress = () => call('du_progress');
 /** -> [{ node, path, children, more }], hoặc null khi lần quét `scan` không còn */
+/** Tệp chiếm nhiều chỗ nhất trong lần quét: { files: [{ path, name, dir, size, alloc, mtime, locked? }], over? }, null = lần quét không còn. */
+export const duBiggest = (scan) => call('du_biggest', { scan });
 export const duChildren = (scan, ids, sort = 'size', desc = true, limit = 500) => call('du_children', { scan, ids, sort, desc, limit });
 export const duFiles = (path, limit = 2000) => call('du_files', { path, limit });
 export const duCancel = () => call('du_cancel');

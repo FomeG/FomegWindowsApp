@@ -16,6 +16,8 @@
   import FsIcon from './FsIcon.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import ContextMenu from './ContextMenu.svelte';
+  import FilterTabs from './FilterTabs.svelte';
+  import DiskBigFiles from './DiskBigFiles.svelte';
 
   const ROW_H = 26;
   const HEAD_H = 34;
@@ -131,6 +133,11 @@
   let scroller = $state();
   let scrollTop = $state(0);
   let viewH = $state(600);
+  // bảng vừa hiện lại (đổi cách xem, đóng rồi quét tiếp): khung cuộn mới bắt đầu từ 0, đưa nó về chỗ cũ
+  $effect(() => {
+    const el = scroller;
+    if (el) untrack(() => { el.scrollTop = scrollTop; scrollTop = el.scrollTop; });
+  });
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN));
   const vis = $derived(rows.slice(start, end));
@@ -297,10 +304,12 @@
     try { await api.procProperties(tg.path); } catch (e) { toasts.error(t('disk.toast.props_failed'), [errText(e)]); }
   }
 
-  async function openMenu(r, x, y, shift) {
+  function openMenu(r, x, y, shift) {
     select(r);
     const tg = targetOf(r);
-    if (!tg || tg.filesRow) return;
+    if (tg && !tg.filesRow) showMenu(tg, x, y, shift);
+  }
+  async function showMenu(tg, x, y, shift) {
     if (isTauri) {
       try {
         const pick = await api.duMenu(tg.path, tg.isDir, shift);
@@ -330,8 +339,8 @@
       ...(tg.isDir ? [{ id: 'ask_ai', label: t('disk.menu.ask_ai'), glyph: 'chat' }] : []),
       { id: 'copy', label: t('disk.menu.copy'), glyph: 'copy' },
       { sep: true },
-      { id: 'del', label: t('disk.menu.del'), glyph: 'delete', hint: 'Delete', disabled: root },
-      { id: 'nuke', label: t('disk.menu.nuke'), glyph: 'delete', hint: 'Shift+Delete', danger: true, disabled: root },
+      { id: 'del', label: t('disk.menu.del'), glyph: 'delete', hint: 'Delete', disabled: root || tg.locked },
+      { id: 'nuke', label: t('disk.menu.nuke'), glyph: 'delete', hint: 'Shift+Delete', danger: true, disabled: root || tg.locked },
       { sep: true },
       { id: 'props', label: t('disk.menu.props'), glyph: 'properties' },
     ];
@@ -473,85 +482,94 @@
       {/if}
     </div>
 
-    <div class="pt du-table" style="--row-h:{ROW_H}px">
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="pt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={() => (scrollTop = scroller.scrollTop)} onkeydown={onKey} tabindex="0" role="treegrid" aria-label={t('disk.tree.label')} aria-rowcount={rows.length + 1} aria-activedescendant={activeId}>
-        <div class="du-head" role="row" aria-rowindex="1" style="grid-template-columns:{template}">
-          {#each COLS as c (c.key)}
-            {@const sk = c.sortKey || c.key}
-            <button type="button" class="du-th" class:r={c.r} class:sorted={du.sort.key === sk && c.key !== 'pct'} role="columnheader" aria-sort={du.sort.key === sk ? (du.sort.desc ? 'descending' : 'ascending') : 'none'} onclick={() => du.setSort(sk)}>
-              <span class="ellipsis">{c.label}</span><span class="arrow">{du.sort.key === sk && c.key !== 'pct' ? (du.sort.desc ? '↓' : '↑') : ''}</span>
-            </button>
-          {/each}
-        </div>
-        <div class="pt-body" style="height:{rows.length * ROW_H}px">
-          <div class="dt-window" style="transform:translateY({start * ROW_H}px)">
-            {#each vis as r, i (r.key)}
-              {#if r.type === 'note'}
-                <div class="du-row note" role="row" aria-rowindex={start + i + 2} style="grid-template-columns:{template}">
-                  <div class="pc" style="padding-left:{8 + r.depth * 18 + 18}px">{#if r.busy}<span class="spin sm"></span>&nbsp;{/if}<span class:warn-text={r.warn} class="muted">{r.text}</span></div>
-                </div>
-              {:else}
-                {@const size = r.type === 'dir' ? r.n.size : r.type === 'files' ? r.size : r.f.size}
-                {@const alloc = r.type === 'dir' ? r.n.alloc : r.type === 'files' ? r.alloc : r.f.alloc}
-                {@const pct = pctOf(size, r.parentSize)}
-                <!-- svelte-ignore a11y_click_events_have_key_events -->
-                <div
-                  class="du-row"
-                  class:sel={selKey === r.key}
-                  class:root={r.depth === 0}
-                  id={rowDomId('du', r.key)}
-                  role="row"
-                  tabindex="-1"
-                  aria-rowindex={start + i + 2}
-                  aria-selected={selKey === r.key}
-                  aria-expanded={r.expandable ? r.open : undefined}
-                  aria-level={r.depth + 1}
-                  style="grid-template-columns:{template}"
-                  onclick={() => select(r)}
-                  ondblclick={() => (r.type === 'file' ? open(targetOf(r)) : toggleRow(r))}
-                  oncontextmenu={(e) => { e.preventDefault(); openMenu(r, e.clientX, e.clientY, e.shiftKey); }}
-                >
-                  <div class="pc name" role="gridcell" style="padding-left:{4 + r.depth * 18}px">
-                    {#if r.expandable}
-                      <button type="button" class="exp" tabindex="-1" aria-label={r.open ? t('disk.tree.collapse') : t('disk.tree.expand')} onclick={(e) => { e.stopPropagation(); toggleRow(r); scroller?.focus({ preventScroll: true }); }}><Glyph name={r.open ? 'chevronDown' : 'chevronRight'} size={9} /></button>
-                    {:else}<span class="exp"></span>{/if}
-                    <span class="du-chip" title={t('disk.tree.pct_tip', { pct: fmtPct(pct, 1) })}><i style="width:{pct}%"></i><b>{fmtBytes(size)}</b></span>
-                    {#if r.type === 'dir'}
-                      <FsIcon kind={r.depth === 0 ? 'disk' : 'folder'} link={r.n.link} denied={r.n.denied} />
-                      <span class="ellipsis" class:b={r.depth === 0} title={du.paths.get(r.id)}>{r.depth === 0 ? du.root : r.n.name}</span>
-                      {#if r.n.link}<span class="tag" title={t('disk.tree.link_tip')}>{t('disk.tree.link')}</span>{/if}
-                      {#if r.n.cloud}<span class="tag" title={t('disk.tree.cloud_tip')}>{t('disk.tree.cloud')}</span>{/if}
-                      {#if r.n.online}<span class="tag" title={t('disk.tree.online_dir_tip')}>{t('disk.tree.online')}</span>{/if}
-                      {#if r.n.shared_files && r.n.shared_size >= r.n.size}<span class="tag" title={sharedTip(r.n.shared_files, r.n.shared_size)}>{t('disk.tree.shared')}</span>{/if}
-                      {#if r.n.denied}<span class="warn-text" title={t('disk.tree.denied_tip')}><Glyph name="lock" size={11} /></span>{/if}
-                      {#if du.measuring?.id === r.id}<span class="spin xs" title={t('disk.tree.measuring_tip')}></span>
-                      {:else if !r.n.done && !r.n.link && !r.n.denied}
-                        {#if live}<span class="spin xs" title={t('disk.tree.scanning_tip')}></span>
-                        {:else}<span class="tag" title={t('disk.tree.partial_tip')}>{t('disk.tree.partial')}</span>{/if}
-                      {/if}
-                    {:else if r.type === 'files'}
-                      <FsIcon kind="files" size={13} />
-                      <span class="muted" title={r.shared ? sharedTip(r.shared, r.sharedSize) : undefined}>{t('disk.tree.files_row', { count: r.count, n: fmtInt(r.count) })}</span>
-                    {:else}
-                      <FsIcon kind="file" size={13} />
-                      <span class="ellipsis" title={r.f.name}>{r.f.name}</span>
-                      {#if r.f.online != null}<span class="tag" title={t('disk.tree.online_tip', { size: fmtBytes(r.f.online) })}>{t('disk.tree.online')}</span>{/if}
-                    {/if}
-                  </div>
-                  <div class="pc r" role="gridcell">{fmtBytes(size)}</div>
-                  <div class="pc r muted" role="gridcell">{fmtBytes(alloc)}</div>
-                  <div class="pc r" role="gridcell">{r.type === 'dir' ? fmtInt(r.n.files) : r.type === 'files' ? fmtInt(r.count) : ''}</div>
-                  <div class="pc r" role="gridcell">{r.type === 'dir' ? fmtInt(r.n.dirs) : ''}</div>
-                  <div class="pc" role="gridcell"><span class="du-pct"><i style="width:{pct}%"></i><b>{fmtPct(pct, 1)}</b></span></div>
-                  <div class="pc muted" role="gridcell">{r.type === 'dir' ? fmtDate(r.n.mtime) : r.type === 'file' ? fmtDate(r.f.mtime) : ''}</div>
-                </div>
-              {/if}
+    <div class="toolbar wtm-bar">
+      <FilterTabs items={[['tree', t('disk.view.tree')], ['big', t('disk.view.big'), du.big?.files.length || null]]} value={du.view} onchange={(v) => du.setView(v)} label={t('disk.view.label')} />
+      {#if du.view === 'big'}<span class="muted small">{t('disk.big.hint')}{du.big?.over ? ` ${t('disk.big.over', { size: fmtBytes(du.big.over) })}` : ''}</span>{/if}
+    </div>
+
+    {#if du.view === 'big'}
+      <DiskBigFiles onopen={open} onmenu={showMenu} ondelete={del} {fmtDate} />
+    {:else}
+      <div class="pt du-table" style="--row-h:{ROW_H}px">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="pt-scroll" bind:this={scroller} bind:clientHeight={viewH} onscroll={() => (scrollTop = scroller.scrollTop)} onkeydown={onKey} tabindex="0" role="treegrid" aria-label={t('disk.tree.label')} aria-rowcount={rows.length + 1} aria-activedescendant={activeId}>
+          <div class="du-head" role="row" aria-rowindex="1" style="grid-template-columns:{template}">
+            {#each COLS as c (c.key)}
+              {@const sk = c.sortKey || c.key}
+              <button type="button" class="du-th" class:r={c.r} class:sorted={du.sort.key === sk && c.key !== 'pct'} role="columnheader" aria-sort={du.sort.key === sk ? (du.sort.desc ? 'descending' : 'ascending') : 'none'} onclick={() => du.setSort(sk)}>
+                <span class="ellipsis">{c.label}</span><span class="arrow">{du.sort.key === sk && c.key !== 'pct' ? (du.sort.desc ? '↓' : '↑') : ''}</span>
+              </button>
             {/each}
+          </div>
+          <div class="pt-body" style="height:{rows.length * ROW_H}px">
+            <div class="dt-window" style="transform:translateY({start * ROW_H}px)">
+              {#each vis as r, i (r.key)}
+                {#if r.type === 'note'}
+                  <div class="du-row note" role="row" aria-rowindex={start + i + 2} style="grid-template-columns:{template}">
+                    <div class="pc" style="padding-left:{8 + r.depth * 18 + 18}px">{#if r.busy}<span class="spin sm"></span>&nbsp;{/if}<span class:warn-text={r.warn} class="muted">{r.text}</span></div>
+                  </div>
+                {:else}
+                  {@const size = r.type === 'dir' ? r.n.size : r.type === 'files' ? r.size : r.f.size}
+                  {@const alloc = r.type === 'dir' ? r.n.alloc : r.type === 'files' ? r.alloc : r.f.alloc}
+                  {@const pct = pctOf(size, r.parentSize)}
+                  <!-- svelte-ignore a11y_click_events_have_key_events -->
+                  <div
+                    class="du-row"
+                    class:sel={selKey === r.key}
+                    class:root={r.depth === 0}
+                    id={rowDomId('du', r.key)}
+                    role="row"
+                    tabindex="-1"
+                    aria-rowindex={start + i + 2}
+                    aria-selected={selKey === r.key}
+                    aria-expanded={r.expandable ? r.open : undefined}
+                    aria-level={r.depth + 1}
+                    style="grid-template-columns:{template}"
+                    onclick={() => select(r)}
+                    ondblclick={() => (r.type === 'file' ? open(targetOf(r)) : toggleRow(r))}
+                    oncontextmenu={(e) => { e.preventDefault(); openMenu(r, e.clientX, e.clientY, e.shiftKey); }}
+                  >
+                    <div class="pc name" role="gridcell" style="padding-left:{4 + r.depth * 18}px">
+                      {#if r.expandable}
+                        <button type="button" class="exp" tabindex="-1" aria-label={r.open ? t('disk.tree.collapse') : t('disk.tree.expand')} onclick={(e) => { e.stopPropagation(); toggleRow(r); scroller?.focus({ preventScroll: true }); }}><Glyph name={r.open ? 'chevronDown' : 'chevronRight'} size={9} /></button>
+                      {:else}<span class="exp"></span>{/if}
+                      <span class="du-chip" title={t('disk.tree.pct_tip', { pct: fmtPct(pct, 1) })}><i style="width:{pct}%"></i><b>{fmtBytes(size)}</b></span>
+                      {#if r.type === 'dir'}
+                        <FsIcon kind={r.depth === 0 ? 'disk' : 'folder'} link={r.n.link} denied={r.n.denied} />
+                        <span class="ellipsis" class:b={r.depth === 0} title={du.paths.get(r.id)}>{r.depth === 0 ? du.root : r.n.name}</span>
+                        {#if r.n.link}<span class="tag" title={t('disk.tree.link_tip')}>{t('disk.tree.link')}</span>{/if}
+                        {#if r.n.cloud}<span class="tag" title={t('disk.tree.cloud_tip')}>{t('disk.tree.cloud')}</span>{/if}
+                        {#if r.n.online}<span class="tag" title={t('disk.tree.online_dir_tip')}>{t('disk.tree.online')}</span>{/if}
+                        {#if r.n.shared_files && r.n.shared_size >= r.n.size}<span class="tag" title={sharedTip(r.n.shared_files, r.n.shared_size)}>{t('disk.tree.shared')}</span>{/if}
+                        {#if r.n.denied}<span class="warn-text" title={t('disk.tree.denied_tip')}><Glyph name="lock" size={11} /></span>{/if}
+                        {#if du.measuring?.id === r.id}<span class="spin xs" title={t('disk.tree.measuring_tip')}></span>
+                        {:else if !r.n.done && !r.n.link && !r.n.denied}
+                          {#if live}<span class="spin xs" title={t('disk.tree.scanning_tip')}></span>
+                          {:else}<span class="tag" title={t('disk.tree.partial_tip')}>{t('disk.tree.partial')}</span>{/if}
+                        {/if}
+                      {:else if r.type === 'files'}
+                        <FsIcon kind="files" size={13} />
+                        <span class="muted" title={r.shared ? sharedTip(r.shared, r.sharedSize) : undefined}>{t('disk.tree.files_row', { count: r.count, n: fmtInt(r.count) })}</span>
+                      {:else}
+                        <FsIcon kind="file" size={13} />
+                        <span class="ellipsis" title={r.f.name}>{r.f.name}</span>
+                        {#if r.f.online != null}<span class="tag" title={t('disk.tree.online_tip', { size: fmtBytes(r.f.online) })}>{t('disk.tree.online')}</span>{/if}
+                      {/if}
+                    </div>
+                    <div class="pc r" role="gridcell">{fmtBytes(size)}</div>
+                    <div class="pc r muted" role="gridcell">{fmtBytes(alloc)}</div>
+                    <div class="pc r" role="gridcell">{r.type === 'dir' ? fmtInt(r.n.files) : r.type === 'files' ? fmtInt(r.count) : ''}</div>
+                    <div class="pc r" role="gridcell">{r.type === 'dir' ? fmtInt(r.n.dirs) : ''}</div>
+                    <div class="pc" role="gridcell"><span class="du-pct"><i style="width:{pct}%"></i><b>{fmtPct(pct, 1)}</b></span></div>
+                    <div class="pc muted" role="gridcell">{r.type === 'dir' ? fmtDate(r.n.mtime) : r.type === 'file' ? fmtDate(r.f.mtime) : ''}</div>
+                  </div>
+                {/if}
+              {/each}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    {/if}
   {/if}
 </section>
 

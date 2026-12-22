@@ -34,6 +34,8 @@ class Du {
   expanded = new Set();
   files = new Map(); // dirId -> { total, items, loading, error }
   filesOpen = new Set();
+  view = $state('tree'); // 'tree' = cây thư mục, 'big' = tệp lớn nhất
+  big = $state.raw(null); // { files, over? } – tệp lớn nhất; over = chỉ biết tệp chiếm hơn bấy nhiêu byte; null = chưa lấy
 
   #req = 0; // lần bắt đầu / đóng mới nhất: câu trả lời của lần cũ hơn thì bỏ
   #reopen = new Set(); // đường dẫn (chữ thường) cần mở lại sau khi quét lại đúng gốc đó
@@ -106,6 +108,13 @@ class Du {
     this.expanded.clear();
     this.files.clear();
     this.filesOpen.clear();
+    this.big = null;
+  }
+
+  /** Đổi giữa cây thư mục và danh sách tệp lớn nhất. Danh sách chỉ được lấy khi đang xem nó. */
+  setView(view) {
+    this.view = view;
+    if (view === 'big') this.refresh();
   }
 
   #adopt(p, reopen = []) {
@@ -235,6 +244,10 @@ class Du {
       }
       if (this.progress?.done && !this.#dirty) this.#reopen.clear();
       this.version++;
+      if (this.view === 'big') {
+        const big = await api.duBiggest(scan);
+        if (big && scan === this.scan) this.big = big;
+      }
     } catch (e) {
       if (scan === this.scan) toasts.error(t('disk.toast.read_failed'), [errText(e)]);
     } finally {
@@ -327,8 +340,10 @@ class Du {
   async #fileGone(dirId, file) {
     const f = this.files.get(dirId);
     if (f) {
-      f.items = f.items.filter((x) => x !== file);
-      f.total = Math.max(0, f.total - 1);
+      // so theo tên: `file` có thể đến từ danh sách tệp lớn nhất, không phải chính mục trong danh sách của thư mục
+      const left = f.items.filter((x) => x.name !== file.name);
+      if (left.length < f.items.length) f.total = Math.max(0, f.total - 1);
+      f.items = left;
     }
     this.version++;
     await this.refresh();

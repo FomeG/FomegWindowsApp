@@ -48,6 +48,10 @@ pub trait AppData {
     fn history(&self, minutes: u32) -> Option<String>;
     /// Tóm tắt lần quét ổ đĩa đang có (trang Ổ cứng), `focus` = thư mục cần chi tiết.
     fn disk_summary(&self, focus: Option<&str>) -> Option<String>;
+    /// Chính lần quét đó.
+    fn disk_scan(&self) -> Option<Arc<du::Scan>> {
+        None
+    }
     /// Bộ quét của trang Dọn dẹp (kết quả gần nhất, có thể đang đo tiếp).
     fn cleaner(&self) -> Option<&Cleaner> {
         None
@@ -78,6 +82,7 @@ pub fn label(name: &str) -> &'static str {
         "disk_usage" => "dung lượng thư mục",
         "folder_files" => "tệp trong thư mục",
         "scan_folder" => "quét thư mục",
+        "largest_files" => "tệp lớn nhất",
         "cleanup_report" => "kết quả dọn dẹp",
         "app_info" => "thông tin ứng dụng",
         "installed_apps" => "ứng dụng đã cài",
@@ -163,7 +168,7 @@ impl<'a> Toolbox<'a> {
             })),
             tool("drives", "Every drive with type, file system, size and free space.", none()),
             tool("disk_usage", "Largest folders and likely junk/cache folders from the Disk page's EXISTING scan (whatever drive the user scanned), optionally details of one folder. If the folder is not in that scan, call scan_folder instead of asking the user to scan.", json!({ "type": "object", "properties": { "path": { "type": "string" } } })),
-            tool("scan_folder", "Measure ONE folder right now (any path on a drive of this PC, not \\\\server\\share; e.g. C:\\Users\\A\\.cache or a cache from cleanup_report): total size, file count, and the biggest subfolders as a tree `depth` levels deep with sizes, file counts and last-modified month. Read-only (names, sizes, dates; never file contents), does not follow junctions, stops after ~12 s and then reports minimum sizes. Use it to see what is inside a folder before suggesting to clean or delete it; never ask the user to scan first. Then folder_files for the files of one subfolder.", json!({
+            tool("scan_folder", "Measure ONE folder right now (any path on a drive of this PC, not \\\\server\\share; e.g. C:\\Users\\A\\.cache or a cache from cleanup_report): total size, file count, and the biggest subfolders as a tree `depth` levels deep with sizes, file counts and last-modified month, plus the 10 largest files in it. Read-only (names, sizes, dates; never file contents), does not follow junctions, stops after ~12 s and then reports minimum sizes. Use it to see what is inside a folder before suggesting to clean or delete it; never ask the user to scan first. Then folder_files for the files of one subfolder.", json!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Full path of the folder" },
@@ -171,6 +176,13 @@ impl<'a> Toolbox<'a> {
                     "limit": { "type": "integer", "minimum": 3, "maximum": 30, "description": "Subfolders per level (default 12)" }
                 },
                 "required": ["path"]
+            })),
+            tool("largest_files", "The files that take the most space on disk, with full paths, from the Disk page's EXISTING scan (all subfolders), optionally only those inside `path`. If there is no scan or the folder is not in it, call scan_folder: it lists the largest files of one folder too. Lines marked as kept by Windows (pagefile.sys, hiberfil.sys…) cannot be deleted: do not propose them.", json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Only files inside this folder (full path)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20" }
+                }
             })),
             tool("folder_files", "The largest files directly inside one folder (name, size, modified date). Metadata only, never file contents.", json!({ "type": "object", "properties": { "path": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 50 } }, "required": ["path"] })),
             tool("cleanup_report", "What the Cleanup page can clean: temp files, error reports, dumps, update caches, shader caches, Recycle Bin and app caches, with sizes, safety and ids usable in a `don_dep` proposal. Scans if there is no recent scan (up to ~13 s). Items whose size is not known yet or could not be read are named on their own lines: their size is unknown, not small.", none()),
@@ -225,6 +237,11 @@ impl<'a> Toolbox<'a> {
                 arg_u64(args, "limit").unwrap_or(12).clamp(3, 30) as usize,
                 &self.stop,
             ),
+            "largest_files" => match self.app.map(|a| a.disk_scan()) {
+                Some(Some(scan)) => largest_files(&scan, arg_str(args, "path"), arg_u64(args, "limit").unwrap_or(20).clamp(1, 50) as usize),
+                Some(None) => Ok("Trang Ổ cứng chưa có lần quét nào. Dùng scan_folder để quét một thư mục ngay (kể cả tệp lớn nhất trong đó), hoặc bảo người dùng quét cả ổ ở trang Ổ cứng.".into()),
+                None => Ok(format!("{} Dùng scan_folder để quét một thư mục ngay.", self.only_in_app("Danh sách tệp lớn nhất của trang Ổ cứng"))),
+            },
             "folder_files" => folder_files(arg_str(args, "path").ok_or("Thiếu `path`.")?, arg_u64(args, "limit").unwrap_or(20).clamp(1, 50) as usize, &self.stop),
             "cleanup_report" => self.cleanup_report(),
             "installed_apps" => Ok(crate::core::apps::ai_report(
@@ -999,6 +1016,41 @@ fn folder_files(path: &str, limit: usize, stop: &AtomicBool) -> Result<String, S
 /// Thời gian tối đa cho `scan_folder`; quá hạn thì trả số liệu đã đếm được (ghi rõ là tối thiểu).
 const SCAN_BUDGET: Duration = Duration::from_secs(12);
 
+/// Mỗi tệp một dòng: chiếm trên đĩa · kích thước (khi khác hẳn) · sửa · đường dẫn.
+fn big_lines(files: &[du::BigOut]) -> String {
+    let mut s = String::new();
+    for f in files {
+        // nén, thưa, hoặc chỉ có một phần trên máy
+        let size = if f.size.abs_diff(f.alloc) > f.size / 10 { format!(" · kích thước {}", sz(f.size)) } else { String::new() };
+        let _ = writeln!(s, "{}{size} · {} · {}{}", sz(f.alloc), time_text(f.mtime), f.path, if f.locked { " [Windows giữ, app không xoá]" } else { "" });
+    }
+    s
+}
+
+/// Tệp chiếm nhiều chỗ nhất trong lần quét `scan` của trang Ổ cứng. Không tự quét: tool này chạy hộ agent qua pipe, mà app có thể đang
+/// có quyền Admin (xem `agent_pipe::LOCAL_ONLY`).
+fn largest_files(scan: &du::Scan, path: Option<&str>, limit: usize) -> Result<String, String> {
+    let dir = path.map(|p| du::normalize_abs(p).ok_or("Cần đường dẫn đầy đủ, vd. C:\\Users\\A\\Downloads.")).transpose()?;
+    if let Some(d) = dir.as_deref().filter(|d| !scan.covers(d)) {
+        return Ok(format!("{d} không nằm trong lần quét hiện có ({}). Dùng scan_folder để quét thư mục đó ngay.", scan.root));
+    }
+    let du::BiggestOut { mut files, over } = scan.biggest(usize::MAX);
+    if let Some(d) = &dir {
+        let inside = format!("{}\\", d.trim_end_matches('\\').to_lowercase());
+        files.retain(|f| f.path.to_lowercase().starts_with(&inside));
+    }
+    let note = if files.len() < limit && over > 0 {
+        format!("Lần quét chỉ nhớ những tệp chiếm hơn {}, tệp nhỏ hơn không kể ở đây: scan_folder từng thư mục con cho biết thêm.\n", sz(over))
+    } else {
+        String::new()
+    };
+    files.truncate(limit);
+    let p = scan.progress();
+    let state = if !p.done { ", đang quét nên có thể còn thiếu" } else if p.cancelled { ", đã dừng giữa chừng nên có thể còn thiếu" } else { "" };
+    let place = dir.map(|d| format!(" trong {d}")).unwrap_or_default();
+    Ok(format!("Tệp chiếm nhiều chỗ nhất{place} (lần quét {} ở trang Ổ cứng{state}):\n{}{note}", scan.root, if files.is_empty() { "không có tệp nào\n".into() } else { big_lines(&files) }))
+}
+
 /// Quét MỘT thư mục ngay lúc được gọi (dùng lại bộ quét của trang Ổ cứng: ≤ 6 luồng, một lần gọi mỗi thư mục, không đi
 /// theo junction/symlink, không mở tệp), trả cây thư mục con lớn nhất `depth` tầng. Chỉ đọc tên / cỡ / ngày sửa.
 /// Cây quét bị bỏ ngay sau khi trả lời (không giữ RAM).
@@ -1057,6 +1109,10 @@ fn scan_folder(path: &str, depth: usize, limit: usize, stop: &AtomicBool) -> Res
         let _ = writeln!(s, "(tệp nằm trực tiếp) · {} · {} tệp", sz(root.node.own_size), fmt_n(u64::from(root.node.own_files)));
     }
     walk(&scan, &root, 0, depth, limit, &mut s);
+    let big = scan.biggest(10).files;
+    if !big.is_empty() {
+        let _ = write!(s, "Tệp chiếm nhiều chỗ nhất trong mọi thư mục con:\n{}", big_lines(&big));
+    }
     Ok(s)
 }
 
@@ -1297,6 +1353,51 @@ mod tests {
         println!("{out}");
     }
 
+    /// Tệp lớn nhất lấy từ lần quét đang có; thư mục ngoài lần quét thì chỉ đường sang scan_folder chứ không tự đọc đĩa.
+    #[test]
+    fn largest_files_come_from_the_open_scan_only() {
+        struct App(Option<Arc<du::Scan>>);
+        impl AppData for App {
+            fn history(&self, _: u32) -> Option<String> {
+                None
+            }
+            fn disk_summary(&self, _: Option<&str>) -> Option<String> {
+                None
+            }
+            fn disk_scan(&self) -> Option<Arc<du::Scan>> {
+                self.0.clone()
+            }
+            fn app_info(&self) -> String {
+                String::new()
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("fomeg-big-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        for (name, kb) in [("top.bin", 40), ("a/x.bin", 90), ("a/b/y.bin", 20)] {
+            std::fs::write(dir.join(name), vec![1u8; kb << 10]).unwrap();
+        }
+        let root = std::fs::canonicalize(&dir).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+        let scan = du::Scan::start(1, &root).unwrap();
+        while !scan.is_done() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let app = App(Some(scan));
+        let mut t = Toolbox::new(Some(&app));
+        let mut ask = |args: Value| t.run("largest_files", &args).unwrap();
+        let names = |s: &str| s.lines().filter_map(|l| l.rsplit_once('\\')).map(|x| x.1.to_owned()).filter(|n| n.ends_with(".bin")).collect::<Vec<_>>();
+        assert_eq!(names(&ask(json!({}))), ["x.bin", "top.bin", "y.bin"]);
+        assert_eq!(names(&ask(json!({ "limit": 1 }))), ["x.bin"]);
+        let inside = ask(json!({ "path": format!("{}/A", root.replace('\\', "/")) }));
+        assert_eq!(names(&inside), ["x.bin", "y.bin"], "{inside}");
+        assert!(!inside.contains("chỉ nhớ"), "{inside}");
+        let outside = ask(json!({ "path": format!("{root}2") }));
+        assert!(outside.contains("không nằm trong lần quét") && names(&outside).is_empty(), "{outside}");
+        assert!(Toolbox::new(Some(&App(None))).run("largest_files", &json!({})).unwrap().contains("chưa có lần quét"));
+        // quét ngay một thư mục cũng kể tệp lớn nhất trong mọi thư mục con
+        assert_eq!(names(&Toolbox::new(None).run("scan_folder", &json!({ "path": root })).unwrap()), ["x.bin", "top.bin", "y.bin"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Dừng trong lúc quét một thư mục lớn (đọc tên tệp của ổ hệ thống): tool trả lời ngay, không đợi hết 12 giây.
     #[test]
     fn machine_stop_ends_a_folder_scan() {
@@ -1332,6 +1433,7 @@ mod tests {
             ("drives", json!({})),
             ("disk_usage", json!({})),
             ("scan_folder", json!({ "path": env!("CARGO_MANIFEST_DIR"), "depth": 2 })),
+            ("largest_files", json!({ "limit": 5 })),
             ("cleanup_report", json!({})),
             ("installed_apps", json!({ "limit": 5 })),
             ("app_folders", json!({ "name": "a" })),
