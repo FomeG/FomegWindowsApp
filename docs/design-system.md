@@ -20,7 +20,8 @@ The current pages (Processes, Startup, Services, Ports, Cleanup) are the referen
 | Tabs with counts | `FilterTabs.svelte` |
 | Row / item actions | `ContextMenu.svelte` (`items: [{ id, label, glyph?, danger?, disabled?, sep? }]`, `onpick(id)`) + the inspector's action row |
 | Multi-select actions (≥ 2) | `BulkBar.svelte` (`count`, `hidden` = how many of them the filter or search hides, `onclear`) |
-| On/off | `Toggle.svelte`. Service start type: `ModeSelect`. Service state: `StatePill` |
+| On/off | `Toggle.svelte`. Service start type: `ModeSelect` (its list is drawn by the page with `appearance: base-select`, so Esc or a click outside changes nothing; a system `select` on Windows applies the highlighted line when it closes. Do the same for any other `select` that changes the PC at once). Service state: `StatePill` |
+| Pick a folder | `folderPick.pick()` (`folderPick.svelte.js`): the Windows picker with normal rights, the app's own `FolderPicker` in the elevated window. Never call `api.duPickFolder` directly |
 | Live RAM | `RamCell.svelte`. Charts: `Chart.svelte` (canvas, redraws only on new data) |
 | Confirm a dangerous action | `store.confirm({ title, message, okLabel, danger, items?, checkLabel?, checked?, checkWarn?, checkDanger? })` (`ConfirmModal`). `items: [{ label, side?, tag?, hidden? }]` = what the action touches: the dialog lists the first 6 and "và N mục khác". A selection survives filtering, so pass `hidden` for the rows the table doesn't show (`hiddenOf(chosen, rows)` in `format.js`); they are listed first and marked. `message` / `okLabel` may be functions of the checkbox state, e.g. the Leftovers tab's "Xoá vĩnh viễn" box, which starts from a setting and turns red with a warning while ticked |
 | Notify a result | `toasts.success/error(title, lines[])`. Never `alert` |
