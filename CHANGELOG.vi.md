@@ -8,6 +8,27 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+Bản sửa lỗi: app không còn tự đóng trên một số máy, và cẩn thận hơn trước khi xoá.
+
+### Thay đổi
+
+- **Menu chuột phải của trang Ổ cứng dùng menu của app.** Khi app chạy bằng quyền quản trị, chuột phải mở menu của app (mở, quét, hỏi AI, sao chép đường dẫn, xoá, Thuộc tính) thay cho menu của Windows, vì mục do phần mềm khác thêm vào menu Windows cũng sẽ chạy bằng quyền quản trị.
+
+### Sửa lỗi
+
+- **App không còn tự đóng khi đường dẫn có dấu tiếng Việt.** Trước đây một mục khởi động nằm trong thư mục có dấu (ví dụ D:\Phần mềm), hoặc một tên rất dài trong registry, có thể làm app đóng ngay lúc mở. Nếu bản cũ đóng trước khi kịp cập nhật, hãy tải bộ cài 0.3.2 và cài đè.
+- **App gặp lỗi thì báo và ghi lại.** Thay vì cửa sổ biến mất, app hiện thông báo kèm nơi lưu tệp log có chi tiết lỗi.
+- **App tự mở lại sau khi cập nhật.** Trước đây cập nhật xong app đóng hẳn và phải tự mở lại bằng tay. Áp dụng từ lần cập nhật lên 0.3.2.
+- **Còn sót lại không chọn nhầm thư mục của app đang cài.** Trang Ứng dụng chỉ tích sẵn thư mục trùng hẳn tên với app đã gỡ và không app nào khác dùng; app cài lại, app trùng tên, app Store và trang web cài thành app được phân biệt đúng. Ngay trước khi dọn, app đọc lại danh sách ứng dụng và giữ lại thư mục đang được dùng.
+- **Thư mục hệ thống được chặn xoá ở mọi nơi.** Trang Ổ cứng, đề xuất của trợ lý AI và Còn sót lại dùng chung một danh sách chặn, nhận ra cả đường dẫn viết theo cách khác (tên rút gọn, liên kết). Thư mục cài của chương trình và thư mục cá nhân có lời nhắc và không được tích sẵn trong đề xuất của AI.
+- **Bỏ mục trùng trong Path giữ lại một bản.** Nhận đề xuất "bỏ mục trùng" của trợ lý AI trước đây xoá mọi bản của thư mục đó khỏi Path. Path hệ thống cũng không lưu được nếu sẽ mất System32.
+- **Popup đề xuất hiện kết quả kiểm tra lại.** Mỗi dòng cho biết giá trị hiện tại, thư mục còn hay mất; dòng ghi đè cả Path hoặc một giá trị bí mật không được tích sẵn.
+- **Dọn dẹp không đụng plugin, môi trường Python và lịch sử chat.** Plugin đã cài của Claude Code và Codex, môi trường ảo của Poetry và thư mục "logs" của các app chat không còn bị coi là cache hay log. "Giữ tệp mới" giờ giữ cả tệp vừa giải nén mang ngày cũ.
+
+### Bảo mật
+
+- **Cập nhật thư viện đọc dữ liệu JSON.** Sửa một lỗi có thể làm app đóng khi nhận dữ liệu lạ.
+
 ## [0.3.1] - 2026-11-27
 
 Thêm trang Biến môi trường và Có gì mới, dọn dẹp theo từng ứng dụng và quét cả ổ nhanh hơn khoảng 10 lần.
