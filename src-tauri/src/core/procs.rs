@@ -121,6 +121,9 @@ pub struct ProcSampler {
     windows: WindowScan,
     window_exes: HashSet<String>,
     windows_in: u8,
+    /// Windows có đếm đọc / ghi đĩa theo tiến trình không (Windows Server mặc định tắt: khối số đo có đó nhưng toàn số 0). Xét một lần ở
+    /// lần chụp đầu, để không trộn hai loại số đo.
+    disk_counted: Option<bool>,
 }
 
 struct LiveProc {
@@ -251,27 +254,28 @@ fn snapshot_offsets(snapshot: &[u8], offsets: &mut Vec<usize>) -> bool {
 }
 
 /// Số byte tiến trình đã đọc + ghi trên Ổ ĐĨA. Kernel đặt khối số đo này (PROCESS_DISK_COUNTERS: đọc, ghi, rồi ba bộ đếm lượt) ngay sau
-/// mảng luồng, trước tên tệp. Không thấy khối đó thì dùng bộ đếm đọc / ghi chung như trước: nó tính cả mạng, pipe, dữ liệu có sẵn trong
-/// bộ nhớ đệm và bỏ sót phân trang.
-fn disk_bytes(snapshot: &[u8], offset: usize, raw: &RawProc) -> u64 {
-    let counters = || {
-        const THREAD: usize = 80; // SYSTEM_THREAD_INFORMATION trên x64
-        const BLOCK: usize = 40;
-        let start = offset.checked_add(size_of::<RawProc>())?.checked_add((raw.threads as usize).checked_mul(THREAD)?)?;
-        let end = if raw.next == 0 { snapshot.len() } else { offset.checked_add(raw.next as usize)? };
-        // tên tệp nằm sau khối; nằm ngay tại đó tức là Windows không trả khối này
-        let name = raw.name.address.checked_sub(snapshot.as_ptr() as usize)?;
-        let block = snapshot.get(start..start.checked_add(BLOCK)?)?;
-        if start + BLOCK > end || name < start + BLOCK {
-            return None;
-        }
-        let at = |i: usize| block.get(i..i + 8).and_then(|b| b.try_into().ok()).map(i64::from_ne_bytes);
-        match (at(0)?, at(8)?) {
-            (read, write) if read >= 0 && write >= 0 => (read as u64).checked_add(write as u64),
-            _ => None,
-        }
-    };
-    counters().unwrap_or_else(|| (raw.read_bytes.max(0) as u64).saturating_add(raw.write_bytes.max(0) as u64))
+/// mảng luồng, trước tên tệp. None = Windows không trả khối này.
+fn disk_counters(snapshot: &[u8], offset: usize, raw: &RawProc) -> Option<u64> {
+    const THREAD: usize = 80; // SYSTEM_THREAD_INFORMATION trên x64
+    const BLOCK: usize = 40;
+    let start = offset.checked_add(size_of::<RawProc>())?.checked_add((raw.threads as usize).checked_mul(THREAD)?)?;
+    let end = if raw.next == 0 { snapshot.len() } else { offset.checked_add(raw.next as usize)? };
+    // tên tệp nằm sau khối; nằm ngay tại đó tức là Windows không trả khối này
+    let name = raw.name.address.checked_sub(snapshot.as_ptr() as usize)?;
+    let block = snapshot.get(start..start.checked_add(BLOCK)?)?;
+    if start + BLOCK > end || name < start + BLOCK {
+        return None;
+    }
+    let at = |i: usize| block.get(i..i + 8).and_then(|b| b.try_into().ok()).map(i64::from_ne_bytes);
+    match (at(0)?, at(8)?) {
+        (read, write) if read >= 0 && write >= 0 => (read as u64).checked_add(write as u64),
+        _ => None,
+    }
+}
+
+/// Bộ đếm đọc / ghi chung, dùng khi không có số đo đĩa: nó tính cả mạng, pipe, dữ liệu có sẵn trong bộ nhớ đệm và bỏ sót phân trang.
+fn io_bytes(raw: &RawProc) -> u64 {
+    (raw.read_bytes.max(0) as u64).saturating_add(raw.write_bytes.max(0) as u64)
 }
 
 struct Handle(HANDLE);
@@ -758,6 +762,7 @@ impl ProcSampler {
             },
             window_exes: HashSet::new(),
             windows_in: 0,
+            disk_counted: None,
         }
     }
 
@@ -791,6 +796,12 @@ impl ProcSampler {
         let mut added = Vec::new();
         let mut removed = Vec::new();
         let mut window_membership_changed = false;
+        let disk_counted = *self.disk_counted.get_or_insert_with(|| {
+            self.offsets.iter().any(|&offset| {
+                let raw = unsafe { snapshot.as_ptr().add(offset).cast::<RawProc>().read_unaligned() };
+                disk_counters(snapshot, offset, &raw).is_some_and(|n| n > 0)
+            })
+        });
         for &offset in &self.offsets {
             // Các vị trí đã được kiểm tra đủ 256 byte và cấu trúc chỉ chứa số nguyên.
             let raw = unsafe {
@@ -805,7 +816,7 @@ impl ProcSampler {
             }
             let pid = raw.pid as u32;
             let cpu_ticks = raw.user_time.max(0) as u64 + raw.kernel_time.max(0) as u64;
-            let disk_bytes = disk_bytes(snapshot, offset, &raw);
+            let disk_bytes = disk_counted.then(|| disk_counters(snapshot, offset, &raw)).flatten().unwrap_or_else(|| io_bytes(&raw));
             let mut row = ProcRow {
                 pid,
                 cpu: 0.0,
@@ -1035,24 +1046,25 @@ mod tests {
         b
     }
 
-    fn disk_of(b: &[u64]) -> u64 {
+    fn disk_of(b: &[u64]) -> Option<u64> {
         let snapshot = bytes(b, size_of_val(b));
         let raw = unsafe { snapshot.as_ptr().cast::<RawProc>().read_unaligned() };
-        disk_bytes(snapshot, 0, &raw)
+        assert_eq!(io_bytes(&raw), 7_900);
+        disk_counters(snapshot, 0, &raw)
     }
 
     #[test]
     fn disk_figure_comes_from_the_disk_counters() {
         for last in [false, true] {
-            assert_eq!(disk_of(&entry(Some((300, 20)), last)), 320);
+            assert_eq!(disk_of(&entry(Some((300, 20)), last)), Some(320));
             // không có khối số đo: không đọc nhầm tên tệp thành số
-            assert_eq!(disk_of(&entry(None, last)), 7_900);
-            assert_eq!(disk_of(&entry(Some((-1, 20)), last)), 7_900);
+            assert_eq!(disk_of(&entry(None, last)), None);
+            assert_eq!(disk_of(&entry(Some((-1, 20)), last)), None);
         }
         // số luồng vô lý: không đọc ra ngoài bộ đệm
         let mut b = entry(Some((300, 20)), true);
         b[0] = u64::from(u32::MAX) << 32;
-        assert_eq!(disk_of(&b), 7_900);
+        assert_eq!(disk_of(&b), None);
     }
 
     #[test]
@@ -1095,10 +1107,12 @@ mod tests {
         let written = disk();
         let read = std::fs::read(&path).unwrap().len();
         let after = disk();
+        let counted = s.disk_counted == Some(true);
         let _ = std::fs::remove_file(&path);
         assert_eq!(read, 16 * MB);
         assert!(written - before >= 16 * MB, "ghi {} byte", written - before);
-        assert!(after - written < 4 * MB, "đọc từ bộ nhớ đệm mà tính {} byte", after - written);
+        // Windows Server (máy CI) mặc định không đếm riêng ổ đĩa: app dùng bộ đếm chung, có tính cả lần đọc lại
+        assert!(!counted || after - written < 4 * MB, "đọc từ bộ nhớ đệm mà tính {} byte", after - written);
     }
 
     /// Lấy mẫu thật như luồng monitor: đọc được RAM của tiến trình SYSTEM và đường dẫn exe của chính test.
