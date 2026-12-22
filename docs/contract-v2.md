@@ -506,19 +506,31 @@ for `system`. After every write the backend broadcasts `WM_SETTINGCHANGE "Enviro
 ## Apps (trang Ứng dụng) — `core/apps.rs`
 
 ```
-apps_list() -> { apps: [App], took_ms, store_error: string|null }
-App = { id, kind: 'win32'|'store', name, publisher, version, installed /* ms, 0 = ? */, est_bytes, location,
-        location_guessed, icon /* exe/ico/png path for get_icons */, scope: 'machine'|'user', arch: '64-bit'|'32-bit'|'',
+apps_list({ force? }) -> { apps: [App], took_ms, store_error: string|null, usage_full /* BAM / Prefetch readable */,
+                           usage_since /* ms: oldest Prefetch entry, 0 = unknown; "not seen" is only true back to here */ }
+App = { id, kind: 'win32'|'store', name, publisher, version, installed /* ms, 0 = ? */, est_bytes,
+        location /* cleaned: '\', no '.' or '..'; '' = not declared and not guessed */, location_guessed,
+        location_gone /* declared folder no longer exists: show that, not est_bytes */, icon /* exe/ico/png path for get_icons */,
+        last_used /* ms, 0 = not seen */, launches, usage_known /* false = no program to look up: last_used 0 means UNKNOWN, not unused */,
+        scope: 'machine'|'user', arch: '64-bit'|'32-bit'|'',
         can_uninstall, can_modify, msi, system, key /* registry key or package full name */, command, url }
 id = 'w|m64|<key>' | 'w|m32|<key>' | 'w|u|<key>' | 's|<PackageFullName>'
 
 apps_measure({ gen, paths }) -> ()        // biggest first, ≤ 6 threads; calling again or apps_measure_stop() cancels
-event app_size { gen, path, bytes, files, done /* false = budget hit, bytes is a minimum */ }
+event app_size { gen, path, bytes, files, done /* false = budget hit, bytes is a minimum */ }   // none for a folder that can't be listed
 apps_measure_stop() -> ()
 
 apps_uninstall({ id }) -> name            // starts the app's own uninstaller (or RemovePackageAsync); one at a time
-event app_uninstall { id, name, removed /* entry gone */, error: string|null, took_ms }
-apps_uninstall_stop() -> ()               // stop waiting for the running uninstaller (it keeps running; app_uninstall still arrives)
+event app_uninstall { id, name, state, via, late, restart /* Windows Installer wants a restart */, error: string|null, took_ms }
+  state 'removed'   entry gone and no uninstaller left running
+        'kept'      uninstaller closed, app still installed (cancelled, or `error`: Windows / Windows Installer text)
+        'waiting'   the user still has to confirm in another program (`via`: Steam, a browser, Riot…), or Windows is still
+                    removing a Store package (`via` '')
+        'detached'  the user pressed "Thôi chờ" (or 2 h passed); the uninstaller may still run
+        'expired'   30 min of watching over, or the entry was only replaced by a new version
+  After kept / waiting / detached the next uninstall can start, and exactly one more event follows with late: true
+  ('removed' | 'expired'), unless the same app is uninstalled again. Never clean by itself after a late 'removed': ask.
+apps_uninstall_stop() -> ()               // stop holding the running uninstall ('detached'); it keeps running and is still watched
 apps_modify({ id }) -> ()                 // ModifyPath / MsiExec /I, not tracked
 // both always start with the user's normal rights (through Explorer when the app is elevated); Windows asks UAC when needed
 apps_open({ id, what: 'folder'|'registry' }) -> ()
@@ -553,8 +565,8 @@ TrustedInstaller are `kind: 'info'`. The UI setting
 `ui:leftoverMode` (`'recycle'` default → `false`, `'permanent'` → `true`; Settings → Các trang → "Dọn thư mục liên quan sau khi
 gỡ") gives the first value of a per-run checkbox. Uninstalling from the Apps page opens the shared `ActionReview` popup with kind
 `go_cai`. Its option "Xoá vĩnh viễn (không qua Thùng rác)" is shown whenever a folder can be selected (Store apps included) and
-counts as off when hidden. Checked folders are deleted only after `app_uninstall.removed` is true, with the mode captured when
-the user confirmed. The Leftovers tab's "Dọn" offers the same setting as the checkbox of its confirm; packages
+counts as off when hidden. Checked folders are deleted only after `app_uninstall` says `state: 'removed'`, with the mode captured when
+the user confirmed. When `removed` is `late`, the page only offers the cleaning (toast button + confirm). The Leftovers tab's "Dọn" offers the same setting as the checkbox of its confirm; packages
 (`leftovers_remove_packages`) are always removed by Windows. The backend never picks a mode on its own.
 
 The backend re-reads every entry by `id`; the UI never sends paths or commands to run. AI: the `installed_apps` tool

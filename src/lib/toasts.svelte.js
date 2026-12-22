@@ -6,10 +6,11 @@ let seq = 0;
 class Toasts {
   list = $state([]);
 
-  push({ kind = 'info', title, details = [], timeout }) {
+  /** action: { label, run } = nút trong thông báo (bấm là đóng thông báo). */
+  push({ kind = 'info', title, details = [], timeout, action }) {
     const id = ++seq;
     const ms = timeout ?? (kind === 'error' ? 12000 : kind === 'warn' ? 8000 : 3500);
-    this.list.push({ id, kind, title, details });
+    this.list.push({ id, kind, title, details, action });
     if (this.list.length > 6) this.list.splice(0, this.list.length - 6);
     if (ms > 0) setTimeout(() => this.dismiss(id), ms);
     return id;

@@ -8,7 +8,7 @@
   // Hiệu năng: đọc danh sách khi mở trang lần đầu / bấm Làm mới; quét phần còn sót chỉ khi mở tab đó; rời trang thì dừng đo.
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { ai } from './ai.svelte.js';
-  import { apps, leftId, isStale, ago, isStoreArea, KIND_LABELS } from './apps.svelte.js';
+  import { apps, leftId, isStale, usedKnown, ago, isStoreArea, KIND_LABELS } from './apps.svelte.js';
   import { procs } from './procs.svelte.js';
   import * as api from './api.js';
   import { collator, fmtBytes, fmtInt, copyText, errText, hiddenOf } from './format.js';
@@ -59,12 +59,23 @@
     { key: 'reason', label: t('apps.left.col.reason'), width: 300, min: 120, sortable: false },
   ]);
 
-  onMount(() => apps.ensure());
+  onMount(() => {
+    apps.ensure();
+    const back = () => apps.refocus();
+    addEventListener('focus', back);
+    return () => removeEventListener('focus', back);
+  });
   onDestroy(() => apps.pause());
 
+  // một thông báo muốn mở tab "Còn sót lại"
+  $effect(() => {
+    if (!apps.wantTab) return;
+    tab = apps.wantTab;
+    untrack(() => (apps.wantTab = ''));
+  });
   // mở tab "Còn sót lại" lần đầu (hoặc sau khi vừa gỡ một app) -> quét
   $effect(() => {
-    if (isLeft && apps.left === null && !apps.leftLoading && !apps.leftError) untrack(() => apps.openLeft());
+    if (isLeft && (apps.left === null || apps.leftStale) && !apps.leftLoading && !apps.leftBusy && !apps.leftError) untrack(() => apps.openLeft());
   });
   // mở lại tab: kết quả đã cũ thì quét lại ngầm
   $effect(() => {
@@ -73,13 +84,13 @@
 
   const fmtDay = (ms) => (ms ? new Date(ms).toLocaleDateString(i18n.intl, { day: '2-digit', month: '2-digit', year: 'numeric' }) : '–');
   const now = Date.now();
-  const inTab = (a, t) => t === 'all' || (t === 'recent' ? a.installed > now - RECENT_MS : t === 'stale' ? isStale(a, apps.usageFull, now) : a.kind === t);
+  const inTab = (a, t) => t === 'all' || (t === 'recent' ? a.installed > now - RECENT_MS : t === 'stale' ? isStale(a, apps, now) : a.kind === t);
   const counts = $derived({
     all: apps.list.length,
     win32: apps.list.filter((a) => a.kind === 'win32').length,
     store: apps.list.filter((a) => a.kind === 'store').length,
     recent: apps.list.filter((a) => a.installed > now - RECENT_MS).length,
-    stale: apps.list.filter((a) => isStale(a, apps.usageFull, now)).length,
+    stale: apps.list.filter((a) => isStale(a, apps, now)).length,
   });
   const sizeOf = (a) => apps.size(a)?.bytes ?? -1;
   const rows = $derived.by(() => {
@@ -93,7 +104,8 @@
     const cmp =
       key === 'size' ? by(sizeOf)
       : key === 'installed' ? by((a) => a.installed)
-      : key === 'used' ? by((a) => a.last_used)
+      // không rõ có dùng hay không: luôn ở cuối, không lẫn với "lâu nhất"
+      : key === 'used' ? (a, b) => usedKnown(b, apps) - usedKnown(a, apps) || by((x) => x.last_used)(a, b)
       : key === 'kind' ? (a, b) => collator.compare(a.kind, b.kind) * dir || collator.compare(a.name, b.name)
       : (a, b) => collator.compare(a[key] || '', b[key] || '') * dir || collator.compare(a.name, b.name);
     return list.sort(cmp);
@@ -111,7 +123,13 @@
   });
   const maxBytes = $derived((apps.sizeV, Math.max(1, ...apps.list.map(sizeOf))));
   const leftMax = $derived(Math.max(1, ...(apps.left || []).map((f) => f.bytes)));
-  const totalBytes = $derived((apps.sizeV, apps.list.reduce((n, a) => n + Math.max(0, sizeOf(a)), 0)));
+  const totalBytes = $derived((apps.sizeV, apps.total()));
+  // app còn chờ người dùng bấm trong Steam, trình duyệt…, hoặc chờ Windows gỡ nốt
+  const waitText = $derived.by(() => {
+    const all = [...apps.waiting.values()];
+    if (all.length !== 1) return all.length ? t('apps.waiting_many', { n: fmtInt(all.length), count: all.length }) : '';
+    return all[0].via ? t('apps.waiting_via', all[0]) : t('apps.waiting_windows', all[0]);
+  });
   const leftChosen = $derived((apps.left || []).filter((f) => f.kind !== 'info' && apps.leftChosen.has(leftId(f))));
   const leftChosenBytes = $derived(leftChosen.reduce((n, f) => n + f.bytes, 0));
   const leftHidden = $derived(hiddenOf(leftChosen, leftRows, leftId));
@@ -157,7 +175,7 @@
           { id: 'modify', label: t('apps.act.modify'), glyph: 'edit', disabled: !menu.a.can_modify },
           { id: 'uninstall', label: apps.removing === menu.a.id ? t('apps.act.uninstalling') : t('apps.act.uninstall'), glyph: 'delete', danger: true, disabled: apps.removing === menu.a.id },
           { sep: true },
-          { id: 'folder', label: t('apps.act.open_install_folder'), glyph: 'folder', disabled: !menu.a.location },
+          { id: 'folder', label: t('apps.act.open_install_folder'), glyph: 'folder', disabled: !menu.a.location || menu.a.location_gone },
           ...(menu.a.kind === 'win32' ? [{ id: 'registry', label: t('apps.act.open_registry'), glyph: 'open' }] : []),
           { id: 'copy', label: t('apps.act.copy_uninstall'), glyph: 'copy' },
           { sep: true },
@@ -185,7 +203,7 @@
       else if (id === 'ai') askApp(a);
     } else if (f) {
       const k = leftId(f);
-      if (id === 'pick') apps.leftChosen.has(k) ? apps.leftChosen.delete(k) : apps.leftChosen.add(k);
+      if (id === 'pick') apps.pickLeft([k], !apps.leftChosen.has(k));
       else if (id === 'lopen') openPath(f.path);
       else if (id === 'forget') apps.forget(f.owner);
       else if (id === 'lai') askLeft(f);
@@ -265,7 +283,8 @@
       <p class="muted small count-line">
         {t('apps.count', { n: fmtInt(rows.length), count: rows.length })}
         {#if apps.measuring}· <span class="spin xs"></span> {t('apps.measuring', { n: fmtInt(apps.measuring) })}{/if}
-        {#if apps.removing}· <span class="warn-text"><span class="spin xs"></span> {t('apps.waiting_uninstaller', { name: apps.list.find((a) => a.id === apps.removing)?.name || '' })}</span> <button type="button" class="link-btn small" onclick={() => api.appsUninstallStop()} title={t('apps.stop_waiting_tip')}>{t('apps.stop_waiting')}</button>{/if}
+        {#if apps.removing}· <span class="warn-text"><span class="spin xs"></span> {t('apps.waiting_uninstaller', { name: apps.list.find((a) => a.id === apps.removing)?.name || '' })}</span> <button type="button" class="link-btn small" onclick={() => apps.stopWaiting()} title={t('apps.stop_waiting_tip')}>{t('apps.stop_waiting')}</button>
+        {:else if waitText}· <span class="warn-text" title={[...apps.waiting.values()].map((w) => w.name).join('\n')}><span class="spin xs"></span> {waitText}</span> <button type="button" class="link-btn small" onclick={() => apps.stopWaiting()} title={t('apps.stop_waiting_tip')}>{t('apps.stop_waiting')}</button>{/if}
         {#if apps.storeError}· <span class="warn-text" title={apps.storeError}>{t('apps.store_error')}</span>{/if}
         · {t('apps.size_hint')}
         {#if apps.loaded && !apps.usageFull}<AdminHint text={t('apps.count.admin')} />{/if}
@@ -278,7 +297,8 @@
         <span class="cell-name ellipsis" title={a.name}>
           <span class="app-ico">{#if img}<img src={img} width="18" height="18" alt="" />{:else}<Glyph name={a.kind === 'store' ? 'store' : 'app'} size={14} />{/if}</span>
           <span class="ellipsis">{a.name}</span>
-          {#if apps.removing === a.id}<span class="pill st-pending app-pill"><span class="spin xs"></span> {t('apps.pill.uninstalling')}</span>{/if}
+          {#if apps.removing === a.id}<span class="pill st-pending app-pill"><span class="spin xs"></span> {t('apps.pill.uninstalling')}</span>
+          {:else if apps.waiting.has(a.id)}<span class="pill st-pending app-pill">{t('apps.pill.waiting')}</span>{/if}
         </span>
       {:else if key === 'publisher'}
         <span class="ellipsis muted" title={a.publisher}>{a.publisher || '–'}</span>
@@ -288,13 +308,21 @@
         <span class="mono muted">{fmtDay(a.installed)}</span>
       {:else if key === 'used'}
         {#if a.last_used}
-          <span class="muted small" class:warn-text={isStale(a, apps.usageFull, now)} title="{fmtDay(a.last_used)}{a.launches ? ` · ${t('apps.used.launches_tip', { n: fmtInt(a.launches), count: a.launches })}` : ''}">{ago(a.last_used, now)}</span>
+          <span class="muted small" class:warn-text={isStale(a, apps, now)} title="{fmtDay(a.last_used)}{a.launches ? ` · ${t('apps.used.launches_tip', { n: fmtInt(a.launches), count: a.launches })}` : ''}">{ago(a.last_used, now)}</span>
+        {:else if a.launches}
+          <span class="muted small" title={t('apps.used.launches_tip', { n: fmtInt(a.launches), count: a.launches })}>{t('apps.insp.launches', { n: fmtInt(a.launches), count: a.launches })}</span>
+        {:else if !a.usage_known}
+          <span class="faint small" title={t('apps.used.unknown_tip')}>{t('apps.used.unknown')}</span>
+        {:else if !apps.usageFull}
+          <span class="faint small" title={t('apps.used.need_admin')}>–</span>
         {:else}
-          <span class="faint small" title={apps.usageFull ? t('apps.used.none_tip') : t('apps.used.need_admin')}>{apps.usageFull ? t('apps.used.none') : '–'}</span>
+          <span class="faint small" title={apps.usageSince ? t('apps.used.none_since', { date: fmtDay(apps.usageSince) }) : t('apps.used.none_tip')}>{t('apps.used.none')}</span>
         {/if}
       {:else if key === 'size'}
         {@const sz = (apps.sizeV, apps.size(a))}
-        {#if sz}
+        {#if sz?.gone}
+          <span class="faint small" title={t('apps.size.gone_tip', { path: a.location })}>{t('apps.size.gone')}</span>
+        {:else if sz}
           <span class="size-cell" title={sz.measured ? (sz.partial ? t('apps.size.measured_partial_tip', { n: fmtInt(sz.files), count: sz.files }) : t('apps.size.measured_tip', { n: fmtInt(sz.files), count: sz.files })) : t('apps.size.estimated_tip')}>
             <span class="res-bar thin"><span style="width:{(sz.bytes / maxBytes) * 100}%"></span></span>
             <span class="mono" class:muted={!sz.measured}>{sz.measured ? (sz.partial ? '≥ ' : '') : '≈ '}{fmtBytes(sz.bytes)}</span>
@@ -347,7 +375,7 @@
         cell={leftCell}
         onfocus={(id) => (leftFocus = id)}
         checked={apps.leftChosen}
-        oncheck={(ids, on) => { for (const id of ids) on ? apps.leftChosen.add(id) : apps.leftChosen.delete(id); }}
+        oncheck={(ids, on) => apps.pickLeft(ids, on)}
         canCheck={(f) => !apps.leftBusy && f.kind !== 'info'}
         canCheckAll={(f) => f.kind === 'folder'}
         checkLabel={t('apps.left.check_all')}

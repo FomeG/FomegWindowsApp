@@ -27,6 +27,8 @@ pub struct Usage {
     families: HashMap<String, (i64, u32)>,
     /// đọc được BAM / Prefetch (có quyền Admin)
     pub full: bool,
+    /// bản ghi Prefetch cũ nhất, ms Unix (0 = không đọc được): Windows bỏ dần bản ghi cũ, nên "chưa thấy dùng" chỉ đúng từ lúc này
+    pub since: i64,
 }
 
 type Cached = Option<(Instant, Arc<Usage>)>;
@@ -114,6 +116,9 @@ fn read() -> Usage {
             if let Some((exe, _)) = stem.rsplit_once('-') {
                 let v = u.names.entry(exe.to_owned()).or_insert(0);
                 *v = (*v).max(e.mtime);
+                if e.mtime > 0 && (u.since == 0 || e.mtime < u.since) {
+                    u.since = e.mtime;
+                }
             }
         }
     })
@@ -194,6 +199,12 @@ fn noise(name: &str) -> bool {
     ["unins", "uninst", "update", "crash", "elevation_service", "setup", "install", "notification_helper", "squirrel", "report"].iter().any(|k| name.contains(k))
 }
 
+/// Tên exe đủ riêng, chạy nó nghĩa là dùng app: không thấy trong Prefetch thì nói được là chưa dùng.
+pub fn telling(name: &str) -> bool {
+    let n = name.to_lowercase();
+    !GENERIC_EXE.contains(&n.as_str()) && !noise(&n)
+}
+
 impl Usage {
     /// Một exe theo đường dẫn: BAM / UserAssist theo đường dẫn, rồi Prefetch theo tên (nếu tên đủ riêng).
     pub fn exe(&self, path: &str) -> Option<(i64, u32)> {
@@ -222,12 +233,9 @@ impl Usage {
                 best.1 += n;
             }
         }
-        for n in names {
-            let n = n.to_lowercase();
-            if !GENERIC_EXE.contains(&n.as_str()) && !noise(&n) {
-                if let Some(&t) = self.names.get(&n) {
-                    best.0 = best.0.max(t);
-                }
+        for n in names.iter().filter(|n| telling(n)) {
+            if let Some(&t) = self.names.get(&n.to_lowercase()) {
+                best.0 = best.0.max(t);
             }
         }
         (best.0 > 0 || best.1 > 0).then_some(best)

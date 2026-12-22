@@ -181,16 +181,17 @@ export const envRestore = (id, old) => call('env_restore', { id, old });
 export const envHistoryClear = () => call('env_history_clear');
 
 // ---------- Ứng dụng đã cài (docs/contract-v2.md "Apps") ----------
-/** { apps: [App], took_ms, store_error } */
+/** { apps: [App], took_ms, store_error, usage_full, usage_since } */
 /** force = bỏ bản nhớ, đọc lại hết (nút Làm mới). Không force: backend trả bản nhớ nếu chưa cài / gỡ gì (~1 ms). */
 export const appsList = (force = false) => call('apps_list', { force });
 /** Đo thư mục cài đặt; từng thư mục xong -> sự kiện 'app_size' { gen, path, bytes, files, done }. Gọi lại = huỷ lần trước. */
 export const appsMeasure = (gen, paths) => call('apps_measure', { gen, paths });
 export const appsMeasureStop = () => call('apps_measure_stop');
-/** Chạy trình gỡ của app; trả tên app. Xong -> sự kiện 'app_uninstall' { id, name, removed, error, took_ms }. */
+/** Chạy trình gỡ của app; trả tên app. Kết quả -> sự kiện 'app_uninstall' { id, name, state, via, late, restart, error, took_ms }, một hoặc hai lần
+ *  (state: 'removed' | 'kept' | 'waiting' | 'detached' | 'expired', xem docs/contract-v2.md). */
 export const appsUninstall = (id) => call('apps_uninstall', { id });
 export const appsModify = (id) => call('apps_modify', { id });
-/** Thôi chờ trình gỡ đang chạy (app vẫn đọc lại registry và báo 'app_uninstall'). */
+/** Thôi chờ trình gỡ đang chạy: nhả lượt gỡ, app vẫn theo dõi trong nền ('app_uninstall' báo 'detached'). */
 export const appsUninstallStop = () => call('apps_uninstall_stop');
 /** what: 'folder' | 'registry' */
 export const appsOpen = (id, what) => call('apps_open', { id, what });

@@ -999,7 +999,7 @@ fn extra_temp(f: &Folders, values: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for v in values {
         // loại ổ hỏi trước: chạm vào một ổ mạng mất kết nối có thể treo hàng chục giây
-        let local = |p: &String| p.get(1..3) == Some(":\\") && p.chars().next().is_some_and(|c| super::util::drive_is_network(c) == Some(false));
+        let local = |p: &String| super::util::on_local_drive(p);
         let Some(p) = du::normalize_abs(v).filter(local).map(|p| long_path(&p)) else { continue };
         let low = p.to_lowercase();
         let inside = |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|r| r.starts_with('\\'));

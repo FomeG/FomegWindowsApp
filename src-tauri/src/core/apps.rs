@@ -57,8 +57,12 @@ pub struct App {
     pub location: String,
     /// thư mục cài suy ra từ vị trí trình gỡ / icon (app không khai báo)
     pub location_guessed: bool,
+    /// thư mục khai báo không còn trên đĩa
+    pub location_gone: bool,
     /// lần dùng cuối (BAM / Prefetch / UserAssist), ms Unix; 0 = không thấy
     pub last_used: i64,
+    /// app có chương trình để tra lịch sử chạy; false = `last_used` 0 là KHÔNG BIẾT, không phải chưa dùng
+    pub usage_known: bool,
     /// số lần người dùng mở từ Start / Explorer (UserAssist), 0 = không rõ
     pub launches: u32,
     /// tệp lấy icon (exe/ico/png), "" = không có
@@ -85,6 +89,8 @@ pub struct ListOut {
     pub store_error: Option<String>,
     /// đọc được BAM / Prefetch (có quyền Admin) -> "chưa thấy dùng" đáng tin
     pub usage_full: bool,
+    /// lịch sử chạy của Windows bắt đầu từ lúc này (ms Unix, 0 = không rõ): "chưa thấy dùng" chỉ nói được từ đây
+    pub usage_since: i64,
     /// tiền tố id của phần KHÔNG đọc được lần này ("w|m64|", "w|u|<khoá>", "s|"): app vắng mặt ở đó chưa chắc đã gỡ
     #[serde(skip)]
     pub unread: Vec<String>,
@@ -105,8 +111,8 @@ struct Cached {
     stamp: Vec<i64>,
     at: Instant,
     apps: Vec<App>,
-    /// tên exe trong thư mục cài của từng app (cùng thứ tự `apps`)
-    exes: Vec<Vec<String>>,
+    /// chương trình của từng app (cùng thứ tự `apps`)
+    programs: Vec<Programs>,
     store_error: Option<String>,
     unread: Vec<String>,
     /// bản usage đã áp (địa chỉ Arc), khác -> tính lại lần dùng cuối
@@ -153,17 +159,17 @@ pub fn list_with(force: bool) -> ListOut {
         if store_error.is_some() {
             unread.push("s|".into());
         }
-        let exes = exe_lists(&apps);
+        let programs = programs(&mut apps);
         GEN.fetch_add(1, Ordering::Relaxed);
-        *g = Some(Cached { stamp: st, at: Instant::now(), apps, exes, store_error, unread, usage: 0 });
+        *g = Some(Cached { stamp: st, at: Instant::now(), apps, programs, store_error, unread, usage: 0 });
     }
     let c = g.as_mut().expect("vừa gán");
     let uid = std::sync::Arc::as_ptr(&u) as usize;
     if c.usage != uid {
-        apply_usage(&mut c.apps, &c.exes, &u);
+        apply_usage(&mut c.apps, &c.programs, &u);
         c.usage = uid;
     }
-    ListOut { apps: c.apps.clone(), took_ms: t0.elapsed().as_millis() as u64, store_error: c.store_error.clone(), usage_full: u.full, unread: c.unread.clone() }
+    ListOut { apps: c.apps.clone(), took_ms: t0.elapsed().as_millis() as u64, store_error: c.store_error.clone(), usage_full: u.full, usage_since: u.since, unread: c.unread.clone() }
 }
 
 /// Một app trong danh sách đã nhớ (không đọc lại), nếu có.
@@ -171,18 +177,30 @@ pub fn cached(id: &str) -> Option<App> {
     LIST.lock().ok()?.as_ref()?.apps.iter().find(|a| a.id == id).cloned()
 }
 
-/// Tên exe trong thư mục cài của mỗi app (liệt kê cấp 1–2, chia 6 luồng) – để khớp Prefetch.
-fn exe_lists(apps: &[App]) -> Vec<Vec<String>> {
-    let mut out = vec![Vec::new(); apps.len()];
+/// Chương trình của một app, để tra lịch sử chạy của Windows.
+#[derive(Default, Clone)]
+struct Programs {
+    /// tên exe trong thư mục cài (cấp 1–2), để khớp Prefetch
+    names: Vec<String>,
+    /// icon là chương trình của chính app, còn trên đĩa
+    icon: bool,
+}
+
+/// Tìm chương trình của mỗi app và ghi thư mục cài nào không còn (chia 6 luồng).
+fn programs(apps: &mut [App]) -> Vec<Programs> {
+    let mut out = vec![Programs::default(); apps.len()];
     let per = apps.len().div_ceil(MEASURE_WORKERS).max(1);
     std::thread::scope(|sc| {
-        for (chunk, slot) in apps.chunks(per).zip(out.chunks_mut(per)) {
+        for (chunk, slot) in apps.chunks_mut(per).zip(out.chunks_mut(per)) {
             sc.spawn(move || {
                 let mut buf = vec![0u64; du::BUF_U64];
-                for (a, s) in chunk.iter().zip(slot.iter_mut()) {
-                    if a.kind == "win32" && !a.location.is_empty() && std::path::Path::new(&a.location).is_dir() {
-                        *s = super::usage::exe_names(&a.location, &mut buf);
+                for (a, s) in chunk.iter_mut().zip(slot.iter_mut()).filter(|(a, _)| a.kind == "win32") {
+                    if local_dir(&a.location) {
+                        s.names = super::usage::exe_names(&a.location, &mut buf);
+                    } else {
+                        a.location_gone = util::on_local_drive(&a.location) && super::shell::gone(&a.location);
                     }
+                    s.icon = own_program(&a.icon, &a.command) && util::on_local_drive(&a.icon) && std::path::Path::new(&a.icon).is_file();
                 }
             });
         }
@@ -190,21 +208,28 @@ fn exe_lists(apps: &[App]) -> Vec<Vec<String>> {
     out
 }
 
+/// Icon là một chương trình của app, không phải bộ cài được giữ lại (Package Cache, Windows\Installer), trình gỡ, hay chương trình của trình
+/// khởi chạy / trình duyệt mà lệnh gỡ gọi.
+fn own_program(icon: &str, command: &str) -> bool {
+    let l = icon.to_lowercase();
+    if !l.ends_with(".exe") || !super::usage::telling(l.rsplit('\\').next().unwrap_or("")) || NOT_APP_DIR.iter().any(|b| l.contains(b)) {
+        return false;
+    }
+    let dir = |p: &str| p.rsplit_once('\\').map(|x| x.0.to_lowercase());
+    !launcher_call(command) || dir(&l) != dir(&command_program(command))
+}
+
 /// Lần dùng cuối từ bản usage hiện tại (chỉ so chuỗi trong bộ nhớ, ~1 ms cho vài trăm app).
-fn apply_usage(apps: &mut [App], exes: &[Vec<String>], u: &super::usage::Usage) {
-    for (a, names) in apps.iter_mut().zip(exes) {
+fn apply_usage(apps: &mut [App], programs: &[Programs], u: &super::usage::Usage) {
+    for (a, p) in apps.iter_mut().zip(programs) {
         let hit = if a.kind == "store" {
             super::leftovers::family_of(&a.key).and_then(|f| u.family(&f))
-        } else if !a.location.is_empty() {
-            u.in_dir(&a.location, names)
-        } else if a.icon.to_lowercase().ends_with(".exe") {
-            u.exe(&a.icon)
         } else {
-            None
+            u.in_dir(&a.location, &p.names).or_else(|| if p.icon { u.exe(&a.icon) } else { None })
         };
-        let (t, n) = hit.unwrap_or((0, 0));
-        a.last_used = t;
-        a.launches = n;
+        // không có gì để tra thì "không thấy" không nói lên điều gì
+        a.usage_known = hit.is_some() || a.kind == "store" || p.icon || p.names.iter().any(|n| super::usage::telling(n));
+        (a.last_used, a.launches) = hit.unwrap_or((0, 0));
     }
 }
 
@@ -254,10 +279,79 @@ pub(crate) const NOT_APP_DIR: &[&str] = &["\\windows\\", "\\temp\\", "\\package 
 fn guess_dir(file: &str) -> Option<String> {
     let dir = std::path::Path::new(file).parent()?.to_string_lossy().trim_end_matches('\\').to_owned();
     let l = format!("{}\\", dir.to_lowercase());
-    if dir.len() <= 3 || NOT_APP_DIR.iter().any(|b| l.contains(b)) || !measurable(&dir) || !std::path::Path::new(&dir).is_dir() {
+    if dir.len() <= 3 || NOT_APP_DIR.iter().any(|b| l.contains(b)) || !measurable(&dir) || !local_dir(&dir) {
         return None;
     }
     Some(dir)
+}
+
+/// Thư mục có thật trên ổ của máy này (đường dẫn mạng: không hỏi, coi là không).
+pub(crate) fn local_dir(p: &str) -> bool {
+    util::on_local_drive(p) && std::path::Path::new(p).is_dir()
+}
+
+/// Đường dẫn khai trong registry -> một cách viết duy nhất: mở %BIẾN%, bỏ ngoặc kép và `\` cuối, `/` -> `\`, giải `.` và `..`. Chỉ xử lý chuỗi,
+/// không đụng ổ đĩa. Rỗng = không phải đường dẫn đầy đủ.
+pub(crate) fn clean_path(raw: &str) -> String {
+    let p = util::expand_env(raw.trim().trim_matches('"'));
+    du::normalize_abs(p.strip_prefix(r"\\?\").unwrap_or(&p))
+        .and_then(|p| std::path::absolute(p).ok())
+        .and_then(|p| du::exact_abs(&p.to_string_lossy()))
+        .unwrap_or_default()
+}
+
+/// Thư mục cài đặt khai trong registry -> (thư mục, suy ra?). Vài app khai chính tệp chương trình: lấy thư mục chứa nó.
+pub(crate) fn clean_location(raw: &str) -> (String, bool) {
+    let p = clean_path(raw);
+    if p.len() <= 3 {
+        return Default::default(); // "C:\" = khai báo sai, đừng đo cả ổ
+    }
+    let l = p.to_lowercase();
+    if [".exe", ".ico", ".dll", ".msi"].iter().any(|x| l.ends_with(x)) && !local_dir(&p) {
+        return guess_dir(&p).map(|d| (d, true)).unwrap_or_default();
+    }
+    (p, false)
+}
+
+/// Chương trình đứng đầu một dòng lệnh.
+fn command_program(cmd: &str) -> String {
+    clean_path(&split_command(&util::expand_env(cmd)).0)
+}
+
+/// Lệnh gỡ chỉ nhờ một chương trình khác gỡ giúp (`steam://uninstall/…`, app web của trình duyệt, game Riot): tệp được chạy không phải của app
+/// này, và việc nó thoát ngay hay chạy mãi không nói lên app đã được gỡ chưa.
+fn launcher_call(cmd: &str) -> bool {
+    let l = cmd.to_ascii_lowercase();
+    ["://", "--uninstall-app-id=", "--uninstall-product"].iter().any(|k| l.contains(k))
+}
+
+/// App không khai thư mục cài (nhiều app Electron, NSIS): lấy thư mục chứa trình gỡ, rồi thư mục chứa icon. Không suy ra gì khi lệnh gỡ gọi
+/// chương trình khác, hoặc tệp đó nằm trong thư mục mà một ứng dụng khác khai (`declared`): đó là thư mục của trình khởi chạy, không phải của app này.
+fn guess_location(a: &mut App, declared: &[String]) {
+    if !a.location.is_empty() || a.msi || launcher_call(&a.command) {
+        return;
+    }
+    let of_other = |d: &String| declared.iter().any(|o| super::leftovers::inside(d, o));
+    if let Some(d) = [command_program(&a.command), a.icon.clone()].iter().find_map(|f| guess_dir(f).filter(|d| !of_other(d))) {
+        a.location = d;
+        a.location_guessed = true;
+    }
+}
+
+/// Thư mục cài mà các mục trong registry khai (bỏ thư mục chung).
+fn declared_locations() -> Vec<String> {
+    let mut out = Vec::new();
+    for (_, hive, flags, ..) in ROOTS {
+        let Some(root) = open_root(hive, flags) else { continue };
+        for key in root.enum_keys().flatten() {
+            let Ok(k) = root.open_subkey_with_flags(&key, KEY_READ) else { continue };
+            let p = clean_location(&s(&k, "InstallLocation")).0;
+            if !p.is_empty() && !super::leftovers::shared_spelling(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out
 }
 
 /// "20240131" -> ms Unix
@@ -299,6 +393,7 @@ fn uninstall_command(k: &RegKey, key: &str) -> (String, bool) {
     (raw, msi)
 }
 
+/// Một mục của khoá Uninstall. Chưa suy ra thư mục cài cho mục không khai (`guess_location` cần biết các mục khác).
 fn read_win32(code: &str, root: &RegKey, key: &str, scope: &'static str, arch: &'static str) -> Option<App> {
     let k = root.open_subkey_with_flags(key, KEY_READ).ok()?;
     let name = s(&k, "DisplayName");
@@ -321,23 +416,8 @@ fn read_win32(code: &str, root: &RegKey, key: &str, scope: &'static str, arch: &
     if installed == 0 {
         installed = key_time(&k);
     }
-    let mut location = util::expand_env(s(&k, "InstallLocation").trim_matches('"')).trim_end_matches('\\').to_owned();
-    if location.len() <= 3 {
-        location.clear(); // "C:\" = khai báo sai, đừng đo cả ổ
-    }
+    let (location, guessed) = clean_location(&s(&k, "InstallLocation"));
     let icon = icon_path(&s(&k, "DisplayIcon"));
-    // nhiều app (Electron, NSIS) không khai InstallLocation: lấy thư mục chứa trình gỡ, rồi thư mục chứa icon
-    let mut guessed = false;
-    if location.is_empty() && !msi {
-        let un = split_command(&util::expand_env(&command)).0;
-        for f in [un.as_str(), icon.as_str()] {
-            if let Some(d) = guess_dir(f) {
-                location = d;
-                guessed = true;
-                break;
-            }
-        }
-    }
     Some(App {
         id: format!("w|{code}|{key}"),
         kind: "win32",
@@ -348,7 +428,9 @@ fn read_win32(code: &str, root: &RegKey, key: &str, scope: &'static str, arch: &
         icon,
         location,
         location_guessed: guessed,
+        location_gone: false,
         last_used: 0,
+        usage_known: false,
         launches: 0,
         scope,
         arch,
@@ -387,13 +469,15 @@ fn win32_apps() -> (Vec<App>, Vec<String>) {
                 continue;
             }
             if let Some(a) = read_win32(code, &root, &key, scope, arch) {
-                // cùng một app ghi ở cả hai view / hai lần: giữ một
-                if seen.insert((a.name.to_lowercase(), a.version.clone(), a.scope)) {
+                // cùng một app ghi ở cả hai view / hai lần: giữ một. Lệnh gỡ khác nhau = app khác nhau (các app web trùng tên)
+                if seen.insert((a.name.to_lowercase(), a.version.clone(), a.scope, a.command.to_lowercase())) {
                     out.push(a);
                 }
             }
         }
     }
+    let declared: Vec<String> = out.iter().map(|a| a.location.clone()).filter(|l| !l.is_empty() && !super::leftovers::shared_spelling(l)).collect();
+    out.iter_mut().for_each(|a| guess_location(a, &declared));
     (out, unread)
 }
 
@@ -402,7 +486,11 @@ fn find_win32(id: &str) -> Option<App> {
     let mut it = id.splitn(3, '|');
     let (Some("w"), Some(code), Some(key)) = (it.next(), it.next(), it.next()) else { return None };
     let (_, hive, flags, scope, arch) = ROOTS.into_iter().find(|r| r.0 == code)?;
-    read_win32(code, &open_root(hive, flags)?, key, scope, arch)
+    let mut a = read_win32(code, &open_root(hive, flags)?, key, scope, arch)?;
+    if a.location.is_empty() {
+        guess_location(&mut a, &declared_locations());
+    }
+    Some(a)
 }
 
 /// Còn khoá gỡ không. Chỉ "không tìm thấy" mới tính là đã gỡ; không đọc được thì coi là còn.
@@ -491,7 +579,9 @@ fn store_app(p: &windows::ApplicationModel::Package) -> Option<App> {
         est_bytes: 0,
         location: p.InstalledPath().map(|h| h.to_string()).unwrap_or_default(),
         location_guessed: false,
+        location_gone: false,
         last_used: 0,
+        usage_known: true,
         launches: 0,
         icon: logo,
         scope: "user",
@@ -506,10 +596,16 @@ fn store_app(p: &windows::ApplicationModel::Package) -> Option<App> {
     })
 }
 
-fn store_package(full: &str) -> Option<windows::ApplicationModel::Package> {
+/// Gói của tài khoản này theo tên đầy đủ; Ok(None) = không có, Err = Windows không trả lời được (dịch vụ gói lỗi).
+fn store_package(full: &str) -> Result<Option<windows::ApplicationModel::Package>, String> {
     use windows::core::HSTRING;
     use windows::Management::Deployment::PackageManager;
-    PackageManager::new().and_then(|pm| pm.FindPackageByUserSecurityIdPackageFullName(&HSTRING::new(), &HSTRING::from(full))).ok()
+    match PackageManager::new().and_then(|pm| pm.FindPackageByUserSecurityIdPackageFullName(&HSTRING::new(), &HSTRING::from(full))) {
+        Ok(p) => Ok(Some(p)),
+        // không có gói = kết quả rỗng, windows-rs trả lỗi với mã S_OK
+        Err(e) if e.code().is_ok() => Ok(None),
+        Err(e) => Err(util::win_err(&e)),
+    }
 }
 
 fn store_apps(out: &mut Vec<App>) -> Result<(), String> {
@@ -538,22 +634,18 @@ fn store_apps(out: &mut Vec<App>) -> Result<(), String> {
 /// Đọc lại MỘT app theo id (app thường hoặc Store).
 pub fn find(id: &str) -> Option<App> {
     match id.strip_prefix("s|") {
-        Some(full) => store_app(&store_package(full)?),
+        Some(full) => store_app(&store_package(full).ok()??),
         None => find_win32(id),
     }
 }
 
-/// Gói còn cài cho tài khoản này không; None = Windows không trả lời được (dịch vụ gói lỗi).
-fn store_exists(full: &str) -> Option<bool> {
+/// Tài khoản này còn một gói chính cùng họ với `full` không, bản nào cũng tính (app vừa cập nhật thì tên đầy đủ đổi).
+fn store_left(full: &str) -> Result<bool, String> {
     use windows::core::HSTRING;
-    use windows::Management::Deployment::PackageManager;
-    let r = PackageManager::new().and_then(|pm| pm.FindPackageByUserSecurityIdPackageFullName(&HSTRING::new(), &HSTRING::from(full)));
-    match r {
-        Ok(_) => Some(true),
-        // không có gói = kết quả rỗng, windows-rs trả lỗi với mã S_OK
-        Err(e) if e.code().is_ok() => Some(false),
-        Err(_) => None,
-    }
+    use windows::Management::Deployment::{PackageManager, PackageTypes};
+    let Some(family) = super::leftovers::family_of(full) else { return store_package(full).map(|p| p.is_some()) };
+    let found = PackageManager::new().and_then(|pm| pm.FindPackagesByUserSecurityIdPackageFamilyNameWithPackageTypes(&HSTRING::new(), &HSTRING::from(family), PackageTypes::Main));
+    found.map(|v| v.into_iter().next().is_some()).map_err(|e| util::win_err(&e))
 }
 
 // ---------------- dung lượng thật ----------------
@@ -571,7 +663,7 @@ pub fn cached_size(path: &str) -> Option<(u64, u64)> {
 /// Kết quả đo còn mới, đủ cả tệp mới nhất (dùng chung cho thư mục liên quan / phần còn sót).
 pub(crate) fn cached_walk(path: &str) -> Option<Walked> {
     let m = SIZES.lock().ok()?;
-    m.get(&path.to_lowercase()).filter(|v| v.3.elapsed() < SIZE_TTL).map(|v| Walked { bytes: v.0, files: v.1, newest: v.2, done: true })
+    m.get(&path.to_lowercase()).filter(|v| v.3.elapsed() < SIZE_TTL).map(|v| Walked { bytes: v.0, files: v.1, newest: v.2, done: true, listed: true })
 }
 
 /// Ghi nhớ một lần đo XONG (đo dở thì không nhớ).
@@ -609,6 +701,8 @@ pub(crate) struct Walked {
     pub newest: i64,
     /// đo hết (false = hết hạn / bị dừng, số liệu là tối thiểu)
     pub done: bool,
+    /// liệt kê được chính thư mục gốc; false = chưa đo được gì (không có quyền, đường dẫn lạ), 0 byte không phải là số đo
+    pub listed: bool,
 }
 
 pub(crate) fn walk(root: &str, until: Instant, stop: &AtomicBool, buf: &mut [u64]) -> Walked {
@@ -620,11 +714,11 @@ pub(crate) fn walk(root: &str, until: Instant, stop: &AtomicBool, buf: &mut [u64
     while let Some(dir) = stack.pop() {
         n += 1;
         if n.is_multiple_of(64) && (Instant::now() > until || stop.load(Ordering::Relaxed)) {
-            return Walked { bytes, files, newest, done: false };
+            return Walked { bytes, files, newest, done: false, listed: true };
         }
         let mut z = dir.clone();
         z.push(0);
-        let _ = du::list_dir(&z, buf, |e| {
+        let read = du::list_dir(&z, buf, |e| {
             if e.attrs & DIR != 0 {
                 if e.attrs & REPARSE == 0 {
                     let mut c = Vec::with_capacity(dir.len() + 1 + e.name.len());
@@ -639,8 +733,11 @@ pub(crate) fn walk(root: &str, until: Instant, stop: &AtomicBool, buf: &mut [u64
                 files += 1;
             }
         });
+        if n == 1 && read.is_err() {
+            return Walked { bytes, files, newest, done: false, listed: false };
+        }
     }
-    Walked { bytes, files, newest, done: true }
+    Walked { bytes, files, newest, done: true, listed: true }
 }
 
 /// Thư mục đo được: có thật, không phải gốc ổ / thư mục hệ thống / thư mục chung của nhiều app.
@@ -657,7 +754,7 @@ pub(crate) fn measurable(p: &str) -> bool {
 /// Đo các thư mục (bỏ trùng), lớn trước; `emit(path, bytes, files, done)` sau mỗi thư mục. Dừng khi `stop` hoặc hết `budget`.
 pub fn measure(paths: &[String], budget: Duration, stop: &AtomicBool, emit: impl Fn(&str, u64, u64, bool) + Sync) {
     let mut seen = HashSet::new();
-    let todo: Vec<&String> = paths.iter().filter(|p| !p.is_empty() && measurable(p) && seen.insert(p.to_lowercase())).collect();
+    let todo: Vec<&String> = paths.iter().filter(|p| !p.is_empty() && measurable(p) && util::on_local_drive(p) && seen.insert(p.to_lowercase())).collect();
     let until = Instant::now() + budget;
     let next = AtomicUsize::new(0);
     std::thread::scope(|sc| {
@@ -676,9 +773,9 @@ pub fn measure(paths: &[String], budget: Duration, stop: &AtomicBool, emit: impl
                     }
                     let w = walk(p, until.min(Instant::now() + MEASURE_ITEM), stop, &mut buf);
                     remember_walk(p, &w);
-                    let Walked { bytes: b, files: f, done, .. } = w;
-                    if !stop.load(Ordering::Relaxed) {
-                        emit(p, b, f, done);
+                    // không liệt kê được: không báo gì, giao diện giữ số trình cài khai
+                    if w.listed && !stop.load(Ordering::Relaxed) {
+                        emit(p, w.bytes, w.files, w.done);
                     }
                 }
             });
@@ -688,141 +785,345 @@ pub fn measure(paths: &[String], budget: Duration, stop: &AtomicBool, emit: impl
 
 // ---------------- gỡ cài đặt ----------------
 
-static RUNNING: Mutex<Option<String>> = Mutex::new(None);
-static RUNNING_NAME: Mutex<Option<String>> = Mutex::new(None);
+/// App đang chờ trình gỡ, mỗi lúc một app: (id, tên; rỗng khi chưa đọc được).
+static RUNNING: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// Lượt gỡ mới nhất của mỗi app: gỡ lại app đó thì lượt cũ thôi theo dõi.
+static TURNS: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+/// Trình gỡ hết chạy mà khoá registry vẫn còn: chờ thêm (nhiều trình gỡ xoá khoá ở bước cuối).
+const KEY_GRACE: Duration = Duration::from_secs(5);
+/// Lệnh gỡ nhờ Steam, trình duyệt…: người dùng còn phải bấm trong cửa sổ của nó, chỉ giữ lượt gỡ chừng này.
+const LAUNCHER_HOLD: Duration = Duration::from_secs(3);
+/// Khoá registry đã mất mà tiến trình chính (không giống trình gỡ) vẫn mở mãi: thôi chờ nó.
+const LINGER: Duration = Duration::from_secs(60);
+/// Theo dõi trong nền tối đa chừng này sau khi thôi giữ lượt gỡ.
+const WATCH_MAX: Duration = Duration::from_secs(30 * 60);
+/// Khoá vừa mất: chờ chừng này rồi xem lại (bản cập nhật xoá khoá rồi ghi lại).
+const SETTLE: Duration = Duration::from_secs(3);
+/// Windows gỡ một gói Store lâu nhất chừng này thì thôi giữ lượt gỡ.
+const STORE_MAX: Duration = Duration::from_secs(5 * 60);
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 pub struct UninstallOut {
     pub id: String,
     pub name: String,
-    /// app đã biến mất khỏi danh sách (gỡ xong thật)
-    pub removed: bool,
+    /// - "removed": không còn trong danh sách ứng dụng (gỡ xong thật)
+    /// - "kept": trình gỡ đã đóng mà app vẫn còn (bị huỷ, hoặc lỗi trong `error`)
+    /// - "waiting": còn chờ người dùng bấm trong chương trình `via` (Steam, trình duyệt…), hoặc chờ Windows gỡ nốt (`via` rỗng)
+    /// - "detached": người dùng thôi chờ (hoặc quá hạn), trình gỡ có thể vẫn chạy
+    /// - "expired": theo dõi đủ 30 phút mà app vẫn còn
+    ///
+    /// Sau "kept" / "waiting" / "detached" app vẫn theo dõi trong nền và gửi đúng một lần nữa: "removed" hoặc "expired".
+    pub state: &'static str,
+    pub via: String,
+    /// kết quả tới sau một trong ba trạng thái ở trên: đừng tự xoá gì, hỏi lại người dùng
+    pub late: bool,
+    /// Windows Installer cần khởi động lại máy để gỡ nốt
+    pub restart: bool,
     pub error: Option<String>,
     pub took_ms: u64,
 }
 
 /// App đang được gỡ (id), nếu có.
 pub fn running() -> Option<String> {
-    RUNNING.lock().ok().and_then(|g| g.clone())
+    RUNNING.lock().ok()?.as_ref().map(|r| r.0.clone())
 }
 
 /// Tên ứng dụng đang chờ trình gỡ (chưa đọc được tên thì là mã của nó).
 pub fn running_name() -> Option<String> {
-    running().map(|id| RUNNING_NAME.lock().ok().and_then(|n| n.clone()).unwrap_or(id))
+    RUNNING.lock().ok()?.as_ref().map(|(id, name)| if name.is_empty() { id.clone() } else { name.clone() })
 }
 
-/// Bắt đầu gỡ `id`. Trả lỗi ngay nếu không chạy được trình gỡ; xong (gỡ hết / bị huỷ) thì gọi `done` trên luồng riêng.
-pub fn uninstall(id: &str, done: impl FnOnce(UninstallOut) + Send + 'static) -> Result<String, String> {
+fn set_running(v: Option<(String, String)>) {
+    if let Ok(mut g) = RUNNING.lock() {
+        *g = v;
+    }
+}
+
+/// Việc gỡ đã bắt đầu.
+enum Removal {
+    /// tên gói đầy đủ
+    Store(String),
+    Desktop { tracked: Tracked, app: Box<App>, launcher: bool, via: String },
+}
+
+/// Bắt đầu gỡ `id`. Trả lỗi ngay nếu không chạy được trình gỡ. `done` được gọi trên luồng riêng: một lần khi gỡ xong, hai lần khi còn phải theo dõi tiếp
+/// (xem `UninstallOut::state`).
+pub fn uninstall(id: &str, done: impl Fn(UninstallOut) + Send + 'static) -> Result<String, String> {
     {
         let mut g = RUNNING.lock().map_err(|_| tr!("errors.lock"))?;
-        if let Some(cur) = g.as_ref() {
+        if let Some((cur, _)) = g.as_ref() {
             return Err(if cur == id { tr!("apps.err.uninstalling_this") } else { tr!("apps.err.uninstalling_other") });
         }
-        *g = Some(id.to_owned());
+        *g = Some((id.to_owned(), String::new()));
         STOP_WAIT.store(false, Ordering::Relaxed);
     }
-    let set_name = |n: Option<&str>| {
-        if let Ok(mut g) = RUNNING_NAME.lock() {
-            *g = n.map(str::to_owned);
-        }
-    };
-    set_name(None);
-    let release = || {
-        if let Ok(mut g) = RUNNING.lock() {
-            *g = None;
-        }
-    };
     let t0 = Instant::now();
-    if let Some(full) = id.strip_prefix("s|") {
-        let full = full.to_owned();
-        let name = list_store_name(&full);
-        set_name(Some(&name));
-        let id = id.to_owned();
-        let name2 = name.clone();
+    let started = start_removal(id).and_then(|(name, job)| {
+        set_running(Some((id.to_owned(), name.clone())));
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let turn = NEXT.fetch_add(1, Ordering::Relaxed) as u64;
+        TURNS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), turn);
+        let mut out = UninstallOut { id: id.to_owned(), name: name.clone(), ..Default::default() };
         let run = move || {
-            let error = remove_package(&full).err();
-            let removed = store_exists(&full).map_or(error.is_none(), |there| !there);
-            if let Ok(mut m) = SIZES.lock() {
-                m.clear();
-            }
+            follow(job, t0, &mut out);
+            out.took_ms = t0.elapsed().as_millis() as u64;
+            clear_sizes();
             invalidate();
-            if let Ok(mut g) = RUNNING.lock() {
-                *g = None;
+            set_running(None);
+            util::log_line(&format!("[Ứng dụng] Gỡ {}: {}{}", out.name, out.state, out.error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default()));
+            done(out.clone());
+            if out.state == "removed" {
+                return;
             }
-            util::log_line(&format!("[Ứng dụng] Gỡ gói {full}: {}", if removed { "xong".to_owned() } else { error.clone().unwrap_or_default() }));
-            done(UninstallOut { id, name: name2, removed, error: if removed { None } else { error }, took_ms: t0.elapsed().as_millis() as u64 });
+            let gone = watch(&out.id, turn);
+            if !is_turn(&out.id, turn) {
+                return; // người dùng đã gỡ lại app này
+            }
+            if gone {
+                clear_sizes();
+                invalidate();
+                util::log_line(&format!("[Ứng dụng] {} đã được gỡ sau {} giây", out.name, t0.elapsed().as_secs()));
+            }
+            done(UninstallOut { state: if gone { "removed" } else { "expired" }, late: true, error: None, took_ms: t0.elapsed().as_millis() as u64, ..out });
         };
         // Windows không cấp được luồng: báo lỗi, không để app thoát và không giữ mãi trạng thái "đang gỡ"
-        if let Err(e) = std::thread::Builder::new().spawn(run) {
-            release();
-            return Err(e.to_string());
-        }
-        return Ok(name);
+        std::thread::Builder::new().spawn(run).map_err(|e| e.to_string())?;
+        Ok(name)
+    });
+    if started.is_err() {
+        set_running(None);
     }
-    let Some(app) = find_win32(id) else {
-        release();
-        return Err(tr!("apps.err.gone_maybe_removed"));
-    };
+    started
+}
+
+fn start_removal(id: &str) -> Result<(String, Removal), String> {
+    if let Some(full) = id.strip_prefix("s|") {
+        return Ok((list_store_name(full), Removal::Store(full.to_owned())));
+    }
+    let app = find_win32(id).ok_or_else(|| tr!("apps.err.gone_maybe_removed"))?;
     if !app.can_uninstall {
-        release();
         return Err(tr!("apps.err.cannot_uninstall"));
     }
-    set_name(Some(&app.name));
-    let mut tracked = match launch(&app.command, app.scope) {
-        Ok(t) => t,
-        Err(e) => {
-            release();
-            return Err(e);
-        }
-    };
+    let launcher = launcher_call(&app.command);
+    let via = launcher_name(&app, launcher);
+    let tracked = launch(&app.command, app.scope)?;
     util::log_line(&format!("[Ứng dụng] Gỡ {}: {}", app.name, app.command));
-    let (id, name) = (id.to_owned(), app.name.clone());
-    let run = move || {
-        tracked.wait(t0 + UNINSTALL_MAX, &app.location);
-        // trình gỡ thường xoá khoá registry ở cuối; chờ thêm chút cho chắc
-        let mut removed = !win32_exists(&id);
-        for _ in 0..10 {
-            if removed {
-                break;
+    Ok((app.name.clone(), Removal::Desktop { tracked, app: Box::new(app), launcher, via }))
+}
+
+/// Chương trình khác mà lệnh gỡ của app nhờ tới: tên ứng dụng có thư mục cài chứa nó, không có thì tên tệp (khi chắc là lệnh nhờ). Rỗng = trình gỡ của
+/// chính app.
+fn launcher_name(app: &App, sure: bool) -> String {
+    let p = command_program(&app.command);
+    let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
+    let all = list.iter().flat_map(|c| &c.apps);
+    let owner = all
+        .filter(|a| a.id != app.id && !a.location.is_empty() && (sure || !a.location_guessed) && !super::leftovers::shared_spelling(&a.location))
+        .filter(|a| super::leftovers::inside(&p, &a.location))
+        .max_by_key(|a| a.location.len());
+    match owner {
+        // trình gỡ nằm trong thư mục của chính app thì không phải nhờ ai
+        Some(o) if sure || app.location.is_empty() || !super::leftovers::inside(&p, &app.location) => o.name.clone(),
+        _ if sure => std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// Giữ lượt gỡ cho tới khi biết kết quả; ghi vào `out`.
+fn follow(job: Removal, t0: Instant, out: &mut UninstallOut) {
+    match job {
+        Removal::Store(full) => {
+            (out.state, out.error) = store_end(remove_package(&full), || store_left(&full));
+        }
+        Removal::Desktop { mut tracked, app, launcher, via } => {
+            out.state = follow_desktop(&mut tracked, &app, launcher, t0 + UNINSTALL_MAX);
+            if out.state == "kept" && !via.is_empty() {
+                out.state = "waiting"; // chương trình khác đã nhận lời, chưa gỡ xong
+            }
+            if out.state == "waiting" {
+                out.via = via;
+            }
+            if app.msi && matches!(out.state, "removed" | "kept") {
+                let (why, restart) = tracked.exit_code().map(msi_end).unwrap_or_default();
+                out.restart = restart;
+                out.error = why.filter(|_| out.state == "kept");
+            }
+        }
+    }
+}
+
+/// Theo dõi khoá registry VÀ trình gỡ: xong khi khoá đã mất và không còn tiến trình gỡ nào.
+fn follow_desktop(tracked: &mut Tracked, app: &App, launcher: bool, until: Instant) -> &'static str {
+    let there = || win32_exists(&app.id);
+    let stop = || STOP_WAIT.load(Ordering::Relaxed) || Instant::now() > until;
+    if launcher {
+        // tiến trình vừa mở chuyển lời cho chương trình đang chạy rồi thoát, hoặc chính là chương trình đó và chạy mãi: không nói lên điều gì
+        let hold = Instant::now() + LAUNCHER_HOLD;
+        while there() {
+            if stop() || Instant::now() > hold {
+                return "waiting";
             }
             std::thread::sleep(Duration::from_millis(500));
-            removed = !win32_exists(&id);
         }
-        if let Ok(mut m) = SIZES.lock() {
-            m.clear();
-        }
-        invalidate();
-        if let Ok(mut g) = RUNNING.lock() {
-            *g = None;
-        }
-        util::log_line(&format!("[Ứng dụng] Gỡ {} {}", app.name, if removed { "xong" } else { "chưa xong (bị huỷ?)" }));
-        done(UninstallOut { id, name: app.name, removed, error: None, took_ms: t0.elapsed().as_millis() as u64 });
-    };
-    if let Err(e) = std::thread::Builder::new().spawn(run) {
-        release();
-        return Err(e.to_string());
+        return "removed";
     }
-    Ok(name)
+    tracked.find(&stop);
+    let (mut quiet, mut gone) = (None, None);
+    loop {
+        let alive = tracked.alive(&app.location);
+        if there() {
+            gone = None;
+        } else if !alive || gone.get_or_insert_with(Instant::now).elapsed() > LINGER && !tracked.uninstalling(&app.location) {
+            return "removed";
+        }
+        if stop() {
+            return if there() { "detached" } else { "removed" };
+        }
+        if alive {
+            quiet = None;
+        } else if quiet.get_or_insert_with(Instant::now).elapsed() > KEY_GRACE {
+            return "kept";
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Kết quả gỡ một gói Store: (trạng thái, lỗi). `r`: Ok(true) = Windows báo xong, Ok(false) = thôi chờ. `left`: tài khoản này còn gói nào cùng họ không
+/// (app vừa cập nhật thì tên đầy đủ đổi mà app vẫn còn). Không hỏi được thì không bao giờ coi là đã gỡ.
+fn store_end(r: Result<bool, String>, left: impl Fn() -> Result<bool, String>) -> (&'static str, Option<String>) {
+    if r == Ok(false) {
+        return (if STOP_WAIT.load(Ordering::Relaxed) { "detached" } else { "waiting" }, None);
+    }
+    match (left(), r) {
+        (Ok(false), _) => ("removed", None),
+        (_, Err(e)) => ("kept", Some(e)),
+        (Ok(true), Ok(_)) => ("kept", Some(tr!("apps.err.store_still"))),
+        (Err(_), Ok(_)) => ("waiting", None),
+    }
+}
+
+/// Mã thoát của Windows Installer -> (lý do chưa gỡ được, cần khởi động lại máy).
+fn msi_end(code: u32) -> (Option<String>, bool) {
+    let why = match code {
+        0 => None,
+        3010 | 1641 => return (None, true),
+        1602 => Some(tr!("apps.err.msi_cancelled")),
+        1603 => Some(tr!("apps.err.msi_failed")),
+        1605 => Some(tr!("apps.err.msi_unknown")),
+        1612 => Some(tr!("apps.err.msi_no_source")),
+        1618 => Some(tr!("apps.err.msi_busy")),
+        c => Some(tr!("apps.err.msi_code", code = c)),
+    };
+    (why, false)
+}
+
+fn is_turn(id: &str, turn: u64) -> bool {
+    TURNS.lock().unwrap_or_else(|e| e.into_inner()).get(id) == Some(&turn)
+}
+
+/// App còn trong danh sách của Windows; không hỏi được thì coi là còn.
+fn still_there(id: &str) -> bool {
+    match id.strip_prefix("s|") {
+        Some(full) => store_left(full).unwrap_or(true),
+        None => win32_exists(id),
+    }
+}
+
+/// Chờ trong nền tới khi app biến mất thật (true); hết hạn hoặc có lượt gỡ mới thì false. Không hỏi vòng: Windows báo khi khoá chứa nó đổi.
+fn watch(id: &str, turn: u64) -> bool {
+    let until = Instant::now() + WATCH_MAX;
+    let change = KeyChange::of(id);
+    loop {
+        // đăng ký trước rồi mới xem, để không lỡ thay đổi xảy ra ở giữa
+        let armed = change.arm();
+        if !is_turn(id, turn) {
+            return false;
+        }
+        if !still_there(id) {
+            std::thread::sleep(SETTLE);
+            if !still_there(id) {
+                return is_turn(id, turn);
+            }
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        change.wait(armed, left);
+    }
+}
+
+/// Báo khi một khoá con được thêm / xoá dưới khoá chứa app.
+struct KeyChange {
+    key: Option<RegKey>,
+    event: windows::Win32::Foundation::HANDLE,
+}
+
+impl KeyChange {
+    fn of(id: &str) -> Self {
+        use windows::Win32::System::Threading::CreateEventW;
+        let key = if id.starts_with("s|") {
+            RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(STORE_REPO, KEY_READ).ok()
+        } else {
+            let code = id.split('|').nth(1).unwrap_or_default();
+            ROOTS.into_iter().find(|r| r.0 == code).and_then(|(_, hive, flags, ..)| open_root(hive, flags))
+        };
+        KeyChange { key, event: unsafe { CreateEventW(None, false, false, None) }.unwrap_or_default() }
+    }
+
+    fn arm(&self) -> bool {
+        use windows::Win32::System::Registry::{RegNotifyChangeKeyValue, HKEY, REG_NOTIFY_CHANGE_NAME};
+        let Some(k) = self.key.as_ref().filter(|_| !self.event.is_invalid()) else { return false };
+        unsafe { RegNotifyChangeKeyValue(HKEY(k.raw_handle() as _), false, REG_NOTIFY_CHANGE_NAME, Some(self.event), true) }.is_ok()
+    }
+
+    fn wait(&self, armed: bool, left: Duration) {
+        if armed {
+            unsafe { windows::Win32::System::Threading::WaitForSingleObject(self.event, left.as_millis() as u32) };
+        } else {
+            std::thread::sleep(left.min(Duration::from_secs(5)));
+        }
+    }
+}
+
+impl Drop for KeyChange {
+    fn drop(&mut self) {
+        if !self.event.is_invalid() {
+            let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.event) };
+        }
+    }
 }
 
 fn list_store_name(full: &str) -> String {
     store_package(full)
+        .ok()
+        .flatten()
         .and_then(|p| p.DisplayName().ok())
         .map(|h| h.to_string())
         .unwrap_or_else(|| full.split('_').next().unwrap_or(full).to_owned())
 }
 
-fn remove_package(full: &str) -> Result<(), String> {
+/// Nhờ Windows gỡ gói. Ok(true) = Windows báo xong; Ok(false) = thôi chờ (người dùng bấm, hoặc quá lâu), Windows vẫn đang gỡ.
+fn remove_package(full: &str) -> Result<bool, String> {
     use windows::core::HSTRING;
     use windows::Management::Deployment::PackageManager;
     let pm = PackageManager::new().map_err(|e| util::win_err(&e))?;
-    let r = pm.RemovePackageAsync(&HSTRING::from(full)).and_then(|op| op.join()).map_err(|e| util::win_err(&e))?;
+    let op = pm.RemovePackageAsync(&HSTRING::from(full)).map_err(|e| util::win_err(&e))?;
+    let until = Instant::now() + STORE_MAX;
+    // AsyncStatus::Started = 0
+    while op.Status().map_err(|e| util::win_err(&e))?.0 == 0 {
+        if STOP_WAIT.load(Ordering::Relaxed) || Instant::now() > until {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let r = op.GetResults().map_err(|e| util::win_err(&e))?;
     let code = r.ExtendedErrorCode().map(|h| h.0).unwrap_or(0);
     if code < 0 {
         let text = r.ErrorText().map(|h| h.to_string()).unwrap_or_default();
         return Err(if text.trim().is_empty() { tr!("apps.err.win_code", code = format!("{code:08X}")) } else { text.trim().to_owned() });
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Mở trình sửa (ModifyPath / MsiExec /I) – không theo dõi.
@@ -845,7 +1146,7 @@ pub fn modify(id: &str) -> Result<(), String> {
     launch(&cmd, app.scope).map(drop)
 }
 
-/// "Thôi chờ" trình gỡ hiện tại (người dùng bấm; xong thì đọc lại registry như bình thường).
+/// "Thôi chờ" trình gỡ hiện tại (người dùng bấm): nhả lượt gỡ, app vẫn theo dõi trong nền (`watch`).
 static STOP_WAIT: AtomicBool = AtomicBool::new(false);
 
 pub fn stop_waiting() {
@@ -910,8 +1211,10 @@ fn grow_family(family: &mut HashSet<u32>, tree: &[(u32, u32, String)]) {
 struct Tracked {
     process: windows::Win32::Foundation::HANDLE,
     job: Option<windows::Win32::Foundation::HANDLE>,
-    /// Explorer mở giúp: (tên exe, giờ nhờ mở). Chưa biết tiến trình nào, `wait` tự tìm.
+    /// Explorer mở giúp: (tên exe, giờ nhờ mở). Chưa biết tiến trình nào, `find` tự tìm.
     asked: Option<(String, u64)>,
+    /// PID của nó và mọi con cháu đã thấy (chỉ dùng khi không có job)
+    family: HashSet<u32>,
 }
 
 /// Explorer không báo gì về chương trình nó mở: hết từng này thời gian mà không thấy tiến trình và cũng không có hộp UAC đang hỏi
@@ -949,56 +1252,43 @@ pub(super) fn find_started(name: &str, since: u64, stop: &dyn Fn() -> bool) -> O
 }
 
 impl Tracked {
-    /// Chờ tới khi job hết tiến trình (không có job: tới khi nó và con cháu của nó thoát), tối đa tới `until` / tới khi người
-    /// dùng bấm "Thôi chờ". Trình gỡ chính đã thoát mà chỉ còn chương trình KHÔNG phải trình gỡ (trình duyệt mở
-    /// trang khảo sát, app vừa được mở lại…) thì cũng coi là xong.
-    fn wait(&mut self, until: Instant, location: &str) {
-        use windows::Win32::System::JobObjects::{JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION};
-        use windows::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
+    /// Explorer mở giúp: tìm tiến trình đó trước.
+    fn find(&mut self, stop: &dyn Fn() -> bool) {
         if let Some((name, since)) = self.asked.take() {
-            let stop = || Instant::now() > until || STOP_WAIT.load(Ordering::Relaxed);
-            self.process = find_started(&name, since, &stop).unwrap_or_default();
+            self.process = find_started(&name, since, stop).unwrap_or_default();
         }
-        if self.process.is_invalid() {
-            return; // không có tiến trình nào để theo dõi
-        }
-        let main = unsafe { GetProcessId(self.process) };
-        let mut family = HashSet::from([main]);
-        loop {
-            if Instant::now() > until || STOP_WAIT.load(Ordering::Relaxed) {
-                return;
+    }
+
+    fn main_done(&self) -> bool {
+        unsafe { windows::Win32::System::Threading::WaitForSingleObject(self.process, 0) }.0 == 0
+    }
+
+    /// Trình gỡ còn chạy: tiến trình chính chưa thoát, hoặc còn tiến trình con là trình gỡ (NSIS / Inno chép mình ra Temp rồi chạy lại). Chương trình KHÔNG
+    /// phải trình gỡ (trình duyệt mở trang khảo sát, app vừa được mở lại…) thì không tính.
+    fn alive(&mut self, location: &str) -> bool {
+        !self.process.is_invalid() && (!self.main_done() || self.uninstalling(location))
+    }
+
+    /// Còn tiến trình nào (kể cả tiến trình chính) trông như trình gỡ không.
+    fn uninstalling(&mut self, location: &str) -> bool {
+        let pids = match self.job {
+            Some(job) => job_pids(job),
+            None => {
+                let main = unsafe { windows::Win32::System::Threading::GetProcessId(self.process) };
+                self.family.insert(main);
+                let tree = util::process_tree();
+                grow_family(&mut self.family, &tree);
+                let done = self.main_done();
+                tree.iter().map(|t| t.0).filter(|p| self.family.contains(p) && !(done && *p == main)).collect()
             }
-            match self.job {
-                Some(job) => {
-                    let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-                    let ok = unsafe {
-                        QueryInformationJobObject(Some(job), JobObjectBasicAccountingInformation, &mut info as *mut _ as *mut _, std::mem::size_of_val(&info) as u32, None)
-                    }
-                    .is_ok();
-                    if !ok || info.ActiveProcesses == 0 {
-                        return;
-                    }
-                    let main_done = unsafe { WaitForSingleObject(self.process, 0) }.0 == 0;
-                    if main_done && !job_pids(job).iter().any(|&pid| uninstaller_like(pid, location)) {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(500));
-                }
-                None => {
-                    grow_family(&mut family, &util::process_tree());
-                    let main_done = unsafe { WaitForSingleObject(self.process, 500) }.0 == 0;
-                    if main_done {
-                        let tree = util::process_tree();
-                        grow_family(&mut family, &tree);
-                        let left = tree.iter().map(|t| t.0).filter(|p| *p != main && family.contains(p)).any(|p| uninstaller_like(p, location));
-                        if !left {
-                            return;
-                        }
-                        std::thread::sleep(Duration::from_millis(500));
-                    }
-                }
-            }
-        }
+        };
+        pids.into_iter().any(|p| uninstaller_like(p, location))
+    }
+
+    /// Mã thoát của tiến trình chính, khi nó đã thoát.
+    fn exit_code(&self) -> Option<u32> {
+        let mut code = 0;
+        (!self.process.is_invalid() && self.main_done() && unsafe { windows::Win32::System::Threading::GetExitCodeProcess(self.process, &mut code) }.is_ok()).then_some(code)
     }
 }
 
@@ -1117,7 +1407,7 @@ fn launch(cmd: &str, scope: &str) -> Result<Tracked, String> {
             }
             _ => None,
         };
-        Ok(Tracked { process: pi.hProcess, job, asked: None })
+        Ok(Tracked { process: pi.hProcess, job, asked: None, family: Default::default() })
     }
 }
 
@@ -1132,7 +1422,7 @@ fn launch_as_user(cmd: &str) -> Result<Tracked, String> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let since = util::file_time_now();
     super::shell::run_as_user(&exe, &args).map_err(|e| tr!("apps.err.no_desktop", e = util::win_err(&e)))?;
-    Ok(Tracked { process: Default::default(), job: None, asked: Some((name, since)) })
+    Ok(Tracked { process: Default::default(), job: None, asked: Some((name, since)), family: Default::default() })
 }
 
 fn launch_elevated(cmd: &str) -> Result<Tracked, String> {
@@ -1151,7 +1441,7 @@ fn launch_elevated(cmd: &str) -> Result<Tracked, String> {
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| tr!("apps.err.run_uninstaller", e = util::win_err(&e)))?;
-    Ok(Tracked { process: info.hProcess, job: None, asked: None })
+    Ok(Tracked { process: info.hProcess, job: None, asked: None, family: Default::default() })
 }
 
 // ---------------- cho trợ lý AI ----------------
@@ -1181,12 +1471,12 @@ pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: b
     match sort {
         "name" => apps.sort_by_key(|a| a.name.to_lowercase()),
         "date" => apps.sort_by_key(|a| std::cmp::Reverse(a.installed)),
-        // lâu không dùng trước (không rõ = 0 lên đầu nhưng chỉ khi có dữ liệu đầy đủ mới đáng tin)
-        "last_used" => apps.sort_by_key(|a| a.last_used),
+        // lâu không dùng trước; không biết có dùng hay không thì xuống cuối
+        "last_used" => apps.sort_by_key(|a| (a.last_used == 0 && a.launches == 0 && !(all.usage_full && a.usage_known), a.last_used)),
         _ => apps.sort_by_key(|a| std::cmp::Reverse(size(a))),
     }
     let total = apps.len();
-    let full = super::usage::get().full;
+    let full = all.usage_full;
     let mut s = format!(
         "{} ứng dụng{} ({} app thường, {} app Store). Dung lượng: \"đo\" = đo thư mục cài đặt thật, \"≈\" = trình cài tự khai (thường thiếu dữ liệu trong AppData). \"Dùng lần cuối\" = lần Windows thấy một chương trình của app chạy (BAM/Prefetch, cần Admin{}) + số lần mở từ Start/Explorer; chương trình chạy nền tự động cũng tính.\n",
         total,
@@ -1197,14 +1487,15 @@ pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: b
     );
     for a in apps.iter().take(limit) {
         let sz = match cached_size(&a.location) {
+            _ if a.location_gone => "thư mục cài không còn".into(),
             Some((b, f)) => format!("{} đo ({} tệp)", du::sz(b), f),
             None if a.est_bytes > 0 => format!("≈{}", du::sz(a.est_bytes)),
             None => "?".into(),
         };
         let used = if a.last_used > 0 || a.launches > 0 {
             format!("dùng lần cuối {}", super::usage::describe(a.last_used, a.launches))
-        } else if full {
-            "chưa thấy dùng gần đây".to_owned()
+        } else if full && a.usage_known {
+            if all.usage_since > 0 { format!("chưa thấy dùng từ {}", short_date(all.usage_since)) } else { "chưa thấy dùng gần đây".to_owned() }
         } else {
             "lần dùng: không rõ".to_owned()
         };
@@ -1270,12 +1561,160 @@ mod tests {
         assert_eq!(percent_decode("C:/%ệ/%C4%90/%"), "C:/%ệ/Đ/%");
     }
 
+    #[test]
+    fn install_folders_get_one_spelling() {
+        assert_eq!(clean_path(r#""D:/Riot Games/League\""#), r"D:\Riot Games\League");
+        assert_eq!(clean_path(r"C:\Users\A\AppData\Roaming\..\Local\OP.GG\"), r"C:\Users\A\AppData\Local\OP.GG");
+        assert_eq!(clean_path(r"\\?\C:\Tools\.\X"), r"C:\Tools\X");
+        assert_eq!(clean_path(r"%SystemRoot%\Fonts").to_lowercase(), format!(r"{}\fonts", util::windir().to_lowercase()));
+        assert_eq!(clean_path(r"\\may-chu\app"), r"\\may-chu\app");
+        for bad in ["", "   ", "Steam", r"..\x", "C:"] {
+            assert_eq!(clean_path(bad), "", "{bad}");
+        }
+        assert_eq!(clean_location(r"C:\"), (String::new(), false));
+        // khai chính tệp chương trình -> thư mục chứa nó, coi là suy ra
+        let dir = std::env::current_dir().unwrap().join("src");
+        let dir = dir.to_str().unwrap();
+        assert_eq!(clean_location(&format!(r"{dir}\App.exe")), (dir.to_owned(), true));
+        assert_eq!(clean_location(&dir.replace('\\', "/")), (dir.to_owned(), false));
+        assert_eq!(clean_location(r"C:\Windows\explorer.exe"), (String::new(), false));
+    }
+
+    #[test]
+    fn launcher_folders_are_not_guessed() {
+        let dir = std::env::current_dir().unwrap().join("src");
+        let dir = dir.to_str().unwrap();
+        let guess = |command: String, icon: &str, declared: &[String]| {
+            let mut a = App { command, icon: icon.into(), ..Default::default() };
+            guess_location(&mut a, declared);
+            (a.location, a.location_guessed)
+        };
+        let none = (String::new(), false);
+        assert_eq!(guess(format!(r#""{dir}\uninstall.exe" /S"#), "", &[]), (dir.to_owned(), true));
+        for args in ["steam://uninstall/730", "--profile-directory=Default --uninstall-app-id=abc", "--uninstall-product=lol --uninstall-patchline=live"] {
+            assert_eq!(guess(format!(r#""{dir}\steam.exe" {args}"#), &format!(r"{dir}\x.exe"), &[]), none, "{args}");
+        }
+        // chương trình nằm trong thư mục một ứng dụng khác khai
+        assert_eq!(guess(format!(r"{dir}\remover.exe -game x"), "", &[dir.to_uppercase()]), none);
+        let icon = format!(r"{dir}\core\app.exe");
+        assert_eq!(guess(r"C:\Windows\x.exe".into(), &icon, &[]), (format!(r"{dir}\core"), true));
+    }
+
+    #[test]
+    fn unknown_use_is_not_unused() {
+        let cmd = r#""C:\Steam\steam.exe" steam://uninstall/1"#;
+        assert!(own_program(r"C:\Tool\tool.exe", "x"));
+        for (icon, command) in [(r"C:\Tool\tool.ico", "x"), (r"C:\Tool\unins000.exe", "x"), (r"C:\ProgramData\Package Cache\{1}\Python.exe", "x"), (r"C:\Windows\Installer\{1}\pwsh.exe", "x"), (r"C:\Steam\steam.exe", cmd)] {
+            assert!(!own_program(icon, command), "{icon}");
+        }
+        assert!(own_program(r"C:\Games\game.exe", cmd));
+        let app = |kind: &'static str, location: &str| App { kind, location: location.into(), key: "A.B_1.0_x64__8wekyb3d8bbwe".into(), ..Default::default() };
+        let mut v = [app("win32", ""), app("win32", r"C:\A"), app("win32", r"C:\B"), app("store", "")];
+        let names = |n: &str| Programs { names: vec![n.into()], icon: false };
+        apply_usage(&mut v, &[Programs::default(), names("uninstall.exe"), names("Tool.exe"), Programs::default()], &Default::default());
+        assert_eq!(v.map(|a| a.usage_known), [false, false, true, true]);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_has_no_size() {
+        let mut buf = vec![0u64; du::BUF_U64];
+        let w = walk(r"C:\fomeg-khong-co-that", Instant::now() + Duration::from_secs(5), &AtomicBool::new(false), &mut buf);
+        assert!(!w.listed && !w.done);
+        measure(&[r"C:\fomeg-khong-co-that".into()], Duration::from_secs(5), &AtomicBool::new(false), |p, _, _, _| panic!("không được báo số đo: {p}"));
+        let w = walk(&std::env::current_dir().unwrap().join("src").to_string_lossy(), Instant::now() + Duration::from_secs(5), &AtomicBool::new(false), &mut buf);
+        assert!(w.listed && w.done && w.bytes > 0);
+    }
+
+    #[test]
+    fn removal_results() {
+        let e = |s: &str| Err::<bool, String>(s.into());
+        assert_eq!(store_end(Ok(true), || Ok(false)), ("removed", None));
+        // gói tự biến mất dù lệnh gỡ báo lỗi
+        assert_eq!(store_end(e("x"), || Ok(false)), ("removed", None));
+        assert_eq!(store_end(e("x"), || Ok(true)), ("kept", Some("x".into())));
+        // không hỏi lại được: không bao giờ coi là đã gỡ
+        assert_eq!(store_end(e("x"), || e("y")), ("kept", Some("x".into())));
+        assert_eq!(store_end(Ok(true), || e("y")), ("waiting", None));
+        // bản khác của cùng app vẫn còn
+        assert_eq!(store_end(Ok(true), || Ok(true)).0, "kept");
+        assert_eq!(store_end(Ok(false), || panic!("Windows còn đang gỡ")), ("waiting", None));
+        assert_eq!((msi_end(0), msi_end(3010), msi_end(1641)), ((None, false), (None, true), (None, true)));
+        assert!(msi_end(1618).0.unwrap().contains("1618") && msi_end(1234).0.unwrap().contains("1234") && !msi_end(1602).1);
+        assert!(!still_there("w|u|fomeg-khong-co-that") && still_there("w|u|") == win32_exists("w|u|"));
+        assert!(!still_there("s|Fomeg.KhongCo_1.0.0.0_x64__8wekyb3d8bbwe") || store_left("Fomeg.KhongCo_1.0.0.0_x64__8wekyb3d8bbwe").is_err());
+    }
+
+    /// Chạy "trình gỡ" thật (cmd.exe) cho các mục do chính test ghi vào HKCU: gỡ xong ngay, bị huỷ, và nhờ chương trình khác gỡ.
+    #[test]
+    fn machine_uninstall_follows_the_registry_key() {
+        if crate::is_elevated() {
+            eprintln!("bỏ qua: app quyền Admin mở trình gỡ qua Explorer của màn hình nền");
+            return;
+        }
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let key = |n: &str| format!("fomeg-test-{}-{n}", std::process::id());
+        let sys = util::system_dir().display().to_string();
+        let make = |n: &str, args: &str| {
+            let (k, _) = hkcu.create_subkey(format!(r"{UNINSTALL}\{}", key(n))).unwrap();
+            k.set_value("DisplayName", &format!("Fomeg test {n}")).unwrap();
+            k.set_value("UninstallString", &format!(r#""{sys}\cmd.exe" /c {args}"#)).unwrap();
+            format!("w|u|{}", key(n))
+        };
+        struct Clean(Vec<String>);
+        impl Drop for Clean {
+            fn drop(&mut self) {
+                self.0.iter().for_each(|k| drop(RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(format!(r"{UNINSTALL}\{k}"))));
+            }
+        }
+        let _clean = Clean(["steam", "cancel", "ok"].map(key).to_vec());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let run = |id: &str| {
+            let tx = tx.clone();
+            uninstall(id, move |r| tx.send((r.id, r.state, r.via, r.late, r.error)).unwrap())
+        };
+        let next = || rx.recv_timeout(Duration::from_secs(20)).expect("phải có kết quả");
+
+        let steam = make("steam", "exit steam://uninstall/1");
+        assert_eq!(run(&steam).unwrap(), "Fomeg test steam");
+        assert!(run(&steam).is_err(), "mỗi lúc một trình gỡ");
+        assert_eq!(next(), (steam.clone(), "waiting", "cmd".into(), false, None));
+        assert!(running().is_none(), "đã nhả lượt gỡ");
+
+        let cancel = make("cancel", "exit 0");
+        run(&cancel).unwrap();
+        assert_eq!(next(), (cancel.clone(), "kept", String::new(), false, None));
+
+        // xong muộn: cả hai vẫn đang được theo dõi
+        for n in ["steam", "cancel"] {
+            hkcu.delete_subkey_all(format!(r"{UNINSTALL}\{}", key(n))).unwrap();
+        }
+        let mut late = [next(), next()];
+        late.sort_by(|a, b| b.0.cmp(&a.0));
+        assert_eq!(late.map(|r| (r.0, r.1, r.3)), [(steam, "removed", true), (cancel, "removed", true)]);
+
+        let ok = make("ok", &format!(r"reg delete HKCU\{UNINSTALL}\{} /f", key("ok")));
+        run(&ok).unwrap();
+        assert_eq!(next(), (ok, "removed", String::new(), false, None));
+    }
+
     /// Danh sách thật trên máy này (chỉ đọc) + đo vài thư mục.
     #[test]
     fn machine_real_list() {
         let r = list();
         println!("{} app, {} ms, lỗi Store: {:?}", r.apps.len(), r.took_ms, r.store_error);
         assert!(!r.apps.is_empty());
+        let n = |f: fn(&App) -> bool| r.apps.iter().filter(|a| f(a)).count();
+        println!("thư mục: {} khai, {} suy ra, {} không có, {} không còn; không rõ lần dùng: {}", n(|a| !a.location.is_empty() && !a.location_guessed), n(|a| a.location_guessed), n(|a| a.location.is_empty()), n(|a| a.location_gone), n(|a| !a.usage_known));
+        for a in r.apps.iter().filter(|a| a.location_gone || a.location_guessed || launcher_call(&a.command)) {
+            println!("  {} | {} | suy ra {} | không còn {} | {}", a.name, a.location, a.location_guessed, a.location_gone, a.command);
+        }
+        assert!(r.apps.iter().all(|a| a.location.is_empty() || a.location == clean_path(&a.location)));
+        if let Some(a) = r.apps.iter().find(|a| a.kind == "store") {
+            assert_eq!(store_left(&a.key), Ok(true), "{}", a.key);
+            // bản khác của cùng app: tên đầy đủ khác, vẫn là còn cài
+            let other = a.key.replacen(&format!("_{}_", a.version), "_0.0.0.1_", 1);
+            assert_eq!(store_left(&other), Ok(true), "{other}");
+        }
         for a in r.apps.iter().take(8) {
             println!("{} | {} | {} | {} | {} | icon={}", a.name, a.kind, a.version, a.location, a.command, a.icon);
         }

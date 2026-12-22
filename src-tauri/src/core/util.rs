@@ -718,6 +718,12 @@ pub fn drive_is_network(letter: char) -> Option<bool> {
     Some(["lanmanredirector", r"\device\mup", "webdavredirector", "rdpdr", r"\??\unc\"].iter().any(|k| t.contains(k)))
 }
 
+/// Đường dẫn nằm trên ổ của chính máy này (không phải `\\máy\…`, ổ mạng, chữ cái không có ổ). Hỏi TRƯỚC mọi lệnh đọc đĩa với đường dẫn
+/// do nơi khác khai: một ổ mạng mất kết nối treo hàng chục giây.
+pub fn on_local_drive(p: &str) -> bool {
+    p.get(1..3) == Some(r":\") && p.chars().next().is_some_and(|c| drive_is_network(c) == Some(false))
+}
+
 /// Tên tài khoản của một SID dạng chuỗi; không tra được thì trả chính SID.
 pub fn sid_account(sid: &str) -> String {
     let w = wide(sid);

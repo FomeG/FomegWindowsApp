@@ -97,6 +97,15 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Mục dọn dẹp không còn kẹt ở "đang đo…".** Trang Dọn dẹp và popup dọn dẹp nhận số liệu ngay khi đo xong; tổng còn thiếu thì ghi dấu "≥".
 - **Thư mục tạm đã chuyển đi nơi khác được dọn.** Nếu biến `TEMP` của bạn trỏ tới chỗ như `D:\Temp`, trang Dọn dẹp tính cả thư mục đó. Thư mục là liên kết thì hiện lý do không dọn được ngay từ đầu.
 - **Sắp xếp theo Nhóm ở trang Dọn dẹp xếp đúng từng nhóm.** Các mục Lập trình và Khác trước đây nằm lẫn vào nhau.
+- **Trang Ứng dụng chờ đúng lúc bạn gỡ xong trong Steam, Riot hay trình duyệt.** Trước đây app báo "vẫn còn trên máy" sau khoảng 5 giây rồi bỏ quên các thư mục bạn đã chọn dọn. Giờ app ghi rõ đang chờ chương trình nào, cho bạn gỡ tiếp ứng dụng khác, và khi gỡ xong (trong 30 phút) thì hỏi có dọn các thư mục đó không.
+- **Biết lý do Windows Installer chưa gỡ được.** Thông báo nêu đúng nguyên nhân (bạn đã huỷ, máy đang cài ứng dụng khác, thiếu bộ cài gốc…) thay vì luôn đoán "có thể bạn đã bấm Huỷ", và nhắc khi cần khởi động lại máy.
+- **Gỡ app Store chắc chắn hơn.** Không còn báo đã gỡ khi app thật ra vẫn còn, và nút "Thôi chờ" giờ có tác dụng khi Windows gỡ quá lâu.
+- **App web và game không còn mượn dung lượng của trình duyệt hay Steam.** Tổng dung lượng ở trang Ứng dụng chỉ tính mỗi thư mục một lần; các app web trùng tên (ví dụ cài từ nhiều hồ sơ Chrome) giờ hiện đủ.
+- **"Dùng lần cuối" ghi "không rõ" khi không có gì để tra.** Những ứng dụng như vậy không còn bị xếp vào tab "Lâu không dùng"; ứng dụng chưa thấy chạy thì ghi rõ lịch sử của Windows bắt đầu từ ngày nào.
+- **Dung lượng 0 B sai ở một số ứng dụng.** Trang Ứng dụng đọc được các đường dẫn viết khác thường trong registry, ghi "thư mục không còn" khi thư mục cài đã mất, và không bị treo vì ổ mạng mất kết nối.
+- **Làm mới khi đang đo không còn làm mất số đã đo.** Rời trang Ứng dụng là dừng đo hẳn, và số đo cũ hơn 10 phút được đo lại khi bạn mở lại trang.
+- **Tab "Còn sót lại" nhớ mục bạn đã bỏ tích sau mỗi lần quét.** Gỡ xong một ứng dụng trong lúc đang dọn cũng không còn làm mất thông báo kết quả.
+- **Nhắc lại các thư mục chưa dọn nếu máy khởi động lại giữa chừng.** Trình gỡ khởi động lại máy thì lần sau mở trang Ứng dụng, app nhắc và dẫn tới tab "Còn sót lại".
 
 ### Bảo mật
 

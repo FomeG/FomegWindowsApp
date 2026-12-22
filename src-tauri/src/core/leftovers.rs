@@ -275,7 +275,7 @@ const SHARED_ROOTS: &[&str] = &["programfiles", "programfilesx86", "programfiles
 /// được đường dẫn thật thì coi là chung. Không bao giờ cho tích để dọn (nhất là khi người dùng chọn xoá vĩnh viễn).
 pub(crate) fn install_shared(location: &str) -> bool {
     let Some(p) = du::normalize_abs(location) else { return true };
-    if shared_spelling(&p) {
+    if shared_spelling(&p) || !util::on_local_drive(&p) {
         return true;
     }
     match real_path(&p) {
@@ -285,7 +285,7 @@ pub(crate) fn install_shared(location: &str) -> bool {
 }
 
 /// Đường dẫn tuyệt đối đã chuẩn hoá (`du::normalize_abs`) là thư mục chung, không phải thư mục riêng của một app. Chỉ so chuỗi.
-fn shared_spelling(p: &str) -> bool {
+pub(crate) fn shared_spelling(p: &str) -> bool {
     let sys = env("SystemRoot");
     if !apps::measurable(p) || (!sys.is_empty() && inside(p, &sys)) {
         return true;
@@ -401,7 +401,7 @@ fn entries() -> Vec<Entry> {
     out
 }
 
-fn inside(p: &str, dir: &str) -> bool {
+pub(crate) fn inside(p: &str, dir: &str) -> bool {
     let (p, d) = (p.to_lowercase(), dir.trim_end_matches('\\').to_lowercase());
     p == d || p.starts_with(&format!("{d}\\"))
 }
@@ -424,7 +424,7 @@ fn installed_idents(list: &[App]) -> Vec<Ident> {
             out.push(Ident {
                 name,
                 publisher,
-                location: k.get_value::<String, _>("InstallLocation").map(|s| util::expand_env(s.trim_matches('"'))).unwrap_or_default(),
+                location: k.get_value::<String, _>("InstallLocation").map(|s| apps::clean_location(&s).0).unwrap_or_default(),
                 ..Default::default()
             });
         }
@@ -450,9 +450,7 @@ impl Owners {
         let ids: Vec<Owner> = ids
             .into_iter()
             .map(|mut i| {
-                if let Some(l) = du::normalize_abs(&i.location) {
-                    i.location = l;
-                }
+                i.location = apps::clean_path(&i.location);
                 Owner { keys: keys(&i), wide: shared_spelling(&i.location), ident: i }
             })
             .collect();
@@ -647,7 +645,7 @@ pub fn related(id: &str) -> Result<Vec<Found>, String> {
     let mut out = Vec::new();
     let store = app.kind == "store";
     let ident = Ident::of(&app);
-    if !ident.location.is_empty() && !app.location.is_empty() && Path::new(&app.location).is_dir() {
+    if !ident.location.is_empty() && apps::local_dir(&app.location) {
         // thư mục cài đặt khai là thư mục chung (AppData, Programs, Documents…): chỉ báo, không bao giờ cho tích
         let shared_root = !store && install_shared(&app.location);
         // app khác cài bên trong (hoặc cùng thư mục): cũng chỉ báo, không bao giờ cho tích
@@ -802,6 +800,16 @@ fn add_removed(h: &mut Vec<Ident>, gone: Vec<Ident>, t: i64) {
     }
 }
 
+/// App vừa mất khỏi danh sách nhưng một bản khác của nó đang cài: vừa được cập nhật (bản mới dùng khoá registry khác), không phải gỡ.
+pub fn updated(app: &App) -> bool {
+    let i = Ident::of(app);
+    !i.web && apps::list_with(true).apps.iter().map(Ident::of).any(|x| same_product(&i, &x))
+}
+
+fn same_product(a: &Ident, b: &Ident) -> bool {
+    a.name == b.name || a.product().is_some_and(|p| b.product() == Some(p)) || a.family().is_some_and(|f| b.family() == Some(f))
+}
+
 /// App vừa được gỡ qua trang Ứng dụng.
 pub fn note_removed(app: &App) {
     let i = Ident::of(app);
@@ -905,7 +913,7 @@ fn package_row(users: Result<Vec<String>, String>) -> (&'static str, String) {
 /// AppData, Programs…) không bao giờ liệt kê.
 fn old_install(id: &Ident, owners: &Owners) -> Option<Found> {
     let p = du::normalize_abs(&id.location)?;
-    if !Path::new(&p).is_dir() || install_shared(&p) || owners.ids.iter().any(|o| o.has_path(&p)) {
+    if !apps::local_dir(&p) || install_shared(&p) || owners.ids.iter().any(|o| o.has_path(&p)) {
         return None;
     }
     let base = Path::new(&p).file_name().map(|n| norm(&n.to_string_lossy())).unwrap_or_default();
@@ -930,7 +938,13 @@ pub fn scan() -> ScanOut {
     let (list, incomplete) = (read.apps, !complete(&read.unread));
     let cx = ctx(&list);
     let (owners, ents) = (&cx.owners, &cx.ents);
-    let removed: Vec<Ident> = load(removed_path()).unwrap_or_default();
+    let mut removed: Vec<Ident> = load(removed_path()).unwrap_or_default();
+    // bản cũ ghi thư mục đúng như registry viết
+    for i in &mut removed {
+        let (location, from_file) = apps::clean_location(&i.location);
+        i.location = location;
+        i.guessed = if from_file { Some(true) } else { i.guessed };
+    }
     let mut out = Vec::new();
     let mut buf = vec![0u64; du::BUF_U64];
 

@@ -25,6 +25,9 @@
             </details>
           {/if}
         {/if}
+        {#if toast.action}
+          <button type="button" class="btn xs t-act" onclick={() => { const { run } = toast.action; toasts.dismiss(toast.id); run(); }}>{toast.action.label}</button>
+        {/if}
         {#if admin.helps(toast.title) || toast.details?.some((d) => admin.helps(d))}
           <button type="button" class="btn xs t-act" disabled={admin.busy} onclick={() => admin.relaunch()}><Glyph name="admin" size={11} /> {t('shell.admin.relaunch')}</button>
         {/if}

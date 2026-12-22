@@ -349,11 +349,19 @@ pub fn open_folder(path: &str) -> Result<(), String> {
     explorer(path)
 }
 
+/// Tham số cho explorer.exe, luôn trong ngoặc kép: Explorer tự tách dòng lệnh ở dấu phẩy, mà Rust chỉ thêm ngoặc khi có khoảng trắng.
+/// Gốc ổ (`C:\`) để trần: `\` đứng trước ngoặc kép dễ bị hiểu là ký tự thoát.
+fn explorer_arg(arg: &str) -> Option<String> {
+    let root = arg.len() == 3 && arg.ends_with(r":\");
+    (!arg.is_empty() && !arg.contains(['"', '\0'])).then(|| if root { arg.to_owned() } else { format!("\"{}\"", arg.trim_end_matches('\\')) })
+}
+
 fn explorer(arg: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let exe = std::path::Path::new(&super::util::windir()).join("explorer.exe");
+    let quoted = explorer_arg(arg).ok_or_else(|| tr!("shell.err.open", target = arg, e = tr!("shell.err.not_found")))?;
     std::process::Command::new(exe)
-        .arg(arg)
+        .raw_arg(quoted)
         .creation_flags(DETACHED_PROCESS)
         .spawn()
         .map(|_| ())
@@ -465,6 +473,15 @@ mod tests {
     use super::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::WindowsAndMessaging::GetMenuStringW;
+
+    #[test]
+    fn explorer_gets_one_quoted_argument() {
+        assert_eq!(explorer_arg(r"D:\Ảnh, video").unwrap(), r#""D:\Ảnh, video""#);
+        assert_eq!(explorer_arg(r"D:\Games\").unwrap(), r#""D:\Games""#);
+        assert_eq!(explorer_arg(r"C:\").unwrap(), r"C:\");
+        assert_eq!(explorer_arg("https://a.b/c,d?x=1&y=2").unwrap(), r#""https://a.b/c,d?x=1&y=2""#);
+        assert!(explorer_arg(r#"C:\a" /b"#).is_none() && explorer_arg("").is_none());
+    }
 
     #[test]
     fn machine_native_menu_has_explorer_items_and_app_items() {

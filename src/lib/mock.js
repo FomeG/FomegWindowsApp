@@ -794,12 +794,14 @@ export function createMockBackend() {
   const day = (d) => Date.now() - d * 864e5;
   const app = (id, name, publisher, version, ago, est, location, o = {}) => ({
     id, kind: 'win32', name, publisher, version, installed: day(ago), est_bytes: est, location, location_guessed: false,
+    location_gone: false, usage_known: true,
     icon: location ? `${location}\\${name.split(' ')[0]}.exe` : '', scope: 'machine', arch: '64-bit', can_uninstall: true, can_modify: false,
     msi: false, system: false, key: `HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${id.split('|')[2]}`,
     command: `"${location}\\uninstall.exe"`, url: '', ...o,
   });
   const store = (full, name, publisher, ago, location) => ({
     id: `s|${full}`, kind: 'store', name, publisher, version: full.split('_')[1], installed: day(ago), est_bytes: 0, location, location_guessed: false,
+    location_gone: false, usage_known: true,
     icon: `${location}\\Assets\\StoreLogo.scale-100.png`, scope: 'user', arch: '', can_uninstall: true, can_modify: false, msi: false, system: false,
     key: full, command: `Remove-AppxPackage ${full}`, url: '',
   });
@@ -813,12 +815,16 @@ export function createMockBackend() {
     app('w|m64|7-Zip', '7-Zip 24.08 (x64)', 'Igor Pavlov', '24.08', 300, 5.6 * MB, `${PF}\\7-Zip`),
     app('w|u|Discord', 'Discord', 'Discord Inc.', '1.0.9175', 45, 72 * MB, 'C:\\Users\\An\\AppData\\Local\\Discord', { scope: 'user', arch: '' }),
     app('w|m64|BatteryMon', 'BatteryMon V2.1', '', '', 700, 0, `${PF}\\BatteryMon`, { icon: '' }),
+    // game trong thư mục Steam (tổng chỉ tính thư mục Steam một lần), app web của trình duyệt (không có thư mục), thư mục khai không còn
+    app('w|m64|Steam App 730', 'Counter-Strike 2', 'Valve', '', 80, 0, `${PF86}\\Steam\\steamapps\\common\\Counter-Strike Global Offensive`, { command: `"${PF86}\\Steam\\steam.exe" steam://uninstall/730`, icon: `${PF86}\\Steam\\steam\\games\\cs2.ico` }),
+    app('w|u|YouTube', 'YouTube', 'Google\\Chrome', '1.0', 200, 0, '', { scope: 'user', arch: '', usage_known: false, command: `"${PF}\\Google\\Chrome\\Application\\chrome.exe" --profile-directory=Default --uninstall-app-id=agimnkijcaahngcdmfeangaknmldooml` }),
+    app('w|m32|Half Life', 'Half Life 1.1', 'Vnpanda.com', '1.1', 900, 575 * MB, `${PF86}\\Vnpanda.com\\Half Life`, { arch: '32-bit', location_gone: true, usage_known: false, icon: '' }),
     app('w|m64|NVIDIA App', 'NVIDIA App', 'NVIDIA Corporation', '11.0.1.189', 30, 0, `${PF}\\NVIDIA Corporation\\NVIDIA App`, { can_uninstall: false }),
     store('Microsoft.WindowsCalculator_11.2411.1.0_x64__8wekyb3d8bbwe', 'Máy tính', 'Microsoft Corporation', 150, `${PF}\\WindowsApps\\Microsoft.WindowsCalculator_11.2411.1.0_x64__8wekyb3d8bbwe`),
     store('Microsoft.GamingApp_2411.1001.4.0_x64__8wekyb3d8bbwe', 'Xbox', 'Microsoft Corporation', 20, `${PF}\\WindowsApps\\Microsoft.GamingApp_2411.1001.4.0_x64__8wekyb3d8bbwe`),
     store('SpotifyAB.SpotifyMusic_1.252.0.0_x64__zpdnekdrzrea0', 'Spotify', 'Spotify AB', 8, `${PF}\\WindowsApps\\SpotifyAB.SpotifyMusic_1.252.0.0_x64__zpdnekdrzrea0`),
   ];
-  const appSizes = { Chrome: 1.1 * GB, Docker: 3.4 * GB, 'VS Code': 412 * MB, nodejs: 104 * MB, Steam: 11.6 * GB, 'Dolphin Anty': 640 * MB, '7-Zip': 6 * MB, Discord: 380 * MB, BatteryMon: 3 * MB, 'NVIDIA App': 1.6 * GB, Calculator: 34 * MB, Gaming: 210 * MB, Spotify: 290 * MB };
+  const appSizes = { 'Counter-Strike': 6.2 * GB, Chrome: 1.1 * GB, Docker: 3.4 * GB, 'VS Code': 412 * MB, nodejs: 104 * MB, Steam: 11.6 * GB, 'Dolphin Anty': 640 * MB, '7-Zip': 6 * MB, Discord: 380 * MB, BatteryMon: 3 * MB, 'NVIDIA App': 1.6 * GB, Calculator: 34 * MB, Gaming: 210 * MB, Spotify: 290 * MB };
   // lần dùng cuối giả lập: [số ngày trước (-1 = chưa thấy), số lần mở]
   const usedMock = { Steam: [3, 40], Docker: [200, 2], NVIDIA: [1, 0], Google: [0, 310], Dolphin: [1, 12], 'Microsoft Visual': [0, 88], Discord: [120, 5], Spotify: [9, 30], Xbox: [400, 0], Node: [-1, 0], '7-Zip': [500, 1], BatteryMon: [-1, 0], 'Máy tính': [14, 6] };
   for (const a of appList) {
@@ -828,7 +834,7 @@ export function createMockBackend() {
   }
   let appGen = 0;
   let appsListed = false;
-  handlers.apps_list = async ({ force } = {}) => { const slow = force || !appsListed; appsListed = true; await sleep(slow ? 300 : 5); return { apps: clone(appList), took_ms: slow ? 312 : 1, store_error: null, usage_full: settings.is_admin }; };
+  handlers.apps_list = async ({ force } = {}) => { const slow = force || !appsListed; appsListed = true; await sleep(slow ? 300 : 5); return { apps: clone(appList), took_ms: slow ? 312 : 1, store_error: null, usage_full: settings.is_admin, usage_since: settings.is_admin ? day(150) : 0 }; };
   handlers.apps_measure = async ({ gen, paths }) => {
     appGen = gen;
     for (const p of paths) {
@@ -843,11 +849,16 @@ export function createMockBackend() {
   handlers.apps_uninstall = async ({ id }) => {
     const a = appList.find((x) => x.id === id);
     if (!a) throw 'Không tìm thấy ứng dụng này nữa (có thể đã được gỡ).';
-    // giả lập: trình gỡ chạy 3 s; Steam = người dùng bấm Huỷ
+    // giả lập: trình gỡ chạy 3 s; Steam = người dùng bấm Huỷ; lệnh nhờ chương trình khác = chờ 3 s, gỡ xong muộn sau 6 s nữa
+    const send = (state, o = {}) => emit('app_uninstall', { id, name: a.name, state, via: '', late: false, restart: a.msi && state === 'removed', error: null, took_ms: 3000, ...o });
+    const gone = () => (appList = appList.filter((x) => x.id !== id));
+    const via = a.command.includes('steam://') ? 'Steam' : a.command.includes('--uninstall-app-id=') ? 'Google Chrome' : '';
     setTimeout(() => {
-      const removed = !a.name.startsWith('Steam');
-      if (removed) appList = appList.filter((x) => x.id !== id);
-      emit('app_uninstall', { id, name: a.name, removed, error: null, took_ms: 3000 });
+      if (via) {
+        send('waiting', { via });
+        setTimeout(() => { gone(); send('removed', { late: true }); }, 6000);
+      } else if (a.name.startsWith('Steam')) send('kept');
+      else { gone(); send('removed'); }
     }, 3000);
     return a.name;
   };
@@ -865,7 +876,7 @@ export function createMockBackend() {
     // Steam: game (app khác) cài bên trong thư mục cài đặt -> chỉ báo, không tích được (leftovers::installed_inside)
     const holds = a.name.startsWith('Steam') ? 'Counter-Strike 2' : null;
     const installWhy = a.kind === 'store' ? 'Windows tự xoá khi gỡ app Store' : holds ? `Ứng dụng khác (${holds}) cũng cài trong thư mục này – không dọn để khỏi xoá nhầm ứng dụng đó` : 'Trình gỡ thường tự xoá; nếu còn sót sẽ xoá nốt';
-    if (a.location) out.push(found(a.location, 'Thư mục cài đặt', a.name, installWhy, appSizes[Object.keys(appSizes).find((k) => a.location.includes(k))] || 80 * MB, { kind: a.kind === 'store' || holds ? 'info' : 'folder', sure: a.kind !== 'store' && !holds && !a.location_guessed, shared: holds }));
+    if (a.location && !a.location_gone) out.push(found(a.location, 'Thư mục cài đặt', a.name, installWhy, appSizes[Object.keys(appSizes).find((k) => a.location.includes(k))] || 80 * MB, { kind: a.kind === 'store' || holds ? 'info' : 'folder', sure: a.kind !== 'store' && !holds && !a.location_guessed, shared: holds }));
     // app Store: thư mục cài / dữ liệu gói chỉ báo; backend thật vẫn có thể tìm thêm thư mục chọn được theo tên (Xbox)
     if (a.kind === 'store') return a.name === 'Xbox' ? [...out, found(`${RO}\\Xbox`, 'AppData\\Roaming', a.name, `Tên thư mục khớp với ${a.name}`, 35 * MB, { sure: false })] : out;
     if (a.name.startsWith('Dolphin')) out.push(found(`${RO}\\dolphin_anty`, 'AppData\\Roaming', a.name, `Tên thư mục khớp với ${a.name}`, 944 * MB));

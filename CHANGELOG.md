@@ -97,6 +97,15 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Cleanup items no longer get stuck on "measuring…".** The Cleanup page and the cleanup popup take the numbers as soon as they are ready; a total that is still incomplete is marked with "≥".
 - **A Temp folder you moved is cleaned.** If your `TEMP` variable points to a place such as `D:\Temp`, the Cleanup page includes that folder. A folder that is a link shows from the start why it can't be cleaned.
 - **Sorting the Cleanup page by Group keeps each group together.** Developer and Other items used to be mixed.
+- **The Apps page now waits until you finish uninstalling in Steam, Riot or your browser.** It used to report "still installed" after about 5 seconds and forget the folders you had ticked. Now it says which program it is waiting for, lets you uninstall other apps meanwhile, and asks whether to clean those folders once the app is gone (within 30 minutes).
+- **You can see why Windows Installer could not uninstall an app.** The message names the real cause (you cancelled, another installation is running, the original installer is missing…) instead of always guessing "maybe you clicked Cancel", and tells you when a restart is needed.
+- **Uninstalling Store apps is more reliable.** An app that is still installed is no longer reported as uninstalled, and "Stop waiting" now works when Windows takes too long.
+- **Web apps and games no longer borrow the size of the browser or Steam.** The total on the Apps page counts each folder once, and web apps with the same name (for example installed from several Chrome profiles) are all listed.
+- **"Last used" says "unknown" when there is nothing to look up.** Such apps no longer end up in the "Not used lately" tab, and apps that were not seen running show the date Windows' history starts.
+- **Wrong 0 B sizes for some apps.** The Apps page understands unusual paths in the registry, shows "folder is gone" when the install folder no longer exists, and no longer hangs on a disconnected network drive.
+- **Refreshing during a measurement no longer loses the sizes already measured.** Leaving the Apps page really stops measuring, and sizes older than 10 minutes are measured again when you open it.
+- **The "Leftovers" tab remembers what you unticked after every scan.** Uninstalling an app while a cleanup is running no longer hides its result either.
+- **A reminder about folders that were not cleaned when the PC restarted midway.** If an uninstaller restarts the PC, the Apps page tells you the next time you open it and leads to the "Leftovers" tab.
 
 ### Security
 

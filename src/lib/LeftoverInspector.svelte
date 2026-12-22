@@ -40,7 +40,7 @@
     {#snippet actions()}
       {#if item.kind !== 'info'}
         <span class="insp-ctl">
-          <Toggle {on} disabled={apps.leftBusy} label={t('apps.left.act.pick')} onchange={(v) => (v ? apps.leftChosen.add(leftId(item)) : apps.leftChosen.delete(leftId(item)))} />
+          <Toggle {on} disabled={apps.leftBusy} label={t('apps.left.act.pick')} onchange={(v) => apps.pickLeft([leftId(item)], v)} />
           <span class="small" class:muted={!on}>{on ? t('apps.left.insp.will_clean') : t('apps.left.insp.wont_clean')}</span>
         </span>
         <span class="insp-act-break"></span>

@@ -47,7 +47,7 @@
     apps.sizeV;
     return [['win32', C.cpu], ['store', C.gpu]].map(([k, col]) => {
       const list = apps.list.filter((a) => a.kind === k);
-      return [KIND_LABELS[k], list.reduce((n, a) => n + sizeOf(a), 0), list.length, col];
+      return [KIND_LABELS[k], apps.total(list), list.length, col];
     });
   });
   const groupMax = $derived(Math.max(1, ...groups.map((g) => g[1])));
@@ -72,7 +72,7 @@
       </button>
       {#if app.can_modify}<button type="button" class="btn sm" onclick={() => apps.modify(app)}><Glyph name="edit" size={12} /> {t('apps.act.modify')}</button>{/if}
       <span class="insp-act-break"></span>
-      <button type="button" class="btn sm" onclick={() => apps.open(app, 'folder')} disabled={!app.location}><Glyph name="folder" size={12} /> {t('apps.act.open_folder')}</button>
+      <button type="button" class="btn sm" onclick={() => apps.open(app, 'folder')} disabled={!app.location || app.location_gone}><Glyph name="folder" size={12} /> {t('apps.act.open_folder')}</button>
       <button type="button" class="btn sm icon-only" onclick={() => onask(app)} title={t('apps.act.ask_ai_app')} aria-label={t('apps.ai.ask_label')}><Glyph name="chat" size={12} /></button>
     {/snippet}
 
@@ -80,7 +80,7 @@
       <div class="ic-stats two">
         <div>
           <span>{t('apps.insp.install_folder')}</span>
-          <b style="color:rgb({C.disk})">{#if sz?.measured}{sz.partial ? '≥ ' : ''}{fmtBytes(sz.bytes)}{:else if apps.measuring && app.location}{t('apps.size.measuring')}{:else}–{/if}</b>
+          <b class:faint={sz?.gone} style:color={sz?.gone ? null : `rgb(${C.disk})`}>{#if sz?.measured}{sz.partial ? '≥ ' : ''}{fmtBytes(sz.bytes)}{:else if sz?.gone}{t('apps.size.gone')}{:else if apps.measuring && app.location}{t('apps.size.measuring')}{:else}–{/if}</b>
         </div>
         <div><span>{t('apps.insp.declared')}</span><b>{app.est_bytes ? fmtBytes(app.est_bytes) : '–'}</b></div>
       </div>
@@ -115,6 +115,7 @@
       {/if}
     </p>
     {#if !app.can_uninstall}<p class="note warn"><Glyph name="lock" size={13} /> {t('apps.insp.blocked_note')}</p>{/if}
+    {#if app.location_gone}<p class="note"><Glyph name="info" size={13} /> {t('apps.insp.gone_note')}</p>{/if}
     {#if app.location_guessed}<p class="note"><Glyph name="info" size={13} /> {t('apps.insp.guessed_note')}</p>{/if}
 
     <dl class="props insp-props">
@@ -126,7 +127,7 @@
       <dt>{t('apps.col.installed')}</dt><dd>{fmtDay(app.installed)}</dd>
       <dt>{t('apps.col.used')}</dt>
       <dd>
-        {#if app.last_used}{fmtDay(app.last_used)} ({ago(app.last_used)}){:else}{apps.usageFull ? t('apps.insp.not_used') : t('apps.insp.unknown_admin')}{/if}{#if app.launches} · {t('apps.insp.launches', { n: fmtInt(app.launches), count: app.launches })}{/if}
+        {#if app.last_used}{fmtDay(app.last_used)} ({ago(app.last_used)}){:else if !app.usage_known}{t('apps.insp.unknown')}{:else if !apps.usageFull}{t('apps.insp.unknown_admin')}{:else if apps.usageSince}{t('apps.used.none_since', { date: fmtDay(apps.usageSince) })}{:else}{t('apps.insp.not_used')}{/if}{#if app.launches} · {t('apps.insp.launches', { n: fmtInt(app.launches), count: app.launches })}{/if}
       </dd>
       {#if app.url}<dt>{t('apps.insp.website')}</dt><dd class="ellipsis" title={app.url}>{app.url}</dd>{/if}
     </dl>

@@ -18,6 +18,27 @@ apps.err.cannot_uninstall:
 apps.err.win_code:
   vi: 'Windows báo lỗi 0x%{code}'
   en: 'Windows reported error 0x%{code}'
+apps.err.store_still:
+  vi: 'Windows báo đã gỡ nhưng tài khoản này vẫn còn một bản của ứng dụng (có thể vừa được cập nhật). Bấm Làm mới rồi gỡ lại.'
+  en: 'Windows reported success, but a version of the app is still installed for this account (it may have just been updated). Refresh and uninstall again.'
+apps.err.msi_cancelled:
+  vi: 'Bạn đã huỷ trong cửa sổ Windows Installer.'
+  en: 'You cancelled in the Windows Installer window.'
+apps.err.msi_failed:
+  vi: 'Windows Installer gặp lỗi khi gỡ (mã 1603). Đóng ứng dụng đó, khởi động lại máy rồi thử lại.'
+  en: 'Windows Installer hit an error while uninstalling (code 1603). Close the app, restart the PC and try again.'
+apps.err.msi_unknown:
+  vi: 'Windows Installer không còn thông tin về ứng dụng này (mã 1605), chỉ còn mục trong danh sách.'
+  en: 'Windows Installer no longer knows this app (code 1605); only its entry in the list is left.'
+apps.err.msi_no_source:
+  vi: 'Windows Installer cần bộ cài gốc của ứng dụng nhưng không tìm thấy (mã 1612). Tải lại đúng bộ cài đó, chạy nó rồi chọn gỡ.'
+  en: 'Windows Installer needs the original installer of the app but cannot find it (code 1612). Download that same installer, run it and choose to uninstall.'
+apps.err.msi_busy:
+  vi: 'Windows đang cài hoặc gỡ một ứng dụng khác (mã 1618). Đợi xong rồi thử lại.'
+  en: 'Windows is installing or uninstalling another app (code 1618). Wait for it to finish, then try again.'
+apps.err.msi_code:
+  vi: 'Windows Installer báo mã lỗi %{code}.'
+  en: 'Windows Installer reported error code %{code}.'
 apps.err.no_modify:
   vi: 'Ứng dụng này không có chức năng sửa đổi.'
   en: 'This app has no Modify option.'
@@ -42,6 +63,9 @@ apps.err.other_user:
 apps.err.no_folder:
   vi: 'Ứng dụng không khai báo thư mục cài đặt.'
   en: 'The app does not declare an install folder.'
+apps.err.folder_gone:
+  vi: 'Thư mục cài đặt không còn trên máy.'
+  en: 'The install folder no longer exists.'
 apps.err.unsupported:
   vi: 'Không hỗ trợ.'
   en: 'Not supported.'

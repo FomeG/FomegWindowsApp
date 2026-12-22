@@ -159,16 +159,20 @@ pub fn apps_measure_stop() {
     stop_apps_measure(None);
 }
 
-/// Chạy trình gỡ của app (hoặc gỡ gói Store). Trả tên app khi đã bắt đầu; xong -> sự kiện `app_uninstall`.
+/// Chạy trình gỡ của app (hoặc gỡ gói Store). Trả tên app khi đã bắt đầu; kết quả -> sự kiện `app_uninstall` (một hoặc hai lần, xem `UninstallOut`).
 #[tauri::command]
 pub async fn apps_uninstall(app: AppHandle, state: St<'_>, id: String) -> Result<String, String> {
     let st = state.inner().clone();
     blocking(move || {
         let before = apps::find(&id);
-        apps::uninstall(&id, move |r| {
+        apps::uninstall(&id, move |mut r| {
             st.wake();
-            if let (true, Some(a)) = (r.removed, before.as_ref()) {
-                crate::core::leftovers::note_removed(a);
+            if let ("removed", Some(a)) = (r.state, before.as_ref()) {
+                if r.late && crate::core::leftovers::updated(a) {
+                    r.state = "expired";
+                } else {
+                    crate::core::leftovers::note_removed(a);
+                }
             }
             let _ = app.emit("app_uninstall", &r);
         })
@@ -176,7 +180,7 @@ pub async fn apps_uninstall(app: AppHandle, state: St<'_>, id: String) -> Result
     .await?
 }
 
-/// Thôi chờ trình gỡ đang chạy (nó vẫn chạy tiếp; app đọc lại registry rồi báo `app_uninstall` như bình thường).
+/// Thôi chờ trình gỡ đang chạy (nó vẫn chạy tiếp; sự kiện `app_uninstall` báo "detached", hoặc "removed" nếu vừa xong).
 #[tauri::command]
 pub fn apps_uninstall_stop() {
     apps::stop_waiting();
@@ -194,8 +198,9 @@ pub async fn apps_open(id: String, what: String) -> Result<(), String> {
         let a = apps::find(&id).ok_or_else(|| tr!("apps.err.gone"))?;
         match what.as_str() {
             // explorer.exe, không ShellExecute (lệnh mở thư mục trong HKCU\Software\Classes không chạy quyền Admin)
-            "folder" if !a.location.is_empty() && shell::exists(&a.location) => shell::open_folder(&a.location),
-            "folder" => Err(tr!("apps.err.no_folder")),
+            "folder" if a.location.is_empty() => Err(tr!("apps.err.no_folder")),
+            "folder" if !std::path::Path::new(&a.location).is_dir() => Err(tr!("apps.err.folder_gone")),
+            "folder" => shell::open_folder(&a.location),
             "registry" if a.kind == "win32" => {
                 registry::set_regedit_last_key(&a.key);
                 shell::open_regedit()
@@ -1424,7 +1429,8 @@ pub async fn du_exists(path: String) -> Result<bool, String> {
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_open(path: String, is_dir: bool) -> Result<(), String> {
     blocking(move || {
-        if is_dir {
+        // đưa đường dẫn của một tệp cho Explorer là chạy tệp đó
+        if is_dir && !std::path::Path::new(&path).is_file() {
             shell::open_folder(&path)
         } else {
             proc_actions::open_location(&path)
