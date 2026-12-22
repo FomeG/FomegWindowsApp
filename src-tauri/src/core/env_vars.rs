@@ -705,7 +705,7 @@ mod tests {
         let c2 = set("user", &name, Some("plain".into()), Some(X)).unwrap().change.unwrap();
         // chương trình khác đổi biến trong lúc trang đang mở: không ghi đè, trả giá trị hiện tại
         write("user", &name, Some(&Val { value: "ngoài".into(), expand: false })).unwrap();
-        for out in [set("user", &name, Some("của mình".into()), Some("plain")), set("user", &name, None, Some("plain")), restore(c2.id, Some("plain"))] {
+        for out in [set("user", &name, Some("của mình".into()), Some("plain")), set("user", &name, None, Some("plain")), restore(c2.id, Some(X))] {
             let out = out.unwrap();
             assert!(out.change.is_none());
             assert_eq!(out.conflict.unwrap().current.unwrap().value, "ngoài");
@@ -713,7 +713,7 @@ mod tests {
         assert_eq!(read().unwrap().value, "ngoài");
         write("user", &name, Some(&Val { value: "plain".into(), expand: false })).unwrap();
         assert!(restore(c2.id, Some("thứ khác")).is_err(), "lịch sử không còn khớp với thứ đang hiện");
-        assert_eq!(restore(c2.id, Some("plain")).unwrap().change.unwrap().undo_of, Some(c2.id));
+        assert_eq!(restore(c2.id, Some(X)).unwrap().change.unwrap().undo_of, Some(c2.id));
         assert_eq!(read().unwrap().value, X);
         set("user", &name, None, Some(X)).unwrap();
         assert!(read().is_none());
