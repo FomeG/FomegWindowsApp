@@ -10,6 +10,7 @@
   import { store } from './store.svelte.js';
   import { procs } from './procs.svelte.js';
   import { prefs } from './prefs.svelte.js';
+  import { win } from './win.svelte.js';
   import { ai } from './ai.svelte.js';
   import { C } from './colors.js';
   import { KIND_LABELS, KIND_ORDER, START_LABELS, STATE_LABELS, SCOPE_LABELS, CRITICAL, scopeOf, isOwnStart, fmtMB, fmtBytes, fmtInt, copyText } from './format.js';
@@ -55,10 +56,9 @@
   const hm = [];
   let hv = $state(0);
   const itemId = $derived(item?.id ?? null);
-  let hidden = $state(document.hidden);
-  const sampling = $derived(!hidden && prefs.interval > 0);
+  const sampling = $derived(!win.hidden && prefs.interval > 0);
   function sample(id) {
-    if (document.hidden || !(prefs.interval > 0)) return;
+    if (win.hidden || !(prefs.interval > 0)) return;
     ht.push(Date.now());
     hm.push((store.ram.get(id) ?? 0) * 1048576);
     if (ht.length > N) { ht.shift(); hm.shift(); }
@@ -173,7 +173,6 @@
   const barMax = $derived(Math.max(1, ...bars.map((b) => b[1])));
 </script>
 
-<svelte:document onvisibilitychange={() => (hidden = document.hidden)} />
 
 {#if item}
   <InspectorShell

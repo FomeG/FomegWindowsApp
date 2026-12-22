@@ -5,7 +5,10 @@
 // - Nút đóng (X) của cửa sổ: khi tuỳ chọn "thu xuống khay khi đóng" bật (Cài đặt → Windows, giao diện báo qua
 //   `set_close_to_tray`) VÀ icon khay đã tạo được -> chỉ ẩn cửa sổ, app chạy tiếp. Mặc định ở backend là tắt, nên nếu
 //   giao diện không tải được thì nút đóng vẫn thoát app. "Thoát" ở menu khay luôn thoát thật.
-// - Ẩn xuống khay = như thu nhỏ: luồng đo chuyển sang nhịp nền (AppState::visible = false), không phát sự kiện.
+// - Ẩn xuống khay hoặc thu nhỏ (`on_resized`): luồng đo chuyển sang nhịp nền (AppState::visible = false), không phát sự kiện; giao diện
+//   được báo bằng `window_state` và ngừng mọi vòng lặp; WebView2 được hạ mức dùng bộ nhớ. WebView2 không tự biết những việc này:
+//   thu nhỏ hay ẩn cửa sổ không đổi `document.hidden`. Ở khay thì webview cũng được ẩn (dừng vẽ, hẹn giờ và hiệu ứng); thu nhỏ thì
+//   không ẩn nó, để mở lại không nháy khung trống.
 // - Một bản duy nhất: mutex có tên trong phiên (`Local\…`). Mở app lần nữa (vd. từ Start khi app đang ở khay) -> bản
 //   mới báo bản đang chạy hiện cửa sổ (event có tên) rồi thoát ngay. Bản debug dùng tên khác để `tauri dev` chạy được
 //   cạnh bản đã cài. "Mở lại bằng quyền Admin" nhả mutex trước khi mở bản mới (`release` / `reacquire`).
@@ -43,6 +46,9 @@ static READY: AtomicBool = AtomicBool::new(false);
 static AUTOSTART: AtomicBool = AtomicBool::new(false);
 /// Cửa sổ chính đã hiện ít nhất một lần (main.js chỉ vẽ giao diện từ lúc đó).
 static SHOWN: AtomicBool = AtomicBool::new(false);
+/// Cửa sổ đang ẩn (ở khay, hoặc chưa hiện lần nào).
+static HIDDEN: AtomicBool = AtomicBool::new(true);
+static MINIMIZED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_close_to_tray(on: bool) {
     CLOSE_TO_TRAY.store(on, Ordering::Relaxed);
@@ -118,25 +124,69 @@ pub fn relabel(app: &AppHandle) {
     }
 }
 
-fn set_visible(app: &AppHandle, visible: bool) {
+/// Cửa sổ vừa ẩn / hiện / thu nhỏ / mở lại: báo luồng đo, giao diện (`window_state`) và WebView2. Không đổi thì không làm gì.
+fn sync(app: &AppHandle) {
+    let visible = !HIDDEN.load(Ordering::Relaxed) && !MINIMIZED.load(Ordering::Relaxed);
     if let Some(st) = app.try_state::<Arc<AppState>>() {
-        st.visible.store(visible, Ordering::Relaxed);
-        st.wake();
+        if st.visible.swap(visible, Ordering::Relaxed) == visible {
+            return;
+        }
+        if visible {
+            st.page_visible.store(true, Ordering::Relaxed); // trang báo lại ngay nếu không đúng
+        }
+        st.wake(); // đo ngay, không để số cũ tới nhịp nền kế tiếp
     }
-    // giao diện: hiện gợi ý một lần sau lần đầu thu xuống khay (xem sys.svelte.js); mở cùng Windows thì main.js đợi lần
-    // hiện đầu tiên (`hidden: false`) mới vẽ
-    let _ = app.emit("tray", serde_json::json!({ "hidden": !visible }));
+    low_memory(app, !visible);
+    let _ = app.emit("window_state", serde_json::json!({ "hidden": !visible }));
 }
 
-/// Hiện cửa sổ chính và đưa lên trước (từ icon khay, menu, hoặc khi app được mở lần nữa).
+/// Hạ mức dùng bộ nhớ của WebView2 khi không ai nhìn (nó dọn rác và trả bớt RAM), trả lại khi cửa sổ hiện.
+fn low_memory(app: &AppHandle, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
+    use windows::core::Interface;
+    let Some(w) = app.get_webview_window(WINDOW) else { return };
+    let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+    // WebView2 quá cũ không có giao diện này: bỏ qua
+    let _ = w.with_webview(move |v| unsafe {
+        let _ = v.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>()).and_then(|c| c.SetMemoryUsageTargetLevel(level));
+    });
+}
+
+/// Báo giao diện việc vào / ra khay: gợi ý một lần sau lần đầu thu xuống khay (sys.svelte.js); mở cùng Windows thì main.js đợi
+/// lần hiện đầu tiên (`hidden: false`) mới vẽ.
+fn emit_tray(app: &AppHandle, hidden: bool) {
+    let _ = app.emit("tray", serde_json::json!({ "hidden": hidden }));
+}
+
+/// Cửa sổ chính đổi cỡ. Windows gửi sự kiện này cả khi thu nhỏ / mở lại, và rất dày khi đang kéo cạnh cửa sổ.
+pub fn on_resized(window: &tauri::Window) {
+    let min = window.is_minimized().unwrap_or(false);
+    if MINIMIZED.swap(min, Ordering::Relaxed) != min {
+        sync(window.app_handle());
+    }
+}
+
+/// Mở cùng Windows: cửa sổ nằm ở khay từ đầu.
+pub fn stay_hidden(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(WINDOW) {
+        let _ = AsRef::<tauri::Webview>::as_ref(&w).hide();
+    }
+    low_memory(app, true);
+}
+
+/// Hiện cửa sổ chính và đưa lên trước (từ icon khay, menu, hoặc khi app được mở lần nữa). Gọi trên luồng cửa sổ.
 pub fn show(app: &AppHandle) {
     SHOWN.store(true, Ordering::Relaxed);
     if let Some(w) = app.get_webview_window(WINDOW) {
+        // webview trước, cửa sổ sau: không hiện ra một khung trống
+        let _ = AsRef::<tauri::Webview>::as_ref(&w).show();
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
     }
-    set_visible(app, true);
+    HIDDEN.store(false, Ordering::Relaxed);
+    sync(app);
+    emit_tray(app, false);
 }
 
 /// Gọi khi cửa sổ chính nhận yêu cầu đóng. true = đã thu xuống khay (hãy huỷ việc đóng); false = để app thoát.
@@ -148,7 +198,10 @@ pub fn hide_on_close(app: &AppHandle) -> bool {
     if w.hide().is_err() {
         return false;
     }
-    set_visible(app, false);
+    let _ = AsRef::<tauri::Webview>::as_ref(&w).hide();
+    HIDDEN.store(true, Ordering::Relaxed);
+    sync(app);
+    emit_tray(app, true);
     true
 }
 
@@ -235,7 +288,9 @@ pub fn listen(app: AppHandle) {
     }
     let _ = std::thread::Builder::new().name("instance-show".into()).stack_size(64 * 1024).spawn(move || {
         while unsafe { WaitForSingleObject(HANDLE(h as *mut std::ffi::c_void), INFINITE) } == WAIT_OBJECT_0 {
-            show(&app);
+            // luôn trên luồng cửa sổ: trạng thái ẩn / hiện chỉ một luồng đổi
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || show(&a));
         }
     });
 }

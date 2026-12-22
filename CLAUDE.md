@@ -81,7 +81,7 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 - UI changes follow `docs/design-system.md` (shared components, CSS variables only, both themes). Preview them on the mock with `npm run dev`.
 
 ### Performance
-- Nothing polls or samples unless its page or panel is visible; hidden, minimized or paused = no work. Reuse the monitor's sample or an existing scanner instead of new system calls.
+- Nothing polls or samples unless its page or panel is visible; hidden, minimized or paused = no work (UI: `win.hidden` from `win.svelte.js`; `document.hidden` stays false when minimized). Reuse the monitor's sample or an existing scanner instead of new system calls.
 - Long work never blocks the UI: show partial results early and stream the rest through events.
 - Filesystem walks: `du::list_dir`, ≤ 6 threads, never follow junctions/symlinks, always a time budget.
 

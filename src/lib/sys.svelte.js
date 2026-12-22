@@ -15,6 +15,7 @@ import { prefs, loadPref, savePref } from './prefs.svelte.js';
 import { toasts } from './toasts.svelte.js';
 import { errText, lowerBound } from './format.js';
 import { t } from './i18n.svelte.js';
+import { win } from './win.svelte.js';
 
 export const INTERVALS = [500, 1000, 2000, 5000, 0];
 /** Độ dài lịch sử chọn được (ms): 15 phút, 30 phút, 1 giờ (mặc định), 3 giờ, 6 giờ – cùng danh sách với state.rs. */
@@ -95,17 +96,21 @@ class Sys {
       }
     }).catch(() => {});
 
-    const vis = () => {
-      const v = !document.hidden;
-      api.setVisible(v).catch(() => {});
-      if (v) this.now = Date.now();
-    };
+    // backend tự biết lúc cửa sổ thu nhỏ / ở khay (tray.rs); chỉ báo thêm khi chính trang bị WebView2 coi là khuất
+    const vis = () => api.setVisible(!document.hidden).catch(() => {});
     document.addEventListener('visibilitychange', vis);
     if (document.hidden) vis();
-    // Đồng hồ cho thanh trạng thái; không làm gì khi cửa sổ ẩn.
-    setInterval(() => {
-      if (!document.hidden) this.now = Date.now();
-    }, 1000);
+    win.init();
+    // Đồng hồ cho thanh trạng thái: không có hẹn giờ nào khi cửa sổ khuất.
+    let clock = 0;
+    const tick = (hidden) => {
+      clearInterval(clock);
+      if (hidden) return;
+      this.now = Date.now();
+      clock = setInterval(() => (this.now = Date.now()), 1000);
+    };
+    win.onChange(tick);
+    tick(win.hidden);
   }
 
   async setInterval(ms, silent = false) {

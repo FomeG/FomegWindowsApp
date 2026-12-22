@@ -341,7 +341,10 @@ pub struct AppState {
     /// Thời điểm tạo (FILETIME) của từng PID trong mẫu gần nhất.
     pub proc_creation_times: Mutex<HashMap<u32, u64>>,
     pub watch_procs: AtomicBool,
+    /// cửa sổ đang mở trên màn hình (không ở khay, không thu nhỏ); chỉ tray.rs ghi
     pub visible: AtomicBool,
+    /// trang tự báo có đang được hiện không (`set_visible`, theo `document.hidden`)
+    pub page_visible: AtomicBool,
     /// 0 = tạm dừng cập nhật giao diện.
     pub interval_ms: AtomicU64,
     /// Chu kỳ lấy mẫu khi cửa sổ ẩn / thu nhỏ / tạm dừng (giữ lịch sử hiệu năng); 0 = không lấy mẫu.
@@ -386,6 +389,7 @@ impl AppState {
             proc_creation_times: Mutex::new(HashMap::new()),
             watch_procs: AtomicBool::new(false),
             visible: AtomicBool::new(true),
+            page_visible: AtomicBool::new(true),
             interval_ms: AtomicU64::new(1000),
             idle_ms: AtomicU64::new(5000),
             history: Mutex::new(History::default()),
@@ -435,6 +439,11 @@ impl AppState {
             self.reset_ram.store(true, Ordering::SeqCst);
         }
         self.wake();
+    }
+
+    /// Có người đang nhìn giao diện không: cửa sổ đang mở và trang không bị WebView2 coi là khuất.
+    pub fn shown(&self) -> bool {
+        self.visible.load(Ordering::Relaxed) && self.page_visible.load(Ordering::Relaxed)
     }
 
     pub fn wake(&self) {

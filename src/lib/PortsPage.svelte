@@ -10,6 +10,7 @@
   import { ai } from './ai.svelte.js';
   import { procs } from './procs.svelte.js';
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
+  import { win } from './win.svelte.js';
   import * as api from './api.js';
   import { toasts, summarize } from './toasts.svelte.js';
   import { PORTS_CHANGED, KNOWN, CAT, known, browsable, REACH, REACH_ORDER, parsePort, endBlocked, relayHint } from './ports.js';
@@ -42,7 +43,7 @@
   let destroyed = false;
 
   function canPoll() {
-    return !destroyed && !document.hidden && prefs.interval > 0;
+    return !destroyed && !win.hidden && prefs.interval > 0;
   }
 
   async function load() {

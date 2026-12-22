@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use crate::core::gpu::GpuSampler;
 use crate::core::metrics::{Metrics, MetricsSampler};
@@ -54,13 +54,6 @@ fn round1(x: f32) -> f32 {
     (x * 10.0).round() / 10.0
 }
 
-fn window_hidden(app: &AppHandle) -> bool {
-    match app.get_webview_window("main") {
-        Some(w) => w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true),
-        None => false,
-    }
-}
-
 fn gb(b: u64) -> f64 {
     b as f64 / 1_073_741_824.0
 }
@@ -79,7 +72,7 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
             let mut last_ram: HashMap<String, u32> = HashMap::new();
             let mut tick: u64 = 0;
             let is_active = |st: &AppState| {
-                st.interval_ms.load(Ordering::Relaxed) > 0 && st.visible.load(Ordering::Relaxed) && !window_hidden(&app)
+                st.interval_ms.load(Ordering::Relaxed) > 0 && st.shown()
             };
             let mut last_start: Option<Instant> = None;
             loop {
@@ -87,8 +80,8 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                 // khi ẩn/tạm dừng, nó chỉ khiến tính lại hạn chờ.
                 if let Some(ls) = last_start {
                     loop {
-                        // ẩn + "không lấy mẫu khi ẩn": chỉ chờ, không đo gì. Hiện lại cửa sổ -> set_visible / set_interval đánh thức ngay;
-                        // 15 s chỉ là lưới an toàn (vd. bỏ thu nhỏ mà webview không báo), không đánh thức CPU mỗi giây.
+                        // ẩn + "không lấy mẫu khi ẩn": chỉ chờ, không đo gì. Hiện lại cửa sổ (tray.rs) / set_interval đánh thức ngay;
+                        // 15 s chỉ là lưới an toàn, không đánh thức CPU mỗi giây.
                         if st.idle_ms.load(Ordering::Relaxed) == 0 && !is_active(&st) {
                             if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(Duration::from_secs(15)) {
                                 std::thread::sleep(Duration::from_secs(1));

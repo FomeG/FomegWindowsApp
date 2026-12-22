@@ -26,6 +26,8 @@ chrono = "0.4"
 ureq = "3"
 rust-i18n = "3"
 tauri-plugin-updater = "2"
+# cùng bản với wry (Tauri kéo vào): chỉ để hạ mức dùng bộ nhớ của WebView2 khi cửa sổ ẩn (tray.rs)
+webview2-com = "0.39"
 
 [dependencies.windows]
 version = "0.62"

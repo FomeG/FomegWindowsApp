@@ -67,8 +67,8 @@ each in the backend with 2 disks / 2 adapters / 1 GPU (at most ≈ 1.3 MB for 1 
 ### Command `set_interval({ ms })`
 `ms` ∈ {500, 1000, 2000, 5000} or `0` = pause updates. Default 1000. Persists for the session.
 
-### Command `set_visible({ visible })`
-Frontend calls this on `document.visibilitychange` (and the backend also checks if the window is minimized).
+### Event `window_state` + command `set_visible({ visible })`
+Event `window_state` → `{ hidden: bool }` when the window is minimized, restored, hidden to the tray or shown again. Minimizing does not change `document.hidden` in WebView2, so the UI uses `win.hidden` (`src/lib/win.svelte.js` = this event or `document.hidden`) for every timer and poll, never `document.hidden` alone. `set_visible` only reports `document.hidden` itself (on `visibilitychange`); the backend knows the window's state without it.
 While hidden the backend keeps sampling every `set_idle_interval` ms (default 5 s) for history but emits no `metrics`/`procs` events.
 
 ### Command `set_idle_interval({ ms })`

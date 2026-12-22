@@ -10,6 +10,7 @@
   import { collator, fmtInt, copyText } from './format.js';
   import { t } from './i18n.svelte.js';
   import { loadPref, savePref } from './prefs.svelte.js';
+  import { win } from './win.svelte.js';
   import { InspState } from './inspector.svelte.js';
   import SplitView from './SplitView.svelte';
   import EnvInspector from './EnvInspector.svelte';
@@ -32,15 +33,15 @@
 
   // Mở lại cửa sổ (từ khay, từ trình cài đặt…): đọc lại, ~1–5 ms. Đang gõ dở một mục thì thôi.
   function refresh() {
-    if (!document.hidden && !env.loading && !env.saving && !env.editing) env.load();
+    if (!win.hidden && !env.loading && !env.saving && !env.editing) env.load();
   }
   onMount(() => {
     env.load();
     addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
+    const off = win.onChange(refresh);
     return () => {
       removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
+      off();
     };
   });
   // vừa thêm biến / mở từ đề xuất AI: chọn và cuộn tới

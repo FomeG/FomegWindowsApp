@@ -34,7 +34,7 @@ pub async fn cleanup_apply(app: AppHandle, state: St<'_>, id: u64, items: Vec<St
     blocking(move || {
         let st = state.clone();
         let out = state.cleanup.apply(id, &items, &parts.unwrap_or_default(), keep_recent, move |p| {
-            if p.stage != "delete" || st.visible.load(Ordering::Relaxed) {
+            if p.stage != "delete" || st.shown() {
                 let _ = app.emit("cleanup_progress", p);
             }
         })?;
@@ -553,7 +553,7 @@ pub async fn ui_prefs_save(prefs: ui_prefs::Prefs) -> Result<(), String> {
 
 #[tauri::command]
 pub fn set_visible(state: St<'_>, visible: bool) {
-    state.visible.store(visible, Ordering::Relaxed);
+    state.page_visible.store(visible, Ordering::Relaxed);
     state.wake();
 }
 

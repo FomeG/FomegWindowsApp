@@ -1,5 +1,6 @@
 // Tự cập nhật (backend: src-tauri/src/update.rs, kế hoạch: docs/auto-update-plan.md).
-// Kiểm tra 10 s sau khi mở app, rồi mỗi 6 giờ – chỉ khi cửa sổ đang hiện và người dùng bật "Tự kiểm tra".
+// Kiểm tra 10 s sau khi mở app, rồi mỗi 6 giờ – chỉ khi cửa sổ đang hiện (khuất thì kiểm tra bù lúc hiện lại) và người dùng bật
+// "Tự kiểm tra".
 // Bản tự build (không có repo / khoá do CI nhúng) -> info.enabled = false, không kiểm tra gì.
 import * as api from './api.js';
 import { prefs, loadPref, savePref } from './prefs.svelte.js';
@@ -8,6 +9,7 @@ import { errText } from './format.js';
 import { t, i18n } from './i18n.svelte.js';
 import { APP_VERSION } from './version.js';
 import { loadChangelog } from './changelog.js';
+import { win } from './win.svelte.js';
 
 const FIRST_MS = 10_000;
 const EVERY_MS = 6 * 3600_000;
@@ -34,6 +36,7 @@ class Updater {
   waiting = $state(false);
   #lastKey = 0;
   #timer = 0;
+  #missed = false; // tới giờ kiểm tra mà cửa sổ đang khuất
   #started = false;
 
   /** popup "Có bản cập nhật mới" (UpdateDialog) có hiện không */
@@ -59,6 +62,9 @@ class Updater {
       }
     }).catch(() => {});
     addEventListener('keydown', () => (this.#lastKey = Date.now()), { capture: true, passive: true });
+    win.onChange((hidden) => {
+      if (!hidden && this.#missed) this.#schedule(FIRST_MS);
+    });
     this.#schedule(FIRST_MS);
   }
 
@@ -91,8 +97,9 @@ class Updater {
   }
 
   #tick() {
-    // cửa sổ ẩn / đã tắt tự kiểm tra: thử lại ở chu kỳ sau, không gọi mạng
-    if (!document.hidden && prefs.updateAuto) this.check().catch(() => {});
+    // cửa sổ khuất: không gọi mạng, kiểm tra bù khi hiện lại. Đã tắt tự kiểm tra: thử lại ở chu kỳ sau
+    this.#missed = win.hidden;
+    if (!win.hidden && prefs.updateAuto) this.check().catch(() => {});
     this.#schedule(EVERY_MS);
   }
 

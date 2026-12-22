@@ -74,10 +74,8 @@ pub fn run(mcp_exe: &'static [u8]) {
     // Quyền SeDebugPrivilege giúp đọc thông tin và kết thúc tiến trình của người dùng khác (khi chạy Admin).
     crate::core::proc_actions::enable_debug_privilege();
     let st = Arc::new(state::AppState::new());
-    if autostart {
-        // ẩn ở khay = như thu nhỏ: luồng đo chỉ lấy mẫu nền, không phát sự kiện
-        st.visible.store(false, Ordering::Relaxed);
-    }
+    // cửa sổ được tạo ẩn; `setup` hiện nó hoặc để nằm ở khay
+    st.visible.store(false, Ordering::Relaxed);
     tauri::Builder::default()
         .plugin(update::plugin())
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("ui-prefs").js_init_script(prefs.unwrap_or_default()).build())
@@ -85,10 +83,14 @@ pub fn run(mcp_exe: &'static [u8]) {
         .manage(update::Pending::default())
         // nút đóng: thu xuống khay khi tuỳ chọn bật (tray.rs), không thì thoát như thường
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && tray::hide_on_close(window.app_handle()) {
-                    api.prevent_close();
-                }
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } if tray::hide_on_close(window.app_handle()) => api.prevent_close(),
+                // Windows gửi cả khi thu nhỏ và khi mở lại từ thanh tác vụ
+                tauri::WindowEvent::Resized(_) => tray::on_resized(window),
+                _ => {}
             }
         })
         .setup(move |app| {
@@ -116,6 +118,8 @@ pub fn run(mcp_exe: &'static [u8]) {
             // trừ khi không tạo được icon khay (không thì app chạy mà không có cách nào mở ra).
             if !autostart || !tray::ready() {
                 tray::show(app.handle());
+            } else {
+                tray::stay_hidden(app.handle());
             }
             Ok(())
         })
