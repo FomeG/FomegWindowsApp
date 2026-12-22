@@ -97,3 +97,55 @@ fn registry() {
         util::log_line("Chưa chuyển hết mục khởi động đã tắt; giữ khoá registry cũ.");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(p: &Path, text: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+
+    /// Chuyển thư mục dữ liệu cũ: giữ đủ tệp, bỏ exe MCP cũ; đã có thư mục mới thì không đụng vào.
+    #[test]
+    fn old_data_moves_once_and_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("fomeg-migrate-{}", std::process::id()));
+        let (old, new) = (dir.join("cu"), dir.join("moi"));
+        let _ = fs::remove_dir_all(&dir);
+        move_dir(&old, &new, true);
+        assert!(!new.exists(), "không có gì để chuyển");
+
+        write(&old.join("ai.json"), "cấu hình");
+        write(&old.join("chats").join("a.chat"), "x");
+        write(&old.join(OLD_MCP[0]), "exe cũ");
+        move_dir(&old, &new, true);
+        assert!(!old.exists() && !new.join(OLD_MCP[0]).exists());
+        assert_eq!(fs::read_to_string(new.join("ai.json")).unwrap(), "cấu hình");
+        assert!(new.join("chats").join("a.chat").is_file());
+
+        write(&old.join("ai.json"), "bản khác");
+        move_dir(&old, &new, true);
+        assert_eq!(fs::read_to_string(new.join("ai.json")).unwrap(), "cấu hình", "thư mục mới đã có thì giữ nguyên");
+        assert!(old.join("ai.json").is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Có tệp đang mở nên không đổi tên được: dữ liệu của app thì chép từng tệp và để lại bản cũ, hồ sơ WebView2 thì để nguyên.
+    #[test]
+    fn data_in_use_is_copied_and_the_old_folder_stays() {
+        let dir = std::env::temp_dir().join(format!("fomeg-migrate-khoa-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let old = dir.join("cu");
+        write(&old.join("ai.json"), "cấu hình");
+        write(&old.join(OLD_MCP[0]), "exe cũ");
+        let held = fs::File::open(old.join(OLD_MCP[0])).unwrap();
+        move_dir(&old, &dir.join("web"), false);
+        assert!(!dir.join("web").exists() && old.join("ai.json").is_file());
+        move_dir(&old, &dir.join("moi"), true);
+        assert_eq!(fs::read_to_string(dir.join("moi").join("ai.json")).unwrap(), "cấu hình");
+        assert!(old.join("ai.json").is_file() && !dir.join("moi").join(OLD_MCP[0]).exists());
+        drop(held);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

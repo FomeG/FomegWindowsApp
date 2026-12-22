@@ -1447,10 +1447,12 @@ mod tests {
             ("drives", json!({})),
             ("disk_usage", json!({})),
             ("scan_folder", json!({ "path": env!("CARGO_MANIFEST_DIR"), "depth": 2 })),
+            ("folder_files", json!({ "path": env!("CARGO_MANIFEST_DIR") })),
             ("largest_files", json!({ "limit": 5 })),
             ("cleanup_report", json!({})),
             ("installed_apps", json!({ "limit": 5 })),
             ("app_folders", json!({ "name": "a" })),
+            ("leftovers", json!({})),
             ("environment_variables", json!({})),
             ("app_info", json!({})),
         ] {

@@ -28,7 +28,11 @@ const parts = [
       ]),
   {
     name: 'js',
-    inputs: ['src', 'tests/js', 'src-tauri/src/lib.rs', 'docs/contract-v2.md', 'package-lock.json'],
+    // test JS đọc cả mã Rust (tên lệnh, cách mở chương trình), giấy phép, changelog, các script và chỗ ghi version
+    inputs: [
+      'src', 'tests/js', 'scripts', 'docs/contract-v2.md', 'src-tauri/src', 'src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json', 'mcp/src', 'mcp/Cargo.toml',
+      'Cargo.toml', 'Cargo.lock', 'package.json', 'package-lock.json', 'THIRD-PARTY-NOTICES.txt', 'CHANGELOG.md', 'CHANGELOG.vi.md',
+    ],
     cmd: ['node', '--import', './tests/js/hook.mjs', '--test', '--test-force-exit', 'tests/js/*.test.mjs'],
   },
   { name: 'i18n', inputs: ['src', 'src-tauri/src', 'src-tauri/locales', 'scripts/i18n-check.mjs'], cmd: ['node', 'scripts/i18n-check.mjs'] },

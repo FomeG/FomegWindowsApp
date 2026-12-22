@@ -396,13 +396,25 @@ fn is_driver(kind: u32) -> bool {
     kind != 0 && kind & SERVICE_WIN32.0 == 0
 }
 
+enum Act {
+    Mode(SERVICE_START_TYPE),
+    Start,
+    Stop,
+}
+
+/// Dịch vụ Windows cần để chạy (`CRITICAL`): không hạ kiểu khởi động, không dừng. Hỏi trước khi mở dịch vụ.
+fn guard(name: &str, act: Act) -> Result<(), String> {
+    match act {
+        Act::Mode(st) if st != SERVICE_AUTO_START && is_critical(name) => Err(tr!("services.err.critical_change")),
+        Act::Stop if is_critical(name) => Err(tr!("services.err.critical_stop")),
+        _ => Ok(()),
+    }
+}
+
 /// Đổi kiểu khởi động; `delayed` = cờ trễ mong muốn (None = không đụng). Bản theo lần đăng nhập: đổi ở bản gốc, có hiệu lực với mọi
 /// tài khoản từ lần đăng nhập sau (đổi ở bản đang chạy thì Windows từ chối, hoặc mất khi đăng xuất).
 fn change(name: &str, st: SERVICE_START_TYPE, delayed: Option<bool>) -> Result<(), String> {
-    let lowers = st != SERVICE_AUTO_START;
-    if lowers && is_critical(name) {
-        return Err(tr!("services.err.critical_change"));
-    }
+    guard(name, Act::Mode(st))?;
     let m = scm(SC_MANAGER_CONNECT)?;
     let mut buf = Buf::new(8 * 1024);
     let kind = query_config(&open(&m, name, SERVICE_QUERY_CONFIG)?, &mut buf).kind;
@@ -411,9 +423,7 @@ fn change(name: &str, st: SERVICE_START_TYPE, delayed: Option<bool>) -> Result<(
     }
     let copy = kind & USER_COPY != 0;
     let target = if copy { template_name(name) } else { name };
-    if lowers && is_critical(target) {
-        return Err(tr!("services.err.critical_change"));
-    }
+    guard(target, Act::Mode(st))?;
     let h = open(&m, target, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG)?;
     if copy && query_config(&h, &mut buf).kind & USER_TEMPLATE == 0 {
         return Err(tr!("services.err.not_found"));
@@ -459,9 +469,7 @@ fn wait_stopped(h: &H, max: Duration) {
 /// Chạy / dừng rồi chờ trạng thái ổn định (tối đa ~8 giây) – gọi trong luồng nền. Hết giờ mà vẫn đang chuyển trạng thái cũng là Ok:
 /// trạng thái đọc lại sau đó nói rõ (starting / stopping).
 pub fn control(name: &str, start: bool) -> Result<(), SvcErr> {
-    if !start && is_critical(name) {
-        return Err(tr!("services.err.critical_stop").into());
-    }
+    guard(name, if start { Act::Start } else { Act::Stop })?;
     let m = scm(SC_MANAGER_CONNECT)?;
     if open(&m, name, SERVICE_QUERY_CONFIG).is_ok_and(|h| is_driver(query_config(&h, &mut Buf::new(8 * 1024)).kind)) {
         return Err(tr!("services.err.driver").into());
@@ -519,6 +527,20 @@ mod tests {
         assert_eq!(template_name("My_Svc_1a2b3"), "My_Svc");
         assert_eq!(template_name("Spooler"), "Spooler");
         assert_eq!(template_name("_x"), "_x");
+    }
+
+    /// Dịch vụ quan trọng: chỉ được đặt Tự động và chạy, viết hoa thường thế nào cũng vậy. Dịch vụ khác thì tuỳ người dùng.
+    #[test]
+    fn critical_services_are_only_raised_or_started() {
+        for name in crate::core::CRITICAL {
+            for name in [name.to_string(), name.to_uppercase(), name.to_lowercase()] {
+                assert!(guard(&name, Act::Mode(SERVICE_DEMAND_START)).is_err() && guard(&name, Act::Mode(SERVICE_DISABLED)).is_err() && guard(&name, Act::Stop).is_err(), "{name}");
+                assert!(guard(&name, Act::Mode(SERVICE_AUTO_START)).is_ok() && guard(&name, Act::Start).is_ok(), "{name}");
+            }
+        }
+        for name in ["Spooler", "RpcSsX", ""] {
+            assert!(guard(name, Act::Mode(SERVICE_DISABLED)).is_ok() && guard(name, Act::Stop).is_ok(), "{name}");
+        }
     }
 
     #[test]

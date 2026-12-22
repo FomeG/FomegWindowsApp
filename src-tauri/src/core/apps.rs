@@ -463,6 +463,11 @@ fn read_win32(code: &str, root: &RegKey, key: &str, scope: &'static str, arch: &
 }
 
 /// (danh sách, tiền tố id của phần không đọc được – xem `ListOut::unread`)
+/// Cùng một app ghi ở cả hai view / hai lần thì chỉ giữ một dòng. Lệnh gỡ khác nhau = app khác nhau (các app web trùng tên).
+fn entry_key(a: &App) -> (String, String, &'static str, String) {
+    (a.name.to_lowercase(), a.version.clone(), a.scope, a.command.to_lowercase())
+}
+
 fn win32_apps() -> (Vec<App>, Vec<String>) {
     let (mut out, mut unread) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
@@ -486,8 +491,7 @@ fn win32_apps() -> (Vec<App>, Vec<String>) {
                 continue;
             }
             if let Some(a) = read_win32(code, &root, &key, scope, arch) {
-                // cùng một app ghi ở cả hai view / hai lần: giữ một. Lệnh gỡ khác nhau = app khác nhau (các app web trùng tên)
-                if seen.insert((a.name.to_lowercase(), a.version.clone(), a.scope, a.command.to_lowercase())) {
+                if seen.insert(entry_key(&a)) {
                     out.push(a);
                 }
             }
@@ -1592,6 +1596,18 @@ pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Một app ghi hai lần (hai nhánh registry, chữ hoa thường khác nhau) là một dòng; khác lệnh gỡ, bản hay phạm vi thì là app khác.
+    #[test]
+    fn the_same_app_written_twice_is_one_row() {
+        let app = |name: &str, version: &str, scope: &'static str, command: &str| App { name: name.into(), version: version.into(), scope, command: command.into(), ..Default::default() };
+        let a = app("Zalo", "1.0", "user", r"C:\Zalo\Uninstall.exe /S");
+        assert_eq!(entry_key(&a), entry_key(&App { id: "w|m32|Zalo".into(), arch: "x86", ..app("ZALO", "1.0", "user", r"c:\zalo\uninstall.exe /s") }));
+        // app web của trình duyệt: trùng tên, mỗi app một mã
+        for b in [app("Zalo", "1.0", "user", "chrome.exe --uninstall-app-id=b"), app("Zalo", "1.1", "user", &a.command), app("Zalo", "1.0", "machine", &a.command)] {
+            assert_ne!(entry_key(&a), entry_key(&b));
+        }
+    }
 
     #[test]
     fn family_follows_children_of_a_finished_parent() {
