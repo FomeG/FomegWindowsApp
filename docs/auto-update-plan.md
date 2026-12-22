@@ -68,7 +68,7 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
 
 ### Version: một nguồn duy nhất
 - `package.json` là nguồn. `tauri.conf.json` có `"version": "../package.json"`, giao diện đọc qua `src/lib/version.js` (import từ package.json).
-- `npm run bump <x.y.z|patch|minor|major>` (`scripts/bump.mjs`) đổi package.json + package-lock.json + version của 2 crate Rust + Cargo.lock chung của workspace (giữ CRLF), và từ chối version không lớn hơn bản hiện tại (người dùng chỉ nhận bản lớn hơn).
+- `npm run bump <x.y.z|patch|minor|major>` (`scripts/bump.mjs`) đổi package.json + package-lock.json + version của 2 crate Rust + Cargo.lock chung của workspace (giữ CRLF), và từ chối version không lớn hơn bản hiện tại (người dùng chỉ nhận bản lớn hơn). So theo thứ tự SemVer (`0.4.0-beta.1` < `0.4.0-beta.2` < `0.4.0`); từ bản thử, `patch` ra bản chính thức cùng số. Một tệp sai dạng thì chưa tệp nào bị sửa; ngày trong changelog là ngày theo giờ máy.
 
 ### Cấu hình phát hành: `src-tauri/tauri.release.conf.json`
 Build trên máy giữ nguyên (exe portable, `bundle.active: false`). CI thêm `--config src-tauri/tauri.release.conf.json`: NSIS, `installMode: perMachine`. Không có `createUpdaterArtifacts`: bộ cài được ký riêng ở job `publish`.
