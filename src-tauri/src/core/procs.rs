@@ -124,6 +124,7 @@ pub struct ProcSampler {
     /// Windows có đếm đọc / ghi đĩa theo tiến trình không (Windows Server mặc định tắt: khối số đo có đó nhưng toàn số 0). Xét một lần ở
     /// lần chụp đầu, để không trộn hai loại số đo.
     disk_counted: Option<bool>,
+    skip_texts: bool,
 }
 
 struct LiveProc {
@@ -135,6 +136,8 @@ struct LiveProc {
     row: ProcRow,
     seen: bool,
     is_windows: bool,
+    /// đã điền desc / publisher
+    described: bool,
 }
 
 // Bố cục x64 của phần đầu SYSTEM_PROCESS_INFORMATION, trước mảng luồng.
@@ -317,16 +320,21 @@ struct Details {
     cmd_buf: Vec<u64>,
     token_buf: [u64; 16],
     paths: HashMap<String, FileDetails>,
+    /// lượt đọc hiện tại: mỗi exe chỉ hỏi tệp có đổi không một lần cho cả lượt
+    pass: u64,
     users: HashMap<Vec<u8>, String>,
 }
 
 struct FileDetails {
     desc: String,
     publisher: String,
+    /// (lúc sửa, độ lớn) của tệp lúc đọc
+    stamp: Option<(u64, u64)>,
+    pass: u64,
 }
 
 impl FileDetails {
-    fn read(path: &str) -> Self {
+    fn read(path: &str, stamp: Option<(u64, u64)>, pass: u64) -> Self {
         let (mut desc, publisher) = version_details(path);
         if desc.is_empty() {
             desc = Path::new(path)
@@ -334,9 +342,12 @@ impl FileDetails {
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
         }
-        Self { desc, publisher }
+        Self { desc, publisher, stamp, pass }
     }
 }
+
+/// Số exe đã tắt vẫn nhớ mô tả: chương trình mở ra tắt vào liên tục (git.exe, node.exe…) không bị đọc lại mỗi lần.
+const KEEP_TEXTS: usize = 256;
 
 impl Details {
     fn new() -> Self {
@@ -345,8 +356,28 @@ impl Details {
             cmd_buf: vec![0; 4096 / size_of::<u64>()],
             token_buf: [0; 16],
             paths: HashMap::new(),
+            pass: 0,
             users: HashMap::new(),
         }
+    }
+
+    /// Điền mô tả và nhà phát hành (đọc từ tệp exe, nhớ tới khi tệp đổi).
+    fn describe(&mut self, data: &mut ProcStatic, exe_lower: &str) {
+        if data.exe.is_empty() {
+            return;
+        }
+        if self.paths.get(exe_lower).is_none_or(|f| f.pass != self.pass) {
+            let stamp = super::util::stamp(&data.exe);
+            match self.paths.get_mut(exe_lower) {
+                Some(f) if f.stamp == stamp => f.pass = self.pass,
+                _ => {
+                    self.paths.insert(exe_lower.to_owned(), FileDetails::read(&data.exe, stamp, self.pass));
+                }
+            }
+        }
+        let file = &self.paths[exe_lower];
+        data.desc.clone_from(&file.desc);
+        data.publisher.clone_from(&file.publisher);
     }
 
     fn exe(&mut self, process: &Handle) -> String {
@@ -763,10 +794,26 @@ impl ProcSampler {
             window_exes: HashSet::new(),
             windows_in: 0,
             disk_counted: None,
+            skip_texts: false,
+        }
+    }
+
+    /// `skip` = tiến trình mới không đọc mô tả / nhà phát hành (mở từng tệp exe, ~30–80 ms cho cả máy) cho tới `describe`.
+    pub fn skip_texts(&mut self, skip: bool) {
+        self.skip_texts = skip;
+    }
+
+    /// Đọc bù mô tả cho các tiến trình đã bị bỏ qua. Gọi trước khi dùng `desc` / `publisher`.
+    pub fn describe(&mut self) {
+        self.details.pass += 1;
+        for p in self.live.values_mut().filter(|p| !p.described) {
+            self.details.describe(&mut p.data, &p.exe_lower);
+            p.described = true;
         }
     }
 
     pub fn sample(&mut self) -> ProcSample {
+        self.details.pass += 1;
         let used = query_snapshot(&mut self.buf);
         let now = Instant::now();
         let t_ms = SystemTime::now()
@@ -842,14 +889,8 @@ impl ProcSampler {
                     }
                     let mut data = self.details.read(&raw, snapshot);
                     let exe_lower = data.exe.to_lowercase();
-                    if !data.exe.is_empty() {
-                        let file = self
-                            .details
-                            .paths
-                            .entry(exe_lower.clone())
-                            .or_insert_with(|| FileDetails::read(&data.exe));
-                        data.desc.clone_from(&file.desc);
-                        data.publisher.clone_from(&file.publisher);
+                    if !self.skip_texts {
+                        self.details.describe(&mut data, &exe_lower);
                     }
                     let is_windows = is_windows(&data);
                     data.odd_place = !is_windows && trust::system_name(&data.name);
@@ -864,6 +905,7 @@ impl ProcSampler {
                             row,
                             seen: true,
                             is_windows,
+                            described: !self.skip_texts,
                         })
                         .into_mut()
                 }
@@ -882,8 +924,7 @@ impl ProcSampler {
             window_membership_changed |= self.windows.titles.remove(&pid).is_some();
             false
         });
-        // Chỉ lọc đường dẫn khi có tiến trình kết thúc hoặc PID bị tái sử dụng.
-        if !removed.is_empty() {
+        if self.details.paths.len() > self.live.len() + KEEP_TEXTS {
             let live_paths: HashSet<&str> =
                 self.live.values().map(|p| p.exe_lower.as_str()).collect();
             self.details
@@ -953,28 +994,11 @@ impl ProcSampler {
             .filter(|exe| !exe.is_empty())
     }
 
-    /// Tiến trình mẹ còn chạy. Windows dùng lại PID: số của mẹ đã sang chương trình mở sau thì không phải mẹ nữa.
-    pub fn parent_of(&self, pid: u32) -> Option<&ProcStatic> {
-        let child = self.live.get(&pid)?;
-        let parent = self.live.get(&child.data.ppid)?;
-        is_parent(parent, child).then_some(&parent.data)
-    }
-
-    pub fn children_of(&self, pid: u32) -> Vec<u32> {
-        let Some(parent) = self.live.get(&pid) else {
-            return Vec::new();
-        };
-        self.live
-            .values()
-            .filter_map(|child| is_parent(parent, child).then_some(child.data.pid))
-            .collect()
-    }
 }
 
 /// Mẹ phải mở trước con. PID 4 (System) là ngoại lệ: Registry và Secure System ghi giờ bắt đầu sớm hơn nó. procview.js dùng cùng luật.
-fn is_parent(parent: &LiveProc, child: &LiveProc) -> bool {
-    let (p, c) = (&parent.data, &child.data);
-    c.ppid == p.pid && c.pid != p.pid && (p.pid == 4 || parent.created <= child.created)
+pub fn is_parent(parent: &ProcStatic, child: &ProcStatic) -> bool {
+    child.ppid == parent.pid && child.pid != parent.pid && (parent.pid == 4 || parent.start_ms <= child.start_ms)
 }
 
 impl LiveProc {
@@ -1019,6 +1043,16 @@ fn make_sample(
         totals,
         windows,
     }
+}
+
+/// Tiến trình giả cho test: (pid, ppid, lúc bắt đầu).
+#[cfg(test)]
+pub(crate) fn test_proc(pid: u32, ppid: u32, start_ms: i64) -> (ProcStatic, ProcRow) {
+    let data = ProcStatic {
+        pid, ppid, name: format!("p{pid}.exe"), exe: String::new(), odd_place: false, desc: String::new(), publisher: String::new(), cmd: String::new(),
+        start_ms, session: 0, elevated: false, user: String::new(), kind: "background".into(), own: false,
+    };
+    (data, ProcRow { pid, cpu: 0.0, mem: 0, disk: 0, threads: 0, handles: 0 })
 }
 
 #[cfg(test)]
@@ -1067,23 +1101,29 @@ mod tests {
         assert_eq!(disk_of(&b), None);
     }
 
+    /// Bỏ qua mô tả lúc đo, đọc bù sau: ra đúng như đọc ngay.
     #[test]
-    fn a_reused_parent_pid_is_not_the_parent() {
-        let live = |pid: u32, ppid: u32, created: i64| {
-            let row = ProcRow { pid, cpu: 0.0, mem: 0, disk: 0, threads: 0, handles: 0 };
-            let data = ProcStatic {
-                pid, ppid, name: String::new(), exe: String::new(), odd_place: false, desc: String::new(), publisher: String::new(), cmd: String::new(),
-                start_ms: 0, session: 0, elevated: false, user: String::new(), kind: String::new(), own: false,
-            };
-            (pid, LiveProc { data, exe_lower: String::new(), created, cpu_ticks: 0, disk_bytes: 0, row, seen: true, is_windows: false })
-        };
-        let mut s = ProcSampler::new();
-        // 20 mở 30; mẹ của 20 (PID 30) đã thoát và số 30 sang tiến trình con: không được thành vòng
-        s.live = HashMap::from([live(4, 0, 500), live(8, 4, 400), live(20, 30, 1_000), live(30, 20, 2_000), live(40, 99, 1_500)]);
-        assert_eq!(s.parent_of(30).map(|p| p.pid), Some(20));
-        assert!(s.parent_of(20).is_none() && s.parent_of(40).is_none() && s.parent_of(4).is_none());
-        assert_eq!((s.children_of(20), s.children_of(30)), (vec![30], vec![]));
-        assert_eq!(s.parent_of(8).map(|p| p.pid), Some(4), "Registry / Secure System ghi giờ sớm hơn System");
+    fn machine_texts_can_be_filled_in_later() {
+        let me = std::process::id();
+        let explorer = |s: &ProcSampler| s.live.values().find(|p| p.data.name.eq_ignore_ascii_case("explorer.exe")).map(|p| (p.data.desc.clone(), p.data.publisher.clone()));
+        let mut now = ProcSampler::new();
+        now.sample();
+        let mut later = ProcSampler::new();
+        later.skip_texts(true);
+        let t = Instant::now();
+        later.sample();
+        let quick = t.elapsed();
+        assert!(later.live.values().all(|p| p.data.desc.is_empty() && !p.described));
+        assert!(later.live[&me].data.exe.len() > 3);
+        let t = Instant::now();
+        later.describe();
+        println!("mẫu đầu không có mô tả: {quick:?}, đọc bù {} exe: {:?}", later.details.paths.len(), t.elapsed());
+        assert_eq!(explorer(&later), explorer(&now));
+        assert_eq!(later.live[&me].data.desc, now.live[&me].data.desc);
+        assert!(later.live.values().all(|p| p.described));
+        let t = Instant::now();
+        later.describe();
+        assert!(t.elapsed().as_millis() < 5);
     }
 
     /// Trên máy thật: ghi thẳng xuống đĩa được tính, đọc lại tệp đang nằm trong bộ nhớ đệm thì không.

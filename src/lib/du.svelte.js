@@ -4,12 +4,14 @@
 // - nodes: id -> NodeOut mới nhất; kids: id -> { ids, more }; paths: id -> đường dẫn đầy đủ
 // - mỗi sự kiện `du` (~4 lần/giây khi quét) gọi du_children MỘT lần cho mọi thư mục đang mở -> cây lớn dần
 //   trên màn hình trong lúc quét. Không chồng yêu cầu: đang chờ thì chỉ đánh dấu "cần làm mới".
+// - rời trang hoặc cửa sổ khuất thì sự kiện chỉ cập nhật `progress`, cây lấy lại MỘT lần khi được xem lại (`show`).
 // Map thường + `version` ($state) giống procs.svelte.js để không biến cả cây thành reactive.
 import * as api from './api.js';
 import { toasts } from './toasts.svelte.js';
 import { errText } from './format.js';
 import { loadPref, savePref } from './prefs.svelte.js';
 import { t } from './i18n.svelte.js';
+import { win } from './win.svelte.js';
 
 const LIMIT = 500; // tối đa thư mục con mỗi nút gửi về (backend chọn top-k)
 const MEASURE_S = 300; // "Đo lại thư mục này": người dùng tự yêu cầu và dừng được, nên đo lâu hơn lần đo lại tự động
@@ -40,9 +42,23 @@ class Du {
   #busy = false;
   #dirty = false;
   #listening = null;
+  #shown = false; // trang Ổ cứng đang mở
+  #stale = false; // cây đã đổi trong lúc không ai xem
+  #unwatch = null;
 
   get scanning() {
     return !!this.progress && !this.progress.done;
+  }
+
+  /** Trang Ổ cứng mở ra / đóng lại. */
+  show(on) {
+    this.#shown = on;
+    this.#unwatch ??= win.onChange(() => this.#catchUp());
+    this.#catchUp();
+  }
+
+  #catchUp() {
+    if (this.#stale && this.#shown && !win.hidden) this.refresh();
   }
 
   async init() {
@@ -176,7 +192,8 @@ class Du {
     this.progress = progress;
     if (changed) this.#dropFilesAt(changed); // backend vừa đo lại các thư mục này (dọn dẹp, chuyển vào Thùng rác…)
     if (changed || (p.done && !wasDone)) this.loadDrives(true); // số ổ trống hiện cạnh số liệu của cây phải mới
-    this.refresh();
+    this.#stale = true;
+    this.#catchUp();
   }
 
   /** Lấy lại con của mọi thư mục đang mở (một lần gọi). */
@@ -184,6 +201,7 @@ class Du {
     if (!this.scan) return;
     if (this.#busy) { this.#dirty = true; return; }
     this.#busy = true;
+    if (!only) this.#stale = false;
     const scan = this.scan;
     try {
       const ids = only ? [only] : [...this.expanded];

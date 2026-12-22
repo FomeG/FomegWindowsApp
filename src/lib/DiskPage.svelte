@@ -36,6 +36,8 @@
 
   onMount(() => {
     du.init();
+    du.show(true);
+    return () => du.show(false);
   });
 
   let pathInput = $state('');
@@ -458,7 +460,8 @@
         <Glyph name="check" size={12} /><span>{t('disk.status.done', { time: fmtSec(p?.elapsed_ms || 0) })}</span>
       {/if}
       {#if p}
-        <span class="muted">{t('disk.status.stats', { files: fmtInt(p.files), dirs: fmtInt(p.dirs), bytes: fmtBytes(p.bytes) })}</span>
+        <!-- đọc bảng tệp của cả ổ để lấy một thư mục: chưa có số của thư mục đó -->
+        {#if p.done || p.fraction == null || p.files}<span class="muted">{t('disk.status.stats', { files: fmtInt(p.files), dirs: fmtInt(p.dirs), bytes: fmtBytes(p.bytes) })}</span>{/if}
         {#if !p.done && rate}<span class="muted">{t('disk.status.rate', { rate: fmtInt(rate), time: fmtSec(p.elapsed_ms) })}</span>{/if}
         {#if du.rootDrive}{@const dr = du.rootDrive}<span class="muted" title={t('disk.status.free_tip')}>{t('disk.status.free', { letter: dr.letter, free: fmtBytes(dr.free), total: fmtBytes(dr.total) })}</span>{/if}
         {#if p.errors}<span class="warn-text" title={t('disk.status.errors_tip')}>{t('disk.status.errors', { n: fmtInt(p.errors) })}</span>{/if}

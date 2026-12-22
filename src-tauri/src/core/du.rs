@@ -540,6 +540,28 @@ struct Queue {
     busy: usize,
 }
 
+/// Đọc thẳng bảng tệp của ổ (cần quyền Admin, NTFS) thay cho liệt kê từng thư mục.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mft {
+    /// luôn liệt kê (để so sánh trong test)
+    #[cfg_attr(not(test), allow(dead_code))]
+    No,
+    /// khi gốc là cả một ổ
+    Drive,
+    /// cả khi gốc là một thư mục: thư mục lớn
+    Folder,
+}
+
+/// Tốc độ liệt kê khi Windows đã nhớ sẵn các thư mục (đo trên SSD). Lần đầu chậm hơn khoảng 4 lần.
+const LIST_PER_S: u64 = 170_000;
+
+/// Thư mục chứa mọi hồ sơ người dùng (`C:\Users`) hoặc hồ sơ của tài khoản này: gần như chắc chắn là lớn.
+fn is_profiles(root: &str, profile: &str) -> bool {
+    let norm = |p: &str| p.trim_matches('"').replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let (root, own) = (norm(root), norm(profile));
+    own.len() > 3 && (root == own || parent_path(&own).is_some_and(|all| all.len() > 3 && root == all))
+}
+
 pub struct Scan {
     pub id: u64,
     pub root: String,
@@ -559,8 +581,8 @@ pub struct Scan {
     dirs: AtomicU64,
     bytes: AtomicU64,
     errors: AtomicU64,
-    /// được thử đọc MFT khi `root` là gốc một ổ
-    mft: bool,
+    /// khi nào được đọc thẳng bảng tệp
+    mft: Mft,
     /// đọc MFT: số khối phải đọc / đã đọc (0 = không đọc MFT) -> thanh tiến độ thật của trang Ổ cứng
     mft_total: AtomicU64,
     mft_done: AtomicU64,
@@ -713,11 +735,27 @@ fn saved_drive_path(root: &str, visible: u32, saved: &[(char, String)]) -> Optio
 impl Scan {
     /// Bắt đầu quét `root` ở nền; trả về ngay.
     pub fn start(id: u64, root: &str) -> Result<Arc<Scan>, String> {
-        Self::start_opts(id, root, true)
+        Self::start_opts(id, root, Mft::Drive)
     }
 
-    /// `mft = false`: luôn liệt kê từng thư mục (để so sánh trong test).
-    fn start_opts(id: u64, root: &str, mft: bool) -> Result<Arc<Scan>, String> {
+    /// Lần quét của trang Ổ cứng: thư mục lớn cũng đọc thẳng bảng tệp. `last` = lần quét đang hiện, nó có thể biết thư mục này lớn cỡ nào.
+    /// (Đo lại một nhánh sau khi xoá thì không: bản đọc thẳng có thể còn những gì vừa mất.)
+    pub fn start_page(id: u64, root: &str, last: Option<&Scan>) -> Result<Arc<Scan>, String> {
+        let big = last.and_then(|s| s.mft_is_faster(root)).unwrap_or_else(|| is_profiles(root, &std::env::var("USERPROFILE").unwrap_or_default()));
+        Self::start_opts(id, root, if big { Mft::Folder } else { Mft::Drive })
+    }
+
+    /// Đọc cả bảng tệp có nhanh hơn liệt kê `path` không, theo số tệp và thời gian của lần quét này. None = không biết.
+    fn mft_is_faster(&self, path: &str) -> Option<bool> {
+        if !self.is_done() || self.cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let t = lock(&self.tree);
+        let d = t.get(t.find(&self.root, path).filter(|_| t.mft)?);
+        Some((u64::from(d.files) + u64::from(d.dirs)) * 1000 / LIST_PER_S > self.elapsed_ms.load(Ordering::Relaxed))
+    }
+
+    fn start_opts(id: u64, root: &str, mft: Mft) -> Result<Arc<Scan>, String> {
         // không cắt khoảng trắng: tên thư mục có thể kết thúc bằng khoảng trắng (chữ gõ tay thì nơi nhận đã cắt)
         let mut root = root.trim_matches('"').replace('/', "\\");
         if root.len() == 2 && root.ends_with(':') {
@@ -749,7 +787,7 @@ impl Scan {
     }
 
     /// Lần quét chưa chạy: cây chỉ có nút gốc.
-    fn idle(id: u64, root: String, mft: bool, jobs: Vec<Job>) -> Scan {
+    fn idle(id: u64, root: String, mft: Mft, jobs: Vec<Job>) -> Scan {
         let mut tree = Tree::default();
         tree.add(NONE, &root, 0, 0);
         Scan {
@@ -794,9 +832,13 @@ impl Scan {
         // Đo trên SSD (817k tệp / 130k thư mục): 1 luồng 18 s, 4 luồng 5,5 s, 6 luồng 4,8 s, 8+ luồng chậm lại
         // (nghẽn trong NTFS / bộ lọc Defender). Phần lớn thời gian nằm trong kernel nên không giành CPU của giao diện.
         let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, MAX_WORKERS);
-        let letter = if self.mft { mft::drive_letter(&self.root) } else { None };
-        if let Some(l) = letter {
-            match mft::scan(&self, l, n) {
+        let place = match self.mft {
+            Mft::No => None,
+            Mft::Drive => mft::drive(&self.root),
+            Mft::Folder => mft::drive(&self.root).or_else(|| mft::folder(&self.root)),
+        };
+        if let Some(at) = place {
+            match mft::scan(&self, &at, n) {
                 Ok(tree) => {
                     let r = *tree.get(0);
                     self.files.store(u64::from(r.files), Ordering::Relaxed);
@@ -810,7 +852,7 @@ impl Scan {
                 }
                 Err(e) => {
                     if !e.is_empty() {
-                        super::util::log_line(&format!("du: không đọc được MFT của ổ {l}: ({e}) -> liệt kê từng thư mục"));
+                        super::util::log_line(&format!("du: không đọc được MFT của ổ {}: ({e}) -> liệt kê từng thư mục", at.letter));
                     }
                     // số đếm của lần đọc dở được tính lại từ đầu; không còn thanh tiến độ
                     self.mft_total.store(0, Ordering::Relaxed);
@@ -2156,7 +2198,7 @@ mod tests {
         assert_eq!(s.sync_path(&n, SYNC_BUDGET), Some(SyncResult::Gone));
         assert_eq!(snapshot(&s), snapshot(&fresh(&root)));
         // thư mục cha chưa được lần quét liệt kê tệp: xoá tệp không đụng gì vào cây (lần quét sẽ đếm đúng)
-        let idle = Scan::idle(3, rp.clone(), false, Vec::new());
+        let idle = Scan::idle(3, rp.clone(), Mft::No, Vec::new());
         assert_eq!(idle.resync_files(0), SyncResult::Busy);
         let top = format!(r"{rp}\top.bin");
         let top_info = entry_info(&top).unwrap();
@@ -2181,7 +2223,7 @@ mod tests {
         std::fs::write(root.join("a/x.bin"), vec![0u8; 3000]).unwrap();
         std::fs::write(root.join("a/b/y.bin"), vec![0u8; 500]).unwrap();
         // gốc đã liệt kê, "a" còn nằm trong hàng đợi lúc bấm Dừng
-        let s = Scan::idle(1, root.to_str().unwrap().to_owned(), false, Vec::new());
+        let s = Scan::idle(1, root.to_str().unwrap().to_owned(), Mft::No, Vec::new());
         let alloc = entry_info(root.join("top.bin").to_str().unwrap()).unwrap().alloc;
         let a = {
             let mut t = lock(&s.tree);
@@ -2243,6 +2285,69 @@ mod tests {
         assert_eq!(s.after_delete(&path("B/x.bin"), &link), None);
         assert_eq!(sizes().0, 57_000);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn big_folders_are_known_from_the_last_scan_or_the_profile() {
+        let mine = r"C:\Users\Lan";
+        for p in [r"C:\Users", r"c:\users\", r"C:\Users\Lan", "C:/Users/lan/"] {
+            assert!(is_profiles(p, mine), "{p}");
+        }
+        for p in [r"C:\", r"C:\Users\Lan\Documents", r"C:\Users\Public", r"D:\Users", ""] {
+            assert!(!is_profiles(p, mine), "{p}");
+        }
+        assert!(!is_profiles(r"C:\", r"C:\Lan") && !is_profiles("", ""));
+        let root = tmp("big");
+        std::fs::create_dir_all(root.join("A/b")).unwrap();
+        let s = fresh(&root);
+        let path = |p: &str| root.join(p).to_string_lossy().into_owned();
+        assert_eq!(s.mft_is_faster(&path("A")), None, "cây liệt kê: không biết đọc bảng tệp mất bao lâu");
+        {
+            let mut t = lock(&s.tree);
+            t.mft = true;
+            let id = t.find(&s.root, &path("A")).unwrap();
+            t.get_mut(id).files = 900_000;
+        }
+        s.elapsed_ms.store(4000, Ordering::Relaxed);
+        assert_eq!((s.mft_is_faster(&path("A")), s.mft_is_faster(&path("A/b")), s.mft_is_faster(r"Q:\x")), (Some(true), Some(false), None));
+        s.elapsed_ms.store(9000, Ordering::Relaxed);
+        assert_eq!(s.mft_is_faster(&path("A")), Some(false));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Đọc bảng tệp từ một thư mục phải cho cùng kết quả với liệt kê, kể cả tệp có tên đầu tiên nằm ngoài và khi đi qua junction.
+    #[test]
+    fn machine_a_folder_read_from_the_mft_matches_the_listing() {
+        if !crate::is_elevated() {
+            return eprintln!("bỏ qua: cần quyền Admin");
+        }
+        // Temp có thể là tên ngắn 8.3
+        let base = tmp("mft-folder");
+        let root = base.join("gốc");
+        std::fs::create_dir_all(root.join("A/sâu/hơn")).unwrap();
+        std::fs::create_dir_all(root.join("B")).unwrap();
+        for (p, n) in [("ngoai.bin", 30_000), ("gốc/tep.bin", 9000), ("gốc/A/x.bin", 50_000), ("gốc/A/sâu/hơn/y.bin", 70_000)] {
+            std::fs::write(base.join(p), vec![1u8; n]).unwrap();
+        }
+        std::fs::hard_link(base.join("ngoai.bin"), root.join("B/ten-khac.bin")).unwrap();
+        let link = base.join("lối tắt");
+        let made = std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/j"]).arg(&link).arg(&root).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let vol = std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\{}", &base.to_str().unwrap()[..2])).and_then(|v| v.sync_all());
+        let run = |p: &std::path::Path| {
+            let s = Scan::start_opts(5, p.to_str().unwrap(), Mft::Folder).unwrap();
+            wait(&s);
+            s
+        };
+        let (fast, linked) = (run(&root), run(&link));
+        let listed = fresh(&root);
+        assert!(lock(&fast.tree).mft && lock(&linked.tree).mft, "phải đọc được MFT khi có quyền Admin (ghi đệm: {vol:?})");
+        eprintln!("{} ms, liệt kê {} ms", fast.progress().elapsed_ms, listed.progress().elapsed_ms);
+        assert_eq!(snapshot(&fast), snapshot(&listed));
+        assert_eq!((fast.progress().files, fast.progress().bytes), (4, 159_000));
+        assert_eq!((linked.progress().files, linked.progress().bytes), (4, 159_000));
+        std::fs::remove_dir(&link).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// Bản đọc MFT có thể còn thư mục vừa bị xoá: cây mới phải bỏ nó trước khi báo xong.

@@ -35,6 +35,9 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
 - **"Không hỏi lại" khi kết thúc tiến trình có giới hạn.** Lựa chọn này chỉ bỏ câu hỏi cho một hàng thường; kết thúc nhiều hàng, cả cây hoặc tiến trình của Windows thì trang Tiến trình luôn hỏi, và với `svchost` câu hỏi nêu tên các dịch vụ đang chạy bên trong.
 - **Kết thúc tác vụ cho chương trình kịp hỏi lưu tệp.** Chương trình có cửa sổ được yêu cầu đóng trước; sau 5 giây chưa đóng thì app hỏi có kết thúc ngay không. Áp dụng cho Kết thúc tác vụ, Khởi động lại và đề xuất của trợ lý AI; muốn kết thúc ngay thì bấm Shift + Delete hoặc chọn "Kết thúc ngay" trong menu chuột phải.
+- **Trợ lý AI và MCP trả lời nhanh và đúng lúc hơn.** Khi app đang đo, các công cụ xem tiến trình, CPU, RAM, GPU dùng luôn số vừa đo thay vì đo riêng và chờ thêm nửa giây. Số liệu cũ (app đang ẩn hoặc tạm dừng) được ghi rõ là từ bao lâu trước.
+- **Trang Tổng quan và Tiến trình nhẹ máy hơn khi để mở.** Các thanh tỉ lệ nhảy thẳng tới số mới thay vì chạy từ từ: phần vẽ giảm từ khoảng 72 xuống 5 ms mỗi giây ở Tổng quan và từ 121 xuống 7 ms ở Tiến trình (đo trên bản thử trong trình duyệt). Rời trang Ổ cứng lúc đang quét thì app chỉ theo dõi tiến độ.
+- **Quét thư mục Users bằng bảng tệp khi có quyền quản trị.** Quét `C:\Users`, hồ sơ của bạn hoặc một thư mục rất nhiều tệp ở trang Ổ cứng cũng đọc thẳng bảng tệp như khi quét cả ổ, có thanh tiến độ.
 
 ### Sửa lỗi
 

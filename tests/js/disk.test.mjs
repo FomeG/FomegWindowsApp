@@ -4,12 +4,17 @@ import assert from 'node:assert/strict';
 
 const answers = new Map();
 const calls = [];
+const handlers = [];
+const events = {}; // tên sự kiện -> hàm nhận
+answers.set('plugin:event|listen', ({ event, handler }) => ((events[event] = handlers[handler]), handler));
+globalThis.document = { hidden: false, addEventListener() {}, documentElement: { dataset: {} } };
 globalThis.window = {
   addEventListener() {},
   dispatchEvent() {},
-  __TAURI_INTERNALS__: { transformCallback: () => 0, invoke: async (cmd, args) => (calls.push([cmd, args]), answers.has(cmd) ? answers.get(cmd)(args) : null) },
+  __TAURI_INTERNALS__: { transformCallback: (fn) => handlers.push(fn) - 1, invoke: async (cmd, args) => (calls.push([cmd, args]), answers.has(cmd) ? answers.get(cmd)(args) : null) },
 };
 const { du } = await import('../../src/lib/du.svelte.js');
+const { win } = await import('../../src/lib/win.svelte.js');
 const { toasts } = await import('../../src/lib/toasts.svelte.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -127,4 +132,42 @@ test('đo lại một thư mục: một lần mỗi lúc, dừng được, khôn
   du.cancel();
   free();
   assert.deepEqual(await again, []);
+});
+
+test('không ai xem trang (rời trang, cửa sổ khuất): chỉ theo tiến độ, cây lấy lại một lần khi xem lại', async () => {
+  win.init();
+  await du.init();
+  await du.start('C:\\X');
+  await settle();
+  const asked = () => calls.filter(([c]) => c === 'du_children').length;
+  const tick = async (more) => { events.du({ payload: progress(du.scan, du.root, more) }); await settle(); };
+
+  du.show(true);
+  await settle();
+  let n = asked();
+  await tick({ done: false, files: 5 });
+  assert.equal(asked(), n + 1);
+
+  events.window_state({ payload: { hidden: true } });
+  await tick({ done: false, files: 6 });
+  await tick({ done: false, files: 7 });
+  assert.deepEqual([asked(), du.progress.files], [n + 1, 7]);
+  events.window_state({ payload: { hidden: false } });
+  await settle();
+  assert.equal(asked(), n + 2);
+
+  du.show(false);
+  await tick({ done: false, files: 8 });
+  await tick({ files: 9 }); // quét xong lúc đang ở trang khác
+  assert.deepEqual([asked(), du.progress.files, du.scanning], [n + 2, 9, false]);
+  await du.changed(['C:\\X\\A']); // xoá từ trang khác vẫn cập nhật
+  n = asked();
+  await tick({});
+  du.show(true);
+  await settle();
+  assert.equal(asked(), n + 1);
+  du.show(false);
+  du.show(true); // không có gì đổi: không hỏi lại
+  await settle();
+  assert.equal(asked(), n + 1);
 });

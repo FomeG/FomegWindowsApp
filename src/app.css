@@ -119,11 +119,6 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 .banner.warn { background: var(--orange-soft); color: var(--orange); }
 .banner.info { background: var(--accent-soft); color: var(--muted); padding: 4px 16px; font-size: 11.5px; }
 
-/* ===== Meter ===== */
-.meter { height: 6px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
-.meter > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.4s ease; }
-.meter.mid > span { background: var(--orange); }
-.meter.hi > span { background: var(--red); }
 
 /* ===== Buttons ===== */
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); white-space: nowrap; transition: background 0.12s, border-color 0.12s; }
@@ -322,7 +317,8 @@ button.th-btn:hover { color: var(--text); background: var(--panel-3); }
 .bars, .heavy { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .bars li { display: grid; grid-template-columns: 150px 1fr 70px; align-items: center; gap: 10px; }
 .bar-track { height: 8px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
-.bar-fill { display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width 0.4s ease; }
+/* không cho thanh "chạy" theo số: mỗi giây một lần thì WebView2 phải dàn trang và vẽ gần như liên tục */
+.bar-fill { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .bar-fill.ram-mid { background: var(--orange); }
 .bar-fill.ram-hi { background: var(--red); }
 .bar-val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

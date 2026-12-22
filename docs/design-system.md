@@ -61,7 +61,7 @@ The current pages (Processes, Startup, Services, Ports, Cleanup) are the referen
 - Type: 13 px base, 12–12.5 px in tables, 11.5 px for labels and secondary text, 17 px for big numbers (`font-variant-numeric: tabular-nums`), `--mono` for paths, PIDs, ports, sizes in tables. Bold (600) only for titles and key numbers.
 - Spacing: 6–10 px gaps, 8 px radius for cards, 6 px for inputs. Buttons: `btn` (30 px), `btn sm`, `btn xs`, `icon-only`. Inputs: `.input` / `.input.sm`.
 - Green = good / safe / running, orange = caution, red = danger / destructive. Destructive buttons are `btn danger` (`solid` only for the page's main action) and always go through `store.confirm` or `ActionReview`.
-- No continuous animations (only spinners while loading). No new icon or UI libraries.
+- No continuous animations (only spinners while loading). Nothing that follows live numbers has a `transition` on `width`, `height` or position: a bar that eases for 0.4 s after every sample keeps the web view laying out all the time (measured: 72 ms of work per second on the Dashboard, 5 ms without). No new icon or UI libraries.
 
 ## Behaviour
 - Text is short and plain, written in Vietnamese with an English counterpart (i18n). Say what will happen ("Dọn = xoá vĩnh viễn…") and what is skipped.

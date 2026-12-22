@@ -4,21 +4,21 @@
 // Giới hạn cứng: không tool nào ghi / xoá / tắt / dừng / kết thúc / khởi chạy gì. Muốn thao tác thì model viết khối đề
 // xuất (`xoa`, `dong_cong`, `don_dep`, `tat_khoi_dong`, `dich_vu`, `ket_thuc`) và người dùng tự xác nhận trong app.
 //
-// Hiệu năng: không có vòng lấy mẫu riêng. Tiến trình / CPU / GPU được lấy mẫu khi một tool cần (hai mẫu cách 0,5 s để có
-// tốc độ, dùng lại trong 2 s); danh sách khởi động / dịch vụ quét một lần và dùng lại 60 s. Dữ liệu chỉ app có (lịch sử
-// hiệu năng, kết quả quét ổ đĩa, kết quả dọn dẹp) đến qua `AppData` khi chạy trong app.
+// Hiệu năng: không có vòng lấy mẫu riêng. Tiến trình / CPU / GPU lấy từ mẫu monitor vừa đo (≤ 2 s); không có thì tự đo khi một tool
+// cần (hai mẫu cách 0,5 s để có tốc độ, dùng lại trong 2 s), xem core/live.rs. Danh sách khởi động / dịch vụ quét một lần và dùng
+// lại 60 s. Dữ liệu chỉ app có (lịch sử hiệu năng, kết quả quét ổ đĩa, kết quả dọn dẹp) đến qua `AppData` khi chạy trong app.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::cleanup::Cleaner;
 use super::du::{self, sz};
-use super::gpu::{GpuMetrics, GpuSampler};
-use super::metrics::{Metrics, MetricsSampler};
-use super::procs::{ProcRow, ProcSampler, ProcStatic};
+use super::live::{Live, Own};
+use super::procs::{ProcRow, ProcStatic};
 use super::util::ellipsis;
 use super::{ports, scan, secrets, track, Item, ScanResult};
 
@@ -26,8 +26,6 @@ use super::{ports, scan, secrets, track, Item, ScanResult};
 pub const MAX_OUT: usize = 6000;
 /// Tool trả kết quả đầy đủ, không cắt ở MAX_OUT.
 const UNCAPPED: &[&str] = &["environment_variables"];
-const FRESH: Duration = Duration::from_secs(2);
-const WINDOW: Duration = Duration::from_millis(500);
 const SCAN_FRESH: Duration = Duration::from_secs(60);
 
 /// Dữ liệu chỉ có khi chạy trong app (MCP không có).
@@ -40,6 +38,10 @@ pub trait AppData {
     fn cleanup_summary(&self) -> Option<String>;
     /// Thông tin app: phiên bản, quyền Admin, chu kỳ cập nhật…
     fn app_info(&self) -> String;
+    /// Mẫu monitor vừa đo. Hỏi là nhờ monitor chia sẻ tiếp trong vài phút tới, nên lần đầu có thể chưa có.
+    fn live(&self) -> Option<Arc<Live>> {
+        None
+    }
 }
 
 /// Tên tool -> nhãn tiếng Việt cho giao diện ("Đã xem: …").
@@ -71,14 +73,8 @@ pub fn label(name: &str) -> &'static str {
 
 pub struct Toolbox<'a> {
     app: Option<&'a dyn AppData>,
-    procs: Option<ProcSampler>,
-    metrics: Option<MetricsSampler>,
-    gpu: Option<GpuSampler>,
-    rows: HashMap<u32, ProcRow>,
-    gpu_pids: HashMap<u32, f32>,
-    last: Option<Metrics>,
-    gpus: Vec<GpuMetrics>,
-    sampled: Option<Instant>,
+    live: Option<Arc<Live>>,
+    own: Option<Own>,
     scan: Option<(Instant, ScanResult)>,
     cleaner: Option<Cleaner>,
     /// Gửi dòng lệnh tiến trình (đã lọc bí mật). Tắt = không gửi.
@@ -89,14 +85,8 @@ impl<'a> Toolbox<'a> {
     pub fn new(app: Option<&'a dyn AppData>) -> Self {
         Self {
             app,
-            procs: None,
-            metrics: None,
-            gpu: None,
-            rows: HashMap::new(),
-            gpu_pids: HashMap::new(),
-            last: None,
-            gpus: Vec::new(),
-            sampled: None,
+            live: None,
+            own: None,
             scan: None,
             cleaner: None,
             command_lines: true,
@@ -237,47 +227,20 @@ impl<'a> Toolbox<'a> {
 
     // ---------------- lấy mẫu ----------------
 
-    /// Mẫu tiến trình + máy còn mới (≤ 2 s); không thì lấy hai mẫu cách 0,5 s để có CPU %.
-    fn fresh(&mut self) {
-        if self.sampled.is_some_and(|t| t.elapsed() <= FRESH) {
-            return;
+    /// Mẫu tiến trình + máy còn mới (≤ 2 s): cái đang giữ, của monitor, hoặc tự đo.
+    fn fresh(&mut self) -> Arc<Live> {
+        if let Some(live) = self.live.as_ref().filter(|l| l.fresh()) {
+            return live.clone();
         }
-        let first = self.procs.is_none();
-        let procs = self.procs.get_or_insert_with(ProcSampler::new);
-        let metrics = self.metrics.get_or_insert_with(MetricsSampler::new);
-        let gpu = self.gpu.get_or_insert_with(GpuSampler::new);
-        if first || self.sampled.is_none_or(|t| t.elapsed() > FRESH * 5) {
-            procs.sample();
-            metrics.sample();
-            gpu.sample();
-            std::thread::sleep(WINDOW);
-        }
-        let s = procs.sample();
-        self.rows = s.rows.into_iter().map(|r| (r.pid, r)).collect();
-        self.last = Some(metrics.sample());
-        let (g, per_pid) = gpu.sample();
-        self.gpus = g;
-        self.gpu_pids = per_pid;
-        self.sampled = Some(Instant::now());
-    }
-
-    fn statics(&self) -> Vec<ProcStatic> {
-        self.procs.as_ref().map(ProcSampler::all_static).unwrap_or_default()
-    }
-
-    fn info(&self, pid: u32) -> Option<&ProcStatic> {
-        self.procs.as_ref()?.get_static(pid)
-    }
-
-    /// Các tiến trình mẹ còn chạy, từ gần tới xa (tối đa 8), và PID mẹ của cái xa nhất.
-    fn ancestors(&self, p: &ProcStatic) -> (Vec<String>, u32) {
-        let (mut chain, mut last) = (Vec::new(), p.clone());
-        while chain.len() < 8 {
-            let Some(x) = self.procs.as_ref().and_then(|ps| ps.parent_of(last.pid)) else { break };
-            chain.push(format!("{} {}", x.name, x.pid));
-            last = x.clone();
-        }
-        (chain, last.ppid)
+        let live = match self.app.and_then(|a| a.live()).filter(|l| l.fresh()) {
+            Some(live) => {
+                self.own = None; // bộ đếm và bộ đệm của bộ lấy mẫu riêng (~10 MB) không còn cần
+                live
+            }
+            None => Arc::new(self.own.get_or_insert_with(Own::default).sample()),
+        };
+        self.live = Some(live.clone());
+        live
     }
 
     fn scan(&mut self) -> &ScanResult {
@@ -290,15 +253,14 @@ impl<'a> Toolbox<'a> {
     // ---------------- tools ----------------
 
     fn overview(&mut self) -> Result<String, String> {
-        self.fresh();
-        let m = self.last.as_ref().ok_or("Không đo được.")?;
+        let live = self.fresh();
+        let m = &live.metrics;
         let mut s = String::new();
         let _ = writeln!(s, "CPU {:.0}% ({} luồng logic, {} MHz) · RAM {} / {} ({:.0}%), commit {} / {} · {} tiến trình, {} luồng, {} handle · bật máy {}",
             m.cpu.total, m.cpu.cores.len(), m.cpu.mhz, sz(m.mem.used), sz(m.mem.total), pct(m.mem.used, m.mem.total), sz(m.mem.committed), sz(m.mem.commit_limit),
             m.counts.processes, m.counts.threads, m.counts.handles, dur(m.uptime_s));
-        let counting = self.gpu.as_ref().is_none_or(GpuSampler::counting);
-        for g in &self.gpus {
-            let _ = match counting {
+        for g in &live.gpus {
+            let _ = match live.gpu_counters {
                 true => writeln!(s, "GPU {}: {:.0}% · VRAM {} / {}", g.name, g.util, sz(g.ded_used), sz(g.ded_total)),
                 false => writeln!(s, "GPU {}: không đọc được tải (bộ đếm hiệu năng GPU của Windows hỏng hoặc bị tắt) · VRAM {}", g.name, sz(g.ded_total)),
             };
@@ -315,7 +277,7 @@ impl<'a> Toolbox<'a> {
         if let Some(b) = &m.battery {
             let _ = writeln!(s, "Pin {}%{}", b.percent, if b.charging { " · đang sạc" } else if b.plugged { " · cắm sạc" } else { "" });
         }
-        let groups = self.groups();
+        let groups = groups(&live);
         let mut by_cpu: Vec<&Group> = groups.values().collect();
         by_cpu.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
         s.push_str("Tốn CPU nhất (theo ứng dụng):\n");
@@ -331,30 +293,14 @@ impl<'a> Toolbox<'a> {
         Ok(s)
     }
 
-    fn groups(&self) -> HashMap<String, Group> {
-        let mut out: HashMap<String, Group> = HashMap::new();
-        for p in self.statics() {
-            let Some(r) = self.rows.get(&p.pid) else { continue };
-            let key = p.name.to_lowercase();
-            let g = out.entry(key).or_insert_with(|| Group { name: p.name.clone(), desc: p.desc.clone(), ..Default::default() });
-            g.count += 1;
-            g.cpu += r.cpu;
-            g.mem += r.mem;
-            g.disk += r.disk;
-            g.gpu += self.gpu_pids.get(&p.pid).copied().unwrap_or(0.0);
-            g.pids.push(p.pid);
-        }
-        out
-    }
-
     fn list_processes(&mut self, args: &Value) -> Result<String, String> {
-        self.fresh();
+        let live = self.fresh();
         let sort = arg_str(args, "sort").unwrap_or("cpu");
         let limit = arg_u64(args, "limit").unwrap_or(25).clamp(1, 100) as usize;
         let needle = arg_str(args, "name").map(str::to_lowercase);
         let mut s = String::new();
         if args.get("group").and_then(Value::as_bool).unwrap_or(false) {
-            let mut gs: Vec<Group> = self.groups().into_values().filter(|g| needle.as_ref().is_none_or(|n| g.name.to_lowercase().contains(n))).collect();
+            let mut gs: Vec<Group> = groups(&live).into_values().filter(|g| needle.as_ref().is_none_or(|n| g.name.to_lowercase().contains(n))).collect();
             match sort {
                 "memory" => gs.sort_by_key(|g| std::cmp::Reverse(g.mem)),
                 "disk" => gs.sort_by_key(|g| std::cmp::Reverse(g.disk)),
@@ -367,23 +313,17 @@ impl<'a> Toolbox<'a> {
             }
             return Ok(s);
         }
-        let mut ps: Vec<(ProcStatic, ProcRow)> = self
-            .statics()
-            .into_iter()
-            .filter(|p| needle.as_ref().is_none_or(|n| p.name.to_lowercase().contains(n)))
-            .filter_map(|p| self.rows.get(&p.pid).map(|r| (p, *r)))
-            .collect();
-        let gpu = &self.gpu_pids;
+        let mut ps: Vec<&(ProcStatic, ProcRow)> = live.procs.values().filter(|(p, _)| needle.as_ref().is_none_or(|n| p.name.to_lowercase().contains(n))).collect();
         match sort {
             "memory" => ps.sort_by_key(|(_, r)| std::cmp::Reverse(r.mem)),
             "disk" => ps.sort_by_key(|(_, r)| std::cmp::Reverse(r.disk)),
-            "gpu" => ps.sort_by(|a, b| gpu.get(&b.0.pid).unwrap_or(&0.0).total_cmp(gpu.get(&a.0.pid).unwrap_or(&0.0))),
+            "gpu" => ps.sort_by(|a, b| live.gpu(b.0.pid).total_cmp(&live.gpu(a.0.pid))),
             _ => ps.sort_by(|a, b| b.1.cpu.total_cmp(&a.1.cpu)),
         }
         let _ = writeln!(s, "{} tiến trình{}, sắp theo {sort}. Cột: tên PID (cha) · CPU · RAM · đĩa/s · GPU · loại", ps.len(), if needle.is_some() { " khớp" } else { "" });
         for (p, r) in ps.iter().take(limit) {
-            let gone = if p.ppid != 0 && self.procs.as_ref().is_some_and(|ps| ps.parent_of(p.pid).is_none()) { " đã thoát" } else { "" };
-            let _ = writeln!(s, "{} {} (cha {}{gone}) · {:.1}% · {} · {}/s · {:.0}% · {}{}", p.name, p.pid, p.ppid, r.cpu, sz(r.mem), sz(r.disk), gpu.get(&p.pid).unwrap_or(&0.0), kind_vi(&p.kind), if p.elevated { " · Admin" } else { "" });
+            let gone = if p.ppid != 0 && live.parent_of(p.pid).is_none() { " đã thoát" } else { "" };
+            let _ = writeln!(s, "{} {} (cha {}{gone}) · {:.1}% · {} · {}/s · {:.0}% · {}{}", p.name, p.pid, p.ppid, r.cpu, sz(r.mem), sz(r.disk), live.gpu(p.pid), kind_vi(&p.kind), if p.elevated { " · Admin" } else { "" });
         }
         if ps.len() > limit {
             let _ = writeln!(s, "… và {} tiến trình nữa", ps.len() - limit);
@@ -392,9 +332,8 @@ impl<'a> Toolbox<'a> {
     }
 
     fn process_report(&mut self, pid: u32) -> Result<String, String> {
-        self.fresh();
-        let p = self.info(pid).cloned().ok_or_else(|| format!("Không có tiến trình PID {pid}."))?;
-        let r = self.rows.get(&pid).copied();
+        let live = self.fresh();
+        let (p, r) = live.procs.get(&pid).ok_or_else(|| format!("Không có tiến trình PID {pid}."))?;
         let mut s = String::new();
         let _ = writeln!(s, "{} (PID {pid})", p.name);
         if !p.desc.is_empty() {
@@ -409,26 +348,24 @@ impl<'a> Toolbox<'a> {
         if p.start_ms > 0 {
             let _ = writeln!(s, "Bắt đầu: {}", time_text(p.start_ms));
         }
-        if let Some(r) = r {
-            let _ = writeln!(s, "Đang dùng: CPU {:.1}% · RAM {} · đĩa {}/s · GPU {:.0}% · {} luồng · {} handle", r.cpu, sz(r.mem), sz(r.disk), self.gpu_pids.get(&pid).unwrap_or(&0.0), r.threads, r.handles);
-        }
-        if let Some(t) = self.procs.as_ref().and_then(|ps| ps.window_titles().get(&pid)) {
+        let _ = writeln!(s, "Đang dùng: CPU {:.1}% · RAM {} · đĩa {}/s · GPU {:.0}% · {} luồng · {} handle", r.cpu, sz(r.mem), sz(r.disk), live.gpu(pid), r.threads, r.handles);
+        if let Some(t) = live.titles.get(&pid) {
             let _ = writeln!(s, "Cửa sổ: {t}");
         }
         if self.command_lines && !p.cmd.is_empty() {
             let _ = writeln!(s, "Dòng lệnh: {}", secrets::redact(&p.cmd));
         }
         // cha
-        let (mut chain, last) = self.ancestors(&p);
+        let (mut chain, last) = ancestors(&live, p);
         if last != 0 && chain.len() < 8 {
             chain.push(format!("PID {last} (đã thoát)"));
         }
         if !chain.is_empty() {
             let _ = writeln!(s, "Được khởi chạy bởi: {}", chain.join(" ← "));
         }
-        let kids = self.procs.as_ref().map(|ps| ps.children_of(pid)).unwrap_or_default();
+        let kids = live.children_of(pid);
         if !kids.is_empty() {
-            let names: Vec<String> = kids.iter().take(10).filter_map(|k| self.info(*k).map(|x| format!("{} {}", x.name, x.pid))).collect();
+            let names: Vec<String> = kids.iter().take(10).filter_map(|k| live.info(*k).map(|x| format!("{} {}", x.name, x.pid))).collect();
             let _ = writeln!(s, "Tiến trình con ({}): {}{}", kids.len(), names.join(", "), if kids.len() > 10 { ", …" } else { "" });
         }
         let exe = p.exe.to_lowercase();
@@ -451,10 +388,10 @@ impl<'a> Toolbox<'a> {
     }
 
     fn process_tree(&mut self, pid: u32) -> Result<String, String> {
-        self.fresh();
-        let p = self.info(pid).cloned().ok_or_else(|| format!("Không có tiến trình PID {pid}."))?;
+        let live = self.fresh();
+        let p = live.info(pid).ok_or_else(|| format!("Không có tiến trình PID {pid}."))?;
         let mut s = String::new();
-        let (mut chain, _) = self.ancestors(&p);
+        let (mut chain, _) = ancestors(&live, p);
         if !chain.is_empty() {
             chain.reverse();
             let _ = writeln!(s, "Tổ tiên: {}", chain.join(" → "));
@@ -467,16 +404,15 @@ impl<'a> Toolbox<'a> {
             if !seen.insert(id) || depth > 12 {
                 continue;
             }
-            let Some(x) = self.info(id) else { continue };
-            let r = self.rows.get(&id).copied();
-            let (c, m) = r.map(|r| (r.cpu, r.mem)).unwrap_or_default();
+            let Some((x, r)) = live.procs.get(&id) else { continue };
+            let (c, m) = (r.cpu, r.mem);
             cpu += c;
             mem += m;
             n += 1;
             if lines.len() < 80 {
                 lines.push(format!("{}{} {} · {:.1}% · {}", "  ".repeat(depth), x.name, id, c, sz(m)));
             }
-            let mut kids = self.procs.as_ref().map(|ps| ps.children_of(id)).unwrap_or_default();
+            let mut kids = live.children_of(id);
             kids.sort_unstable_by(|a, b| b.cmp(a));
             stack.extend(kids.into_iter().map(|k| (k, depth + 1)));
         }
@@ -566,8 +502,7 @@ impl<'a> Toolbox<'a> {
             s.push_str("Ứng dụng coi đây là dịch vụ QUAN TRỌNG: không cho đặt Thủ công / Tắt / Dừng.\n");
         }
         if x.pid != 0 {
-            self.fresh();
-            if let Some(r) = self.rows.get(&x.pid) {
+            if let Some(r) = self.fresh().row(x.pid) {
                 let _ = writeln!(s, "Tiến trình PID {}: CPU {:.1}% · RAM {}{}", x.pid, r.cpu, sz(r.mem), if x.shared > 1 { format!(" (dùng chung với {} dịch vụ khác)", x.shared - 1) } else { String::new() });
             }
         }
@@ -579,13 +514,11 @@ impl<'a> Toolbox<'a> {
         let only = arg_u64(args, "port").map(|p| p as u16);
         let mut uses = ports::list(udp)?;
         uses.retain(|u| only.is_none_or(|p| u.port == p));
-        self.fresh();
+        let live = self.fresh();
         for u in &mut uses {
-            if let Some(p) = self.procs.as_ref().and_then(|ps| ps.get_static(u.pid)) {
+            if let Some((p, r)) = live.procs.get(&u.pid) {
                 u.name.clone_from(&p.name);
                 u.exe.clone_from(&p.exe);
-            }
-            if let Some(r) = self.rows.get(&u.pid) {
                 u.cpu = r.cpu;
                 u.mem = r.mem;
             }
@@ -638,6 +571,32 @@ struct Group {
     disk: u64,
     gpu: f32,
     pids: Vec<u32>,
+}
+
+/// Gộp tiến trình theo tên tệp.
+fn groups(live: &Live) -> HashMap<String, Group> {
+    let mut out: HashMap<String, Group> = HashMap::new();
+    for (p, r) in live.procs.values() {
+        let g = out.entry(p.name.to_lowercase()).or_insert_with(|| Group { name: p.name.clone(), desc: p.desc.clone(), ..Default::default() });
+        g.count += 1;
+        g.cpu += r.cpu;
+        g.mem += r.mem;
+        g.disk += r.disk;
+        g.gpu += live.gpu(p.pid);
+        g.pids.push(p.pid);
+    }
+    out
+}
+
+/// Các tiến trình mẹ còn chạy, từ gần tới xa (tối đa 8), và PID mẹ của cái xa nhất.
+fn ancestors(live: &Live, p: &ProcStatic) -> (Vec<String>, u32) {
+    let (mut chain, mut last) = (Vec::new(), p);
+    while chain.len() < 8 {
+        let Some(x) = live.parent_of(last.pid) else { break };
+        chain.push(format!("{} {}", x.name, x.pid));
+        last = x;
+    }
+    (chain, last.ppid)
 }
 
 impl Group {
@@ -916,6 +875,44 @@ mod tests {
             assert!(d["inputSchema"]["type"] == "object", "{name}");
             assert_ne!(label(name), "dữ liệu máy", "{name}");
         }
+    }
+
+    /// Mẫu của monitor còn mới thì dùng luôn (không đo, không ngủ 0,5 s); cũ thì tự đo.
+    #[test]
+    fn a_fresh_sample_from_the_app_is_reused() {
+        struct App(std::sync::Mutex<Arc<Live>>);
+        impl AppData for App {
+            fn history(&self, _: u32) -> Option<String> {
+                None
+            }
+            fn disk_summary(&self, _: Option<&str>) -> Option<String> {
+                None
+            }
+            fn cleanup_summary(&self) -> Option<String> {
+                None
+            }
+            fn app_info(&self) -> String {
+                String::new()
+            }
+            fn live(&self) -> Option<Arc<Live>> {
+                Some(self.0.lock().unwrap().clone())
+            }
+        }
+        use crate::core::{live::fake, procs::test_proc};
+        let procs = || vec![test_proc(999_996, 0, 10), test_proc(1_000_000, 999_996, 20)];
+        let app = App(std::sync::Mutex::new(Arc::new(fake(procs(), Instant::now()))));
+        let mut t = Toolbox::new(Some(&app));
+        let s = t.run("system_overview", &json!({})).unwrap();
+        assert!(s.starts_with("CPU 42%"), "{s}");
+        assert!(t.run("process_tree", &json!({ "pid": 999_996 })).unwrap().contains("p1000000.exe"));
+        assert!(t.run("list_processes", &json!({ "sort": "memory" })).unwrap().contains("p1000000.exe 1000000 (cha 999996)"));
+        assert!(t.own.is_none(), "không tạo bộ lấy mẫu riêng");
+        // monitor ngừng đo (cửa sổ ẩn): mẫu 5 giây trước không được dùng
+        let Some(old) = Instant::now().checked_sub(Duration::from_secs(5)) else { return };
+        *app.0.lock().unwrap() = Arc::new(fake(procs(), old));
+        t.live = None;
+        assert!(t.run("process_report", &json!({ "pid": 1_000_000 })).is_err());
+        assert!(t.own.is_some());
     }
 
     /// AppData giả: ghi lại số phút tool metrics_history hỏi.

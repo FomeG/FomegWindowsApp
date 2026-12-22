@@ -14,6 +14,9 @@
 // - Tệp hệ thống của NTFS ($MFT, $LogFile, $Extend\…) không tính, giống Explorer.
 // - Không mở được ổ (không Admin, không phải NTFS, ổ mạng…) -> Err, `Scan::run` quay về cách liệt kê thư mục.
 //
+// - Một thư mục lớn (cả hồ sơ người dùng, thư mục mà lần quét trước cho biết là có rất nhiều tệp) cũng đọc theo cách này: cây bắt
+//   đầu từ bản ghi của thư mục đó. Tệp có tên đầu tiên nằm NGOÀI thư mục thì vẫn được tính ở (những) tên nằm trong.
+//
 // Đọc thẳng đĩa nên thay đổi trong vài giây gần nhất (NTFS chưa ghi xuống) có thể chưa thấy. Mọi chỗ đọc bản ghi
 // đều kiểm tra biên (bản phát hành dùng panic = abort): bản ghi hỏng thì bỏ qua, không bao giờ làm app thoát.
 
@@ -51,15 +54,50 @@ const AT_REPARSE_POINT: u32 = 0xC0;
 const AT_END: u32 = 0xFFFF_FFFF;
 const NS_DOS: u8 = 2;
 
-/// "C:\" -> 'C' nếu là ổ cứng / ổ rời (không phải ổ mạng, CD…). Thư mục con dùng cách liệt kê thường.
-pub(super) fn drive_letter(root: &str) -> Option<char> {
-    let b = root.as_bytes();
-    if b.len() != 3 || b[1] != b':' || b[2] != b'\\' || !b[0].is_ascii_alphabetic() {
+/// Nơi cây bắt đầu: ổ và số bản ghi của thư mục gốc.
+pub(super) struct Place {
+    pub(super) letter: char,
+    rec: u32,
+    /// số của ổ chứa thư mục (None = gốc ổ, không cần so)
+    serial: Option<u64>,
+}
+
+/// "C:\…" -> 'C' nếu là ổ cứng / ổ rời (không phải ổ mạng, CD…).
+fn local_letter(path: &str) -> Option<char> {
+    let b = path.as_bytes();
+    if b.len() < 3 || b[1] != b':' || b[2] != b'\\' || !b[0].is_ascii_alphabetic() {
         return None;
     }
-    let w: Vec<u16> = root.encode_utf16().chain([0]).collect();
+    let w: Vec<u16> = path[..3].encode_utf16().chain([0]).collect();
     let kind = unsafe { super::GetDriveTypeW(w.as_ptr()) };
     matches!(kind, 2 | 3).then(|| char::from(b[0].to_ascii_uppercase()))
+}
+
+/// Cả một ổ: "C:\".
+pub(super) fn drive(root: &str) -> Option<Place> {
+    let letter = local_letter(root).filter(|_| root.len() == 3)?;
+    Some(Place { letter, rec: ROOT, serial: None })
+}
+
+/// Một thư mục trong ổ. Đường dẫn đi qua junction sang ổ khác thì số của ổ không khớp, `scan` trả lỗi và app liệt kê như thường.
+pub(super) fn folder(root: &str) -> Option<Place> {
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_ID_INFO: i32 = 18; // số của ổ (8 byte), số của tệp (16 byte; NTFS dùng 8 byte đầu)
+    let letter = local_letter(root)?;
+    let mut w = super::long_path(root);
+    w.push(0);
+    let mut id = [0u64; 3];
+    let ok = unsafe {
+        let h = super::CreateFileW(w.as_ptr(), FILE_READ_ATTRIBUTES, super::SHARE_ALL, std::ptr::null(), OPEN_EXISTING, super::FILE_FLAG_BACKUP_SEMANTICS, std::ptr::null_mut());
+        if h as isize == -1 {
+            return None;
+        }
+        let ok = super::GetFileInformationByHandleEx(h, FILE_ID_INFO, id.as_mut_ptr().cast(), 24);
+        super::CloseHandle(h);
+        ok
+    };
+    let rec = u32::try_from(id[1] & REF_MASK).ok()?;
+    (ok != 0).then_some(Place { letter, rec, serial: Some(id[0]) })
 }
 
 // ---------------- đọc ổ ----------------
@@ -125,6 +163,7 @@ fn read_at(v: &Vol, off: u64, buf: &mut [u8]) -> Result<(), String> {
 }
 
 struct Geo {
+    serial: u64,
     cluster: u64,
     rec: usize,
     mft_lcn: u64,
@@ -132,7 +171,7 @@ struct Geo {
 }
 
 fn geometry(v: &Vol) -> Result<Geo, String> {
-    // NTFS_VOLUME_DATA_BUFFER: 40 BytesPerSector, 44 BytesPerCluster, 48 BytesPerFileRecordSegment,
+    // NTFS_VOLUME_DATA_BUFFER: 0 VolumeSerialNumber, 40 BytesPerSector, 44 BytesPerCluster, 48 BytesPerFileRecordSegment,
     // 56 MftValidDataLength, 64 MftStartLcn
     let mut out = [0u64; 16];
     let mut ret = 0u32;
@@ -140,7 +179,7 @@ fn geometry(v: &Vol) -> Result<Geo, String> {
     if ok == 0 || ret < 72 {
         return Err(String::new()); // không phải NTFS
     }
-    let g = Geo { cluster: out[5] >> 32, rec: (out[6] & 0xFFFF_FFFF) as usize, valid: out[7], mft_lcn: out[8] };
+    let g = Geo { serial: out[0], cluster: out[5] >> 32, rec: (out[6] & 0xFFFF_FFFF) as usize, valid: out[7], mft_lcn: out[8] };
     if !matches!(g.rec, 1024 | 2048 | 4096) || g.cluster < 512 || !g.cluster.is_multiple_of(g.rec as u64) || g.cluster > 2 << 20 {
         return Err(format!("bố cục NTFS không hỗ trợ (cluster {}, bản ghi {})", g.cluster, g.rec));
     }
@@ -391,9 +430,14 @@ struct Out {
     names: Vec<u8>,
     /// (thư mục cha, số tệp, kích thước, dung lượng trên đĩa), đã gộp theo cha trong mỗi khối
     files: Vec<(u32, u32, u64, u64)>,
-    /// như `files` cho các tên khác của tệp đã tính ở thư mục của tên đầu tiên
-    shared: Vec<(u32, u32, u64, u64)>,
+    /// như `files` cho các tên khác của tệp đã tính ở thư mục của tên đầu tiên; số cuối: thư mục đó (`home`)
+    shared: Vec<(u32, u32, u64, u64, u32)>,
     parts: Vec<Part>,
+}
+
+/// Thư mục đã tính tệp có nhiều tên. Cả ổ thì thư mục nào cũng nằm trong cây nên không cần nhớ (gộp được nhiều hơn).
+fn home(root: u32, first: u32) -> u32 {
+    if root == ROOT { ROOT } else { first }
 }
 
 fn utf16_to(dst: &mut Vec<u8>, b: &[u8]) {
@@ -422,12 +466,12 @@ impl Out {
     }
 }
 
-fn worker(s: &Scan, letter: char, g: &Geo, pieces: &[Piece], records: u64, next: &AtomicUsize) -> Result<Out, String> {
-    let vol = open(letter)?;
+fn worker(s: &Scan, at: &Place, g: &Geo, pieces: &[Piece], records: u64, next: &AtomicUsize) -> Result<Out, String> {
+    let vol = open(at.letter)?;
     let mut buf = ABuf::new(READ_BYTES);
     let mut out = Out::default();
     let mut by_parent: HashMap<u32, (u32, u64, u64)> = HashMap::new();
-    let mut shared: HashMap<u32, (u32, u64, u64)> = HashMap::new();
+    let mut shared: HashMap<(u32, u32), (u32, u64, u64)> = HashMap::new();
     while !s.cancel.load(Ordering::Relaxed) {
         let Some(pc) = pieces.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
         let b = buf.get(pc.len);
@@ -473,7 +517,7 @@ fn worker(s: &Scan, letter: char, g: &Geo, pieces: &[Piece], records: u64, next:
                 let e = by_parent.entry(parent).or_default();
                 *e = (e.0 + 1, e.1 + size, e.2 + x.alloc);
                 for p in x.more {
-                    let e = shared.entry(p).or_default();
+                    let e = shared.entry((p, home(at.rec, parent))).or_default();
                     *e = (e.0 + 1, e.1 + size, e.2 + x.alloc);
                 }
                 nf += 1;
@@ -481,17 +525,20 @@ fn worker(s: &Scan, letter: char, g: &Geo, pieces: &[Piece], records: u64, next:
             }
         }
         out.files.extend(by_parent.drain().map(|(p, (n, sz, al))| (p, n, sz, al)));
-        out.shared.extend(shared.drain().map(|(p, (n, sz, al))| (p, n, sz, al)));
+        out.shared.extend(shared.drain().map(|((p, h), (n, sz, al))| (p, n, sz, al, h)));
         s.mft_done.fetch_add(1, Ordering::Relaxed);
-        s.dirs.fetch_add(nd, Ordering::Relaxed);
-        s.files.fetch_add(nf, Ordering::Relaxed);
-        s.bytes.fetch_add(bytes, Ordering::Relaxed);
+        // đang đọc cả ổ để lấy một thư mục: số đếm của cả ổ không phải số của thư mục đó nên không báo
+        if at.rec == ROOT {
+            s.dirs.fetch_add(nd, Ordering::Relaxed);
+            s.files.fetch_add(nf, Ordering::Relaxed);
+            s.bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
     }
     Ok(out)
 }
 
 /// Gom bản ghi chính + bản ghi phụ của cùng một tệp / thư mục.
-fn merge_parts(outs: &mut [Out]) -> Out {
+fn merge_parts(root: u32, outs: &mut [Out]) -> Out {
     let mut parts: Vec<Part> = outs.iter_mut().flat_map(|o| o.parts.drain(..)).collect();
     parts.sort_unstable_by_key(|p| (p.base, !p.is_base));
     let mut m = Out::default();
@@ -507,14 +554,15 @@ fn merge_parts(outs: &mut [Out]) -> Out {
             m.files.push((*parent, 1, size, alloc));
             // các tên còn lại, ở bản ghi chính hay bản ghi phụ
             let names = group.iter().filter_map(|p| p.name.as_ref()).skip(1).map(|n| n.0);
-            m.shared.extend(names.chain(group.iter().flat_map(|p| p.more.iter().copied())).map(|p| (p, 1, size, alloc)));
+            m.shared.extend(names.chain(group.iter().flat_map(|p| p.more.iter().copied())).map(|p| (p, 1, size, alloc, home(root, *parent))));
         }
     }
     m
 }
 
 /// Dựng `Tree` từ các thư mục (theo bản ghi cha) và cộng dồn tệp; id theo thứ tự rộng trước nên cha luôn nhỏ hơn con.
-fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
+/// `root` = bản ghi của thư mục gốc: chỉ những gì nằm dưới nó vào cây.
+fn build(root_name: &str, root: u32, records: usize, outs: Vec<Out>) -> Tree {
     let mut dirs = Vec::new();
     let mut names = Vec::new();
     let mut files = Vec::new();
@@ -572,7 +620,7 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
     }
 
     let mut tree = Tree { mft: true, ..Default::default() };
-    let root_i = idx.get(ROOT as usize).copied().unwrap_or(NONE);
+    let root_i = idx.get(root as usize).copied().unwrap_or(NONE);
     tree.add(NONE, root_name, if root_i == NONE { 0 } else { dirs[root_i as usize].mtime }, 0);
     let mut tid = vec![NONE; dirs.len()];
     if root_i != NONE {
@@ -603,10 +651,18 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
             d.files = d.files.saturating_add(n);
         }
     }
-    for (parent, n, sz, al) in shared.into_iter().flatten() {
-        let i = idx.get(parent as usize).copied().unwrap_or(NONE);
-        if i != NONE && tid[i as usize] != NONE {
-            let x = tree.shared.entry(tid[i as usize]).or_default();
+    let node = |rec: u32| idx.get(rec as usize).map_or(NONE, |&i| if i == NONE { NONE } else { tid[i as usize] });
+    for (parent, n, sz, al, home) in shared.into_iter().flatten() {
+        let id = node(parent);
+        if id == NONE {
+            continue;
+        }
+        if node(home) == NONE {
+            // tên đầu tiên nằm ngoài thư mục đang quét: chưa ai trong cây tính tệp này
+            let d = tree.get_mut(id);
+            (d.size, d.alloc, d.files) = (d.size + sz, d.alloc + al, d.files.saturating_add(n));
+        } else {
+            let x = tree.shared.entry(id).or_default();
             *x = Shared { files: x.files.saturating_add(n), size: x.size + sz, alloc: x.alloc + al };
         }
     }
@@ -629,10 +685,13 @@ fn build(root_name: &str, records: usize, outs: Vec<Out>) -> Tree {
     tree
 }
 
-/// Quét cả ổ `letter` từ MFT. Err("") = không dùng được (không Admin / không phải NTFS), Err(lý do) = lỗi lạ.
-pub(super) fn scan(s: &Scan, letter: char, threads: usize) -> Result<Tree, String> {
-    let vol = open(letter)?;
+/// Đọc MFT của ổ, dựng cây từ `at`. Err("") = không dùng được (không Admin / không phải NTFS), Err(lý do) = lỗi lạ.
+pub(super) fn scan(s: &Scan, at: &Place, threads: usize) -> Result<Tree, String> {
+    let vol = open(at.letter)?;
     let g = geometry(&vol)?;
+    if at.serial.is_some_and(|x| x != g.serial) {
+        return Err(String::new()); // thư mục thật nằm ở ổ khác
+    }
     let (runs, size) = mft_runs(&vol, &g)?;
     drop(vol);
     let records = size.min(g.valid) / g.rec as u64;
@@ -645,7 +704,7 @@ pub(super) fn scan(s: &Scan, letter: char, threads: usize) -> Result<Tree, Strin
     let next = AtomicUsize::new(0);
     let results: Vec<Result<Out, String>> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..threads)
-            .filter_map(|_| std::thread::Builder::new().name("du-mft".into()).spawn_scoped(sc, || worker(s, letter, &g, &pieces, records, &next)).ok())
+            .filter_map(|_| std::thread::Builder::new().name("du-mft".into()).spawn_scoped(sc, || worker(s, at, &g, &pieces, records, &next)).ok())
             .collect();
         hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("luồng đọc MFT lỗi".into()))).collect()
     });
@@ -656,9 +715,12 @@ pub(super) fn scan(s: &Scan, letter: char, threads: usize) -> Result<Tree, Strin
     if outs.is_empty() {
         return Err("không tạo được luồng đọc MFT".into());
     }
-    let merged = merge_parts(&mut outs);
+    let merged = merge_parts(at.rec, &mut outs);
     outs.push(merged);
-    Ok(build(&s.root, records as usize, outs))
+    if at.rec != ROOT && !outs.iter().flat_map(|o| &o.dirs).any(|d| d.rec == at.rec) {
+        return Err(String::new()); // thư mục vừa tạo, NTFS chưa ghi bản ghi của nó xuống đĩa
+    }
+    Ok(build(&s.root, at.rec, records as usize, outs))
 }
 
 #[cfg(test)]
@@ -798,8 +860,8 @@ mod tests {
         dir(24, 11, None, "$Extend child");
         dir(25, 20, None, "Fonts");
         o.files = vec![(21, 3, 300, 400), (20, 1, 10, 0), (ROOT, 2, 5, 8), (24, 1, 1, 1)];
-        o.shared = vec![(25, 2, 150, 200), (25, 1, 7, 8), (24, 1, 1, 1), (63, 1, 1, 1)];
-        let t = build(r"C:\", 64, vec![o]);
+        o.shared = vec![(25, 2, 150, 200, ROOT), (25, 1, 7, 8, ROOT), (24, 1, 1, 1, ROOT), (63, 1, 1, 1, ROOT)];
+        let t = build(r"C:\", ROOT, 64, vec![o]);
         assert_eq!(t.len, 5, "gốc, Windows, System32, Fonts, Junction (không có $Extend)");
         let root = *t.get(0);
         assert_eq!((root.size, root.alloc, root.files, root.dirs), (315, 408, 6, 4));
@@ -811,6 +873,39 @@ mod tests {
         let j = t.find(r"C:\", r"C:\Junction").unwrap();
         assert!(t.get(j).flags & F_LINK != 0 && t.get(j).size == 0);
         assert!((0..t.len).all(|i| t.get(i).left == 0));
+    }
+
+    /// Cây của một thư mục: chỉ phần dưới nó; tệp có tên đầu tiên ở ngoài vẫn được tính, ở trong thì tính một lần.
+    #[test]
+    fn a_folder_tree_starts_at_its_own_record() {
+        let mut o = Out::default();
+        for (rec, parent, name) in [(ROOT, ROOT, "."), (20, ROOT, "Users"), (21, 20, "A"), (22, 21, "AppData"), (23, 20, "B"), (24, ROOT, "Windows")] {
+            o.dir(rec, parent, Some((rec, 0)), 0, |v| v.extend_from_slice(name.as_bytes()));
+        }
+        o.files = vec![(ROOT, 1, 1000, 1000), (20, 1, 1, 1), (21, 1, 10, 16), (22, 2, 100, 128), (24, 9, 9000, 9000)];
+        o.shared = vec![(22, 1, 9000, 9000, home(20, 24)), (23, 1, 10, 16, home(20, 21)), (24, 1, 100, 128, home(20, 22))];
+        let t = build(r"C:\Users", 20, 64, vec![o]);
+        assert_eq!((t.len, t.mft), (4, true));
+        let root = *t.get(0);
+        assert_eq!((root.size, root.alloc, root.files, root.dirs, root.mtime), (9111, 9145, 5, 3, 20));
+        let at = |p: &str| Scan::out(&t, t.find(r"C:\Users", p).unwrap());
+        assert_eq!((at(r"C:\Users\A").size, at(r"C:\Users\A\AppData").own_files), (9110, 3));
+        assert_eq!((at(r"C:\Users\B").size, at(r"C:\Users\B").shared_files), (0, 1));
+        assert_eq!(home(ROOT, 24), ROOT);
+    }
+
+    #[test]
+    fn only_paths_on_local_drives_have_a_place() {
+        let sys = std::env::var("SystemDrive").unwrap_or("C:".into());
+        let root = drive(&format!("{sys}\\")).unwrap();
+        assert_eq!((root.rec, root.serial), (ROOT, None));
+        assert!(drive(&format!(r"{sys}\Windows")).is_none() && drive(r"\\may\chung").is_none() && drive("C:").is_none());
+        let (a, b) = (folder(&format!(r"{sys}\Windows")).unwrap(), folder(&format!(r"{sys}\windows\System32")).unwrap());
+        assert!(a.rec != b.rec && a.serial == b.serial && a.serial.is_some());
+        assert_eq!(folder(&format!("{sys}\\")).unwrap().rec, ROOT);
+        for p in [r"\\may\chung\x".to_owned(), format!(r"{sys}\khong-co-thu-muc-nay"), "ổ:\\x".to_owned(), String::new()] {
+            assert!(folder(&p).is_none(), "{p}");
+        }
     }
 
     /// Thư mục đám mây mang thuộc tính reparse như junction, nhưng nội dung nằm ngay tại đó nên phải được tính.
@@ -849,7 +944,7 @@ mod tests {
         dir(22, ROOT, Some(0), "NoTag"); // thẻ không đọc được, nhưng có tệp bên trong
         dir(23, ROOT, Some(0), "OldJunction");
         o.files = vec![(20, 1, 100, 100), (21, 2, 900, 900), (22, 1, 5, 5)];
-        let t = build(r"C:\", 64, vec![o]);
+        let t = build(r"C:\", ROOT, 64, vec![o]);
         assert_eq!((t.get(0).size, t.get(0).files), (1005, 4));
         let node = |p: &str| Scan::out(&t, t.find(r"C:\", p).unwrap());
         let (od, pics, no_tag, old) = (node(r"C:\OneDrive"), node(r"C:\OneDrive\Pictures"), node(r"C:\NoTag"), node(r"C:\OldJunction"));
@@ -871,7 +966,7 @@ mod tests {
         };
         let fast = Scan::start(1, &root).unwrap();
         wait(&fast);
-        let slow = Scan::start_opts(2, &root, false).unwrap();
+        let slow = Scan::start_opts(2, &root, super::super::Mft::No).unwrap();
         wait(&slow);
         let (pf, ps) = (fast.progress(), slow.progress());
         eprintln!("MFT:       {} ms, {} tệp, {} thư mục, {:.2} GB, cây {:.1} MB", pf.elapsed_ms, pf.files, pf.dirs, pf.bytes as f64 / 1e9, fast.mem_estimate() as f64 / 1048576.0);

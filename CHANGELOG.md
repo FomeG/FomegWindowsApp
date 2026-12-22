@@ -35,6 +35,9 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
 - **"Don't ask again" when ending a process has limits.** It now skips the question only for one ordinary row; ending several rows, a whole tree or a Windows process on the Processes page always asks, and for `svchost` the question names the services running inside.
 - **End task gives programs the chance to ask about saving.** A program with a window is asked to close first; if it is still open after 5 seconds, the app asks whether to end it now. This applies to End task, Restart and AI assistant suggestions; to end it right away, press Shift + Delete or choose "End now" in the right-click menu.
+- **The AI assistant and MCP answer faster and say how fresh the numbers are.** While the app is measuring, the tools for processes, CPU, RAM and GPU use the numbers it has just taken instead of measuring on their own and waiting another half second. Old numbers (the app hidden or paused) say how long ago they were taken.
+- **The Overview and Processes pages use less CPU while open.** Usage bars jump straight to the new value instead of sliding: drawing work drops from about 72 to 5 ms per second on the Overview and from 121 to 7 ms on Processes (measured on the test build in a browser). When you leave the Disk page during a scan, the app only follows the progress.
+- **The Users folder is scanned through the file table with administrator rights.** Scanning `C:\Users`, your own profile or a folder with very many files on the Disk page now also reads the file table directly, as for a whole drive, with a progress bar.
 
 ### Fixed
 

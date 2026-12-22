@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::core::live::Live;
 use crate::core::track::{matcher, Matcher};
 use crate::core::{ai, Item};
 
@@ -18,6 +19,8 @@ const FINE_MAX: usize = 1_801;
 /// 6 giờ / 5 s – trần cứng của phần gộp.
 const COARSE_MAX: usize = 4_320;
 const HISTORY_DEFAULT_MS: u64 = 3_600_000;
+/// Sau lần hỏi cuối của trợ lý / MCP, monitor còn chia sẻ mẫu chừng này.
+const LIVE_KEEP: Duration = Duration::from_secs(180);
 /// Cài đặt → Cập nhật & hiệu năng: 15 phút, 30 phút, 1 giờ (mặc định), 3 giờ, 6 giờ.
 const HISTORY_CHOICES: [u64; 5] = [900_000, 1_800_000, 3_600_000, 10_800_000, 21_600_000];
 
@@ -96,6 +99,15 @@ impl ScanSummary {
 pub struct Tracked {
     pub id: String,
     pub m: Matcher,
+}
+
+/// Khoảng thời gian cho câu gửi trợ lý (không dịch).
+fn ago(s: u64) -> String {
+    match s {
+        0..120 => format!("{s} giây"),
+        120..7_200 => format!("{} phút", s / 60),
+        _ => format!("{} giờ", s / 3_600),
+    }
 }
 
 /// Tên hiện cho người đọc của từng thiết bị trong lịch sử (id của card mạng là một dãy số). Giữ cả thiết bị đã rút.
@@ -285,14 +297,20 @@ impl History {
 
     /// Tóm tắt `minutes` phút gần nhất cho tool metrics_history (văn bản cho model, tiếng Việt, không dịch).
     /// CPU tb là trung bình thật (cpu_avg · n); RAM / đĩa / mạng / GPU của điểm gộp là giá trị cao nhất của ô 5 s.
-    pub fn summary(&self, minutes: u32, keep_ms: u64, total_mem: u64, names: &DeviceNames) -> Option<String> {
+    pub fn summary(&self, now: i64, minutes: u32, keep_ms: u64, total_mem: u64, names: &DeviceNames) -> Option<String> {
         use std::fmt::Write;
         let newest = self.fine.back().or(self.coarse.back())?.t;
         let oldest = self.coarse.front().or(self.fine.front())?.t;
         let want = i64::from(minutes) * 60_000;
-        let pts: Vec<&HistPoint> = self.iter().filter(|p| p.t >= newest - want).collect();
+        // đồng hồ máy lùi thì `now` có thể nhỏ hơn mẫu cuối
+        let now = now.max(newest);
+        let since = |t: i64| ago((now - t) as u64 / 1_000);
+        let pts: Vec<&HistPoint> = self.iter().filter(|p| p.t >= now - want).collect();
         if pts.is_empty() {
-            return None;
+            return Some(format!(
+                "Không có số đo nào trong {minutes} phút gần nhất: app không lấy mẫu (cửa sổ ẩn, tạm dừng) hoặc máy ngủ. Lần đo cuối cách đây {}.\n",
+                since(newest)
+            ));
         }
         let samples: u64 = pts.iter().map(|p| u64::from(p.n)).sum();
         let total = total_mem.max(1) as f64;
@@ -309,7 +327,10 @@ impl History {
         }
         let (c1, m1) = (cs / samples as f64, ms / samples as f64);
         let mut s = format!("{minutes} phút gần nhất ({samples} mẫu). CPU min/tb/max {c0:.0}/{c1:.0}/{c2:.0}% · RAM {m0:.0}/{m1:.0}/{m2:.0}%\n");
-        let span = newest - oldest;
+        if now - newest > 60_000 {
+            let _ = writeln!(s, "Mẫu mới nhất đã cách đây {}: không có số của lúc này.", since(newest));
+        }
+        let span = now - oldest;
         if span + 60_000 < want {
             let _ = writeln!(
                 s,
@@ -322,12 +343,7 @@ impl History {
             let _ = writeln!(s, "Phần cũ hơn 15 phút được gộp mỗi 5 giây, giữ giá trị cao nhất (CPU tb vẫn là trung bình thật).");
         }
         if let Some(peak) = pts.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu)) {
-            let ago = (newest - peak.t) / 1000;
-            let _ = if ago < 120 {
-                writeln!(s, "Đỉnh CPU {:.0}% cách đây {ago} giây", peak.cpu)
-            } else {
-                writeln!(s, "Đỉnh CPU {:.0}% cách đây {} phút", peak.cpu, ago / 60)
-            };
+            let _ = writeln!(s, "Đỉnh CPU {:.0}% cách đây {}", peak.cpu, since(peak.t));
         }
         let mut disks: BTreeMap<&str, (f32, f64)> = BTreeMap::new();
         let mut nets: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
@@ -407,8 +423,11 @@ pub struct AppState {
     /// Độ dài lịch sử hiệu năng (ms), set_history_len; mặc định 1 giờ. Monitor cắt theo nó ở mỗi lần đo.
     pub history_ms: AtomicU64,
     pub total_mem: AtomicU64,
-    /// Ảnh chụp ngắn tình trạng máy cho trợ lý AI.
-    pub context: Mutex<String>,
+    /// Mẫu vừa đo cho các tool của trợ lý / MCP, chỉ có trong lúc `live_until` chưa qua (chép ~0,5 ms mỗi nhịp).
+    pub live: Mutex<Option<Arc<Live>>>,
+    pub live_until: Mutex<Option<Instant>>,
+    /// Ảnh chụp ngắn tình trạng máy cho trợ lý AI, và lúc đo.
+    pub context: Mutex<Option<(Instant, String)>>,
     pub scan_summary: Mutex<ScanSummary>,
     pub wake: Mutex<Option<SyncSender<()>>>,
     pub chats: ai::Chats,
@@ -452,7 +471,9 @@ impl AppState {
             names: Mutex::default(),
             history_ms: AtomicU64::new(HISTORY_DEFAULT_MS),
             total_mem: AtomicU64::new(0),
-            context: Mutex::new(String::new()),
+            live: Mutex::default(),
+            live_until: Mutex::default(),
+            context: Mutex::default(),
             scan_summary: Mutex::default(),
             wake: Mutex::new(None),
             // giữ cuộc trò chuyện khi đóng app (chỉ đọc biến môi trường ở đây, không I/O lúc mở app)
@@ -464,6 +485,21 @@ impl AppState {
             port_pids: Mutex::new((Instant::now(), Vec::new())),
             port_procs: Mutex::new((None, HashMap::new())),
         }
+    }
+
+    /// Nhờ monitor chia sẻ mẫu của nó trong vài phút tới (đang có người hỏi trợ lý / MCP).
+    pub fn want_live(&self) {
+        if let Ok(mut until) = self.live_until.lock() {
+            *until = Some(Instant::now() + LIVE_KEEP);
+        }
+    }
+
+    /// Ảnh chụp cho phần "tình trạng máy" gửi trợ lý; số cũ (cửa sổ ẩn, tạm dừng) thì nói rõ cũ bao lâu.
+    pub fn context_text(&self) -> Option<String> {
+        let ctx = self.context.lock().ok()?;
+        let (at, text) = ctx.as_ref()?;
+        let age = at.elapsed().as_secs();
+        Some(if age <= 30 { text.clone() } else { format!("(Số đo cách đây {}, không phải lúc này.)\n{text}", ago(age)) })
     }
 
     pub fn set_tracked(&self, a: &[Item], b: &[Item]) {
@@ -685,7 +721,8 @@ mod tests {
         DeviceNames::note(&mut names.nets, "9", "Wi-Fi");
         DeviceNames::note(&mut names.nets, "9", "Mạng nhà");
         DeviceNames::note(&mut names.gpus, "0", "RTX 3050");
-        let s = h.summary(60, 3_600_000, 2 << 30, &names).unwrap();
+        let last = 1_199_000;
+        let s = h.summary(last, 60, 3_600_000, 2 << 30, &names).unwrap();
         assert!(s.contains("Mạng Mạng nhà: nhận"), "{s}");
         assert!(s.contains("GPU 0 (RTX 3050): tối đa"), "{s}");
         assert!(s.contains("Đĩa 0: bận"), "{s}"); // chưa biết tên: dùng id
@@ -695,10 +732,21 @@ mod tests {
         assert!(s.contains("RAM 50/50/50%"), "{s}");
         assert!(s.contains("Đỉnh CPU 90% cách đây 12 phút"), "{s}");
         assert!(s.contains("5 giây"), "{s}");
-        let short = h.summary(5, 3_600_000, 2 << 30, &names).unwrap();
+        assert!(!s.contains("Mẫu mới nhất"), "{s}");
+        let short = h.summary(last, 5, 3_600_000, 2 << 30, &names).unwrap();
         assert!(!short.contains("Chỉ có"), "{short}");
         assert!(!short.contains("5 giây"), "{short}");
-        assert!(History::default().summary(10, 3_600_000, 1, &names).is_none());
+        assert!(History::default().summary(last, 10, 3_600_000, 1, &names).is_none());
+
+        // app ẩn và không lấy mẫu 10 phút: mốc là lúc này, không phải mẫu cuối
+        let later = h.summary(last + 600_000, 60, 3_600_000, 2 << 30, &names).unwrap();
+        assert!(later.contains("Mẫu mới nhất đã cách đây 10 phút"), "{later}");
+        assert!(later.contains("Đỉnh CPU 90% cách đây 22 phút"), "{later}");
+        assert!(later.contains("Chỉ có 30 phút"), "{later}");
+        let none = h.summary(last + 600_000, 5, 3_600_000, 2 << 30, &names).unwrap();
+        assert!(none.starts_with("Không có số đo nào trong 5 phút") && none.contains("cách đây 10 phút"), "{none}");
+        // đồng hồ máy lùi: không ra số âm
+        assert!(h.summary(0, 5, 3_600_000, 2 << 30, &names).unwrap().contains("(301 mẫu)"));
     }
 
     #[test]

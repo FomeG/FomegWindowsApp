@@ -12,6 +12,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::core::gpu::GpuSampler;
+use crate::core::live::Live;
 use crate::core::metrics::{Metrics, MetricsSampler};
 use crate::core::procs::{ProcSampler, ProcStatic};
 use crate::core::track::{self, Matcher};
@@ -126,12 +127,26 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                 let started = Instant::now();
                 last_start = Some(started);
 
+                // mô tả / nhà phát hành của tiến trình chỉ trang Tiến trình và trợ lý cần
+                let watching = st.watch_procs.load(Ordering::Relaxed);
+                let live_wanted = st.live_until.lock().is_ok_and(|mut u| {
+                    *u = u.filter(|t| *t > started);
+                    u.is_some()
+                });
+                ps.skip_texts(!watching && !live_wanted);
                 let s = ps.sample();
                 let m = ms.sample();
                 let (gpus, gpu_pid) = gs.sample();
                 let gpu_counters = gs.counting();
                 let total = m.mem.total;
                 st.total_mem.store(total, Ordering::Relaxed);
+
+                if live_wanted {
+                    ps.describe();
+                }
+                if let Ok(mut live) = st.live.lock() {
+                    *live = live_wanted.then(|| Arc::new(Live::new(&ps, &s.rows, m.clone(), gpus.clone(), gpu_counters, gpu_pid.clone())));
+                }
 
                 // --- RAM theo mục khởi động / dịch vụ ---------------------------------
                 let mut by_pid: HashMap<u32, u64> = HashMap::with_capacity(s.rows.len());
@@ -278,7 +293,7 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                         c.push_str(&sum.text());
                     }
                     if let Ok(mut ctx) = st.context.lock() {
-                        *ctx = c;
+                        *ctx = Some((started, c));
                     }
                 }
 
@@ -293,6 +308,7 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                     let _ = app.emit("metrics", MetricsEvent { m: &m, gpus: &gpus, gpu_counters });
 
                     if st.watch_procs.load(Ordering::Relaxed) {
+                        ps.describe();
                         let reset_p = st.reset_procs.swap(false, Ordering::SeqCst);
                         let added = if reset_p { ps.all_static() } else { s.added.clone() };
                         let rows = s

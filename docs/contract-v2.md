@@ -426,7 +426,7 @@ from 15 s before the scan started are therefore checked again when the tree is r
 **Stopped scans.** Folders that were not finished keep `done: false` for good; the page marks them "chưa đo hết" instead of a spinner, and
 "Đo lại thư mục này" measures one of them completely. Deleting inside a stopped scan syncs the tree like in a finished one.
 
-`Progress`: `{ scan, root, files, dirs, bytes, errors, elapsed_ms, done, cancelled, fraction? }` (`fraction` 0..1 only while a whole NTFS drive is read from the MFT – the UI shows a progress bar; absent for listing scans and when done), emitted as event `du` every 250 ms
+`Progress`: `{ scan, root, files, dirs, bytes, errors, elapsed_ms, done, cancelled, fraction? }` (`fraction` 0..1 only while the MFT is read – a whole NTFS drive, or a big folder of one – the UI shows a progress bar; absent for listing scans and when done; for a folder the counts stay 0 until it is done), emitted as event `du` every 250 ms
 while scanning and once at the end. After a background refresh the same event also carries `changed: string[]`, the paths whose numbers and
 file lists may differ now; the page reloads them.
 

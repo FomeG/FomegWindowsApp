@@ -694,7 +694,7 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
                     exe: p.exe.clone(),
                     desc: p.desc.clone(),
                     mem: mem(p.pid),
-                    children: sampler.children_of(p.pid).len() as u32,
+                    children: all.iter().filter(|c| crate::core::procs::is_parent(p, c)).count() as u32,
                     started: p.start_ms,
                     blocked,
                 });
@@ -891,7 +891,7 @@ pub fn ai_send(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let context = if config.include_context() {
-            st.context.lock().ok().map(|c| c.clone()).filter(|c| !c.is_empty())
+            st.context_text()
         } else {
             None
         };
@@ -1022,7 +1022,7 @@ pub async fn du_drives() -> Result<Vec<du::Drive>, String> {
 /// Mở `root` rồi mới thay lần quét đang hiện: thư mục không mở được thì kết quả cũ còn nguyên. None = trong lúc mở (ổ mạng có thể
 /// mất cả chục giây) đã có lần bắt đầu mới hơn hoặc người dùng đã đóng.
 fn du_begin(st: &AppState, id: u64, root: &str) -> Result<Option<Arc<du::Scan>>, String> {
-    let scan = du::Scan::start(id, root)?;
+    let scan = du::Scan::start_page(id, root, du_current(st).as_deref())?;
     let old = {
         let mut g = st.du.lock().map_err(|_| tr!("errors.lock"))?;
         if st.du_seq.load(Ordering::SeqCst) != id {
@@ -1629,7 +1629,12 @@ impl crate::core::agent_tools::AppData for AppView {
         let keep = self.0.history_ms.load(Ordering::Relaxed);
         let total = self.0.total_mem.load(Ordering::Relaxed);
         let names = self.0.names.lock().ok()?;
-        self.0.history.lock().ok()?.summary(minutes, keep, total, &names)
+        self.0.history.lock().ok()?.summary(chrono::Utc::now().timestamp_millis(), minutes, keep, total, &names)
+    }
+
+    fn live(&self) -> Option<Arc<crate::core::live::Live>> {
+        self.0.want_live();
+        self.0.live.lock().ok()?.clone()
     }
 
     fn disk_summary(&self, focus: Option<&str>) -> Option<String> {
