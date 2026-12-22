@@ -1,5 +1,6 @@
 // Thông báo dạng toast (góc dưới phải). Lỗi hiển thị lâu hơn và có thể đóng.
 import { t } from './i18n.svelte.js';
+import { declined } from './format.js';
 
 let seq = 0;
 
@@ -8,6 +9,10 @@ class Toasts {
 
   /** action: { label, run } = nút trong thông báo (bấm là đóng thông báo). */
   push({ kind = 'info', title, details = [], timeout, action }) {
+    // chỉ vì người dùng tự chọn Huỷ thì không có gì phải báo
+    const left = details.filter((d) => !declined(d));
+    if (details.length && !left.length) return 0;
+    details = left;
     const id = ++seq;
     const ms = timeout ?? (kind === 'error' ? 12000 : kind === 'warn' ? 8000 : 3500);
     this.list.push({ id, kind, title, details, action });
@@ -29,6 +34,9 @@ export const toasts = new Toasts();
 
 /** Tóm tắt kết quả hàng loạt: "Tắt: 5 mục thành công, 1 lỗi"; notes = điều cần nói thêm cho phần thành công. */
 export function summarize(verb, unit, ok, errors, notes = []) {
+  const cancelled = errors.length;
+  errors = errors.filter((e) => !declined(e));
+  if (cancelled && !errors.length && !ok) return;
   const parts = [];
   if (ok) parts.push(t('shell.bulk.ok', { n: ok, unit }));
   if (errors.length) parts.push(t('shell.bulk.errors', { count: errors.length }));

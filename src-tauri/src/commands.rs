@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, jobs, metrics, proc_actions, registry, scan, services, ui_prefs, util, Item, ScanResult};
+use crate::core::{actions, ai, apps, ask, autostart, cleanup, elevate, gpu, icons, jobs, metrics, proc_actions, registry, scan, services, start_guard, ui_prefs, util, Item, ScanResult};
 use crate::core::proc_actions::ProcRef;
 use crate::core::services::SvcErr;
 use crate::state::{AppState, MetricsHistory, ScanSummary};
@@ -162,13 +162,14 @@ pub async fn leftovers_delete(app: AppHandle, state: St<'_>, items: Vec<crate::c
 #[tauri::command]
 pub async fn leftovers_remove_packages(names: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
     blocking(move || {
+        ask::confirm(|| ask::Question { title: tr!("ask.packages.title"), body: format!("{}\n\n{}", ask::lines(&names), tr!("ask.packages.note")), ok: tr!("ask.packages.ok") })?;
         let _job = jobs::start(jobs::Kind::Packages);
-        crate::core::leftovers::remove_packages(&names)
+        Ok(crate::core::leftovers::remove_packages(&names)
             .into_iter()
             .map(|(n, r)| serde_json::json!({ "name": n, "ok": r.is_ok(), "error": r.err() }))
-            .collect()
+            .collect())
     })
-    .await
+    .await?
 }
 
 /// Không nhắc phần còn sót của app đã gỡ này nữa.
@@ -266,9 +267,9 @@ pub async fn apps_remove_entry(id: String) -> Result<crate::core::app_entry::Rem
     .await?
 }
 
-/// Câu lỗi để ghi log: bỏ ký tự ẩn đánh dấu "cần quyền Admin" (errors.need_admin).
+/// Câu lỗi để ghi log: bỏ ký tự ẩn đánh dấu "cần quyền Admin" (errors.need_admin), "người dùng đã chọn Huỷ" (ask.err.declined).
 fn plain(e: &str) -> &str {
-    e.trim_start_matches('\u{2063}')
+    e.trim_start_matches(['\u{2063}', '\u{2064}'])
 }
 
 /// Mở thư mục cài đặt (`folder`) hoặc khoá registry (`registry`) của app. Đọc lại theo id, không nhận đường dẫn từ UI.
@@ -319,13 +320,27 @@ pub async fn toggle_items(state: St<'_>, items: Vec<Item>, on: bool) -> Result<V
     let st = state.inner().clone();
     blocking(move || {
         let log = Batch::default();
-        let out = items
+        let known: Vec<(Item, Option<Item>)> = items.into_iter().map(|sent| { let k = st.known(&sent); (sent, k) }).collect();
+        // bản sao cũ của mục chung cả máy nằm ở phần registry của tài khoản, chương trình khác sửa được
+        let restores = |it: &Item| on && !it.on && it.user_backup;
+        let old: Vec<String> = known.iter().filter_map(|(_, k)| k.as_ref()).filter(|it| restores(it)).map(|it| format!("{}: {}", it.name, it.command)).collect();
+        let refused = if old.is_empty() {
+            None
+        } else {
+            ask::confirm(|| ask::Question { title: tr!("ask.restore.title"), body: format!("{}\n\n{}", ask::lines(&old), tr!("ask.restore.note")), ok: tr!("ask.restore.ok") }).err()
+        };
+        let out = known
             .into_iter()
-            .map(|it| {
-                let id = it.id.clone();
-                let what = format!("[{}] {} ({})", it.kind, it.name, it.source);
-                // mục này sập thì kết quả của các mục đã xong vẫn về tới giao diện
-                match caught(|| actions::toggle(it, on, &log)).unwrap_or_else(|| Err(tr!("errors.internal"))) {
+            .map(|(sent, it)| {
+                let id = sent.id;
+                let what = format!("[{}] {} ({})", sent.kind, sent.name, sent.source);
+                let r = match (it, &refused) {
+                    (None, _) => Err(tr!("startup.err.stale")),
+                    (Some(it), Some(e)) if restores(&it) => Err(e.clone()),
+                    // mục này sập thì kết quả của các mục đã xong vẫn về tới giao diện
+                    (Some(it), _) => caught(|| actions::toggle(it, on, &log)).unwrap_or_else(|| Err(tr!("errors.internal"))),
+                };
+                match r {
                     Ok(it) => {
                         st.note_item(&it);
                         ToggleRes { id, ok: true, item: Some(it), error: None }
@@ -450,8 +465,9 @@ pub async fn service_control(state: St<'_>, names: Vec<String>, action: String) 
 }
 
 #[tauri::command]
-pub async fn open_location(item: Item) -> Result<(), String> {
-    blocking(move || actions::open_location(&item)).await?
+pub async fn open_location(state: St<'_>, item: Item) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || actions::open_location(&st.known(&item).ok_or_else(|| tr!("startup.err.stale"))?)).await?
 }
 
 #[derive(Serialize)]
@@ -634,6 +650,8 @@ pub struct LaunchInfo {
     page: Option<String>,
     /// cửa sổ có quyền Admin, chế độ riêng tư: đổi tuỳ chọn thì gửi `ui_prefs_save`
     private: bool,
+    /// lần trước app tắt đột ngột khi vừa mở: hỏi người dùng trước khi quét gì (core/start_guard.rs)
+    safe: bool,
 }
 
 /// App được mở cùng Windows (`--autostart`) / cửa sổ chưa hiện lần nào. main.js hỏi trước khi vẽ giao diện: còn ẩn thì
@@ -641,7 +659,13 @@ pub struct LaunchInfo {
 #[tauri::command]
 pub fn launch_info() -> LaunchInfo {
     let (autostart, shown) = crate::tray::launch_state();
-    LaunchInfo { autostart, hidden: !shown, page: elevate::start_page(), private: elevate::is_session() }
+    LaunchInfo { autostart, hidden: !shown, page: elevate::start_page(), private: elevate::is_session(), safe: start_guard::last_failed() }
+}
+
+/// Giao diện sắp vẽ và quét lần đầu (hoặc người dùng chọn mở như bình thường sau một lần sập): đánh dấu quãng dễ sập.
+#[tauri::command]
+pub async fn start_begin() -> Result<(), String> {
+    blocking(start_guard::arm).await
 }
 
 /// "Chạy app cùng Windows" (Cài đặt → Windows): đọc lại mục Run của tài khoản này.
@@ -1331,6 +1355,9 @@ pub async fn du_delete(app: AppHandle, state: St<'_>, paths: Vec<String>, perman
         if let Some(p) = paths.iter().find(|p| du::delete_blocked(p)) {
             return Err(if du::odd_name(p) { tr!("du.err.odd_name") } else { tr!("du.err.protected_path", p = p) });
         }
+        if permanent {
+            ask_delete(&st, &paths)?;
+        }
         // kích thước thật TRƯỚC khi xoá (sau đó không còn đọc được)
         let before: Vec<(String, Option<du::EntryInfo>)> = paths.iter().filter_map(|p| du::exact_abs(p)).map(|p| { let i = du::entry_info(&p); (p, i) }).collect();
         let _job = jobs::start(jobs::Kind::Delete);
@@ -1352,6 +1379,24 @@ pub async fn du_delete(app: AppHandle, state: St<'_>, paths: Vec<String>, perman
         Ok(DuDeleteOut { done: matches!(res, Ok(true)), error, inexact })
     })
     .await?
+}
+
+/// Phiên Admin: Windows hỏi trước khi xoá hẳn (core/ask.rs). Dung lượng của thư mục lấy từ lần quét đang mở, không đo thêm.
+fn ask_delete(st: &AppState, paths: &[String]) -> Result<(), String> {
+    if !elevate::is_session() {
+        return Ok(());
+    }
+    let scan = du_current(st);
+    let clouds = du::cloud_roots();
+    let items: Vec<(String, Option<u64>)> = paths
+        .iter()
+        .map(|p| {
+            let size = du::entry_info(p).and_then(|i| if i.is_dir { scan.as_ref().and_then(|s| s.dir_stats(p)).map(|d| d.0) } else { Some(i.size) });
+            (p.clone(), size)
+        })
+        .collect();
+    let notes: std::collections::BTreeSet<&str> = paths.iter().filter_map(|p| du::delete_warning(p, &clouds)).collect();
+    ask::delete(&items, &notes.into_iter().map(|k| tr!(k)).collect::<Vec<_>>())
 }
 
 /// Sau một lần xoá (kể cả thất bại một phần): đưa cây quét về đúng với đĩa mà chỉ đụng nhánh bị ảnh hưởng, và bỏ các
@@ -1591,6 +1636,12 @@ fn delete_paths(app: &AppHandle, st: &Arc<AppState>, paths: Vec<String>, permane
         }
     }
     let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
+    if permanent && !all.is_empty() {
+        if let Err(e) = ask_delete(st, &all) {
+            out.extend(all.into_iter().map(|path| DuDeleted { path, ok: false, error: Some(e.clone()), inexact: false }));
+            return out;
+        }
+    }
     let _job = jobs::start(jobs::Kind::Delete);
     log_delete_start(permanent, &all);
     let batch = shell::delete(&all, permanent);

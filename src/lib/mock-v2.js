@@ -649,7 +649,9 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     async set_close_to_tray() { return null; },
     // trình duyệt: luôn như mở bình thường (cửa sổ đã hiện)
     async quit_app() { console.info('[mock] thoát app'); return null; },
-    async launch_info() { return { autostart: false, hidden: false, page: null, private: false }; },
+    // ?safe = lần trước app tắt đột ngột khi vừa mở
+    async launch_info() { return { autostart: false, hidden: false, page: null, private: false, safe: /[?&]safe\b/.test(location.search) }; },
+    async start_begin() { return null; },
     // tự cập nhật: giả lập có bản 0.3.1 và tiến trình tải ~9.8 MB (xem giao diện trong trình duyệt)
     async update_info() { return { enabled: true, version: '0.3.0', repo: 'mock/mock' }; },
     async update_check() {

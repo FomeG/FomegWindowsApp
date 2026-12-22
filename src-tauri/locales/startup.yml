@@ -45,6 +45,9 @@ startup.err.bad_reg_key:
 startup.err.unknown_key:
   vi: 'Khoá gốc của mục này (%{path}) không phải RunOnce hay Policy Run nên app không ghi lại.'
   en: 'The original key of this entry (%{path}) is not RunOnce or Policy Run, so the app does not write it back.'
+startup.err.stale:
+  vi: 'Mục này không còn đúng với lần quét gần nhất. Hãy bấm Làm mới rồi thử lại.'
+  en: 'This entry no longer matches the latest scan. Refresh the list and try again.'
 startup.err.changed:
   vi: 'Lệnh của mục này đã đổi so với danh sách đang hiện. Hãy làm mới rồi xem lại.'
   en: 'The command of this entry is no longer the one shown. Refresh the list and check it again.'

@@ -100,6 +100,8 @@ The app runs with normal rights (`asInvoker`). This starts its own exe with `She
 ### Command `set_zoom({ percent })`
 Zooms the whole window content (WebView2 zoom factor, clamped to 50–200 %): "Cỡ chữ và giao diện" in Settings → Giao diện (`ui:zoom`, one of `ZOOMS` in `prefs.svelte.js`). The backend does not keep it: `main.js` sends the saved value before mounting the UI (only when it is not 100). The smallest window size grows and shrinks with it (never larger than the screen's work area). `devicePixelRatio` includes this zoom, `screen.width` / `screen.height` do not.
 
+Errors that only say the user chose Cancel in a question drawn by Windows (admin window, `core/ask.rs`: `ask.err.declined`) start with U+2064; toasts drop them (`format.js` `declined`). In the admin window these commands ask that way before they act: `du_delete` / `du_delete_paths` / `leftovers_delete` with `permanent`, `leftovers_remove_packages`, `env_set` / `env_restore` for `system`, and `toggle_items` for entries with `user_backup`.
+
 "Needs admin rights" errors of every command start with the invisible character U+2063 (`errors.need_admin` and the like in `src-tauri/locales`), also when they are part of a longer message. `needsAdmin(text)` in `format.js` finds it, so the UI can offer the restart in both languages.
 
 ### Command `set_locale({ locale })`
@@ -111,13 +113,17 @@ Zooms the whole window content (WebView2 zoom factor, clamped to 50–200 %): "C
 ### Event `quit_asked` + command `quit_app()`
 Quit in the tray menu (or the close button when it exits the app) while work is running (`core/jobs.rs`: deleting files, cleanup, removing packages, changing services, waiting for an uninstaller) shows the window and sends `quit_asked` → `{ jobs: string, cut: bool, uninstall: bool }` (translated list; some work would stop halfway; an uninstaller is running) instead of exiting. The UI asks and calls `quit_app` to exit anyway. Quitting again within 30 s exits without asking. `update_install` and `relaunch_admin` return an error (`app.err.busy`) while such work runs.
 
-### Command `launch_info()` → `{ autostart, hidden, page, private }`
+### Command `launch_info()` → `{ autostart, hidden, page, private, safe }`
 - `autostart`: Windows started the app at sign-in (`fomeg-windows-app.exe --autostart`, see Autostart).
 - `page`: page to open first when the app was just restarted as administrator, else `null`.
 - `private`: the window was restarted as administrator; send preference changes with `ui_prefs_save`.
+- `safe`: the last start did not survive its first 20 seconds (`core/start_guard.rs`). The UI then draws only `SafeStart.svelte`, reads nothing and checks for updates at once; "Mở app bình thường" goes on as usual.
 - `hidden`: the main window has not been shown yet. It is created hidden (`visible: false` in `tauri.conf.json`), and a normal start shows it in `setup`.
 
 Sync command (reads flags and the command line). `main.js` subscribes to `tray` first, then calls it before mounting the UI. While `hidden`, it only re-sends `set_idle_interval` (when not 5000), `set_history_len` (when not 1 h) and `set_close_to_tray`, then mounts on the first `tray` `{ hidden: false }` (tray icon, tray menu, or the app started again). An app started with Windows therefore draws and scans nothing until it is opened. A second start with `--autostart` while the app already runs exits quietly and never shows the running window.
+
+### Command `start_begin()`
+The UI calls it right before its first scan (and after "Mở app bình thường"). The backend puts the mark `starting` in the data folder again for 20 seconds, so a crash in that scan is noticed at the next start; it also clears `safe`.
 
 ### Command `get_settings()` → `Settings`
 `{ restart_apps, is_admin, admin_session, exe_protected, other_user, log_path, log_dir, log_dir_custom, data_dir }`. `is_admin`: the app has admin rights now. `admin_session`: it has them because the user agreed at the UAC prompt (closing the window then quits); false when `is_admin` comes from UAC being off or the built-in Administrator account. `exe_protected`: the exe is in Program Files, where only admins can replace it; when false the UI warns before restarting as administrator. `other_user`: null, or `{ running, signed_in }` (account names) when the app runs under another account than the one signed in to Windows (another admin's password was typed at the UAC prompt); per-user data is then that of `running` and the UI shows a banner on every page. `log_dir` is the folder holding `log.txt`

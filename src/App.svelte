@@ -19,7 +19,10 @@
   import { errText } from './lib/format.js';
 
   /** trang mở đầu tiên khi app vừa được mở lại bằng quyền Admin (main.js); không có = Tổng quan */
-  let { startPage = '' } = $props();
+  let { startPage = '', safe = false } = $props();
+  // lần trước app tắt đột ngột khi vừa mở: chưa vẽ trang nào, chưa quét gì cho tới khi người dùng bấm
+  // svelte-ignore state_referenced_locally -- chỉ đọc một lần lúc mở app
+  let holding = $state(safe);
 
   // Trang Tổng quan vẽ ngay; các trang khác, panel AI và popup đề xuất là chunk riêng, chỉ tải (và phân tích) khi mở
   // lần đầu -> mở app nhanh hơn, WebView giữ ít mã hơn cho người chỉ dùng vài trang. Tải từ đĩa nên chỉ vài ms.
@@ -58,9 +61,10 @@
     else lazy(id, PAGES[id], (c) => (loaded = { ...loaded, [id]: c }));
   });
 
+  let SafeStart = $state.raw(null);
   let AiPanel = $state.raw(null);
   $effect(() => {
-    if (prefs.aiOpen && !AiPanel) lazy('ai', () => import('./lib/AiPanel.svelte'), (c) => (AiPanel = c));
+    if (prefs.aiOpen && !holding && !AiPanel) lazy('ai', () => import('./lib/AiPanel.svelte'), (c) => (AiPanel = c));
   });
   // popup "Có bản cập nhật mới": tải khi có bản mới cần báo
   let UpdateDialog = $state.raw(null);
@@ -74,12 +78,21 @@
   });
 
   onMount(() => {
-    store.init();
-    updater.init();
-    sys.init();
-    if (prefs.aiOpen) ai.init();
+    updater.init({ now: holding });
+    if (holding) lazy('safe', () => import('./lib/SafeStart.svelte'), (c) => (SafeStart = c));
+    else begin();
     api.listen('quit_asked', (e) => askQuit(e || {})).catch(() => {});
   });
+
+  /** Bắt đầu đọc máy. Chờ backend đánh dấu xong: lần quét này mà làm app sập thì lần mở sau app hỏi trước. */
+  async function begin() {
+    await api.startBegin().catch(() => {});
+    holding = false;
+    updater.unquiet();
+    store.init();
+    sys.init();
+    if (prefs.aiOpen) ai.init();
+  }
 
   // Bấm Thoát / nút đóng / menu khay lúc còn việc đang chạy (tray.rs): hỏi, vì thoát là cắt ngang việc đó
   async function askQuit({ jobs = '', cut = false, uninstall = false }) {
@@ -107,6 +120,9 @@
 
 <svelte:window onkeydown={key} />
 
+{#if holding}
+  {#if SafeStart}<SafeStart onopen={begin} />{/if}
+{:else}
 <div class="app" class:collapsed={prefs.collapsed}>
   <Sidebar />
   <main class="main">
@@ -129,6 +145,7 @@
   {#if prefs.aiOpen && AiPanel}<AiPanel />{/if}
   <StatusBar />
 </div>
+{/if}
 <ConfirmModal />
 {#if ActionReview}<ActionReview />{/if}
 {#if UpdateDialog}<UpdateDialog />{/if}

@@ -504,6 +504,14 @@ fn apply(scope: &str, name: &str, base: Option<&str>, undo_of: Option<u64>, make
     if !keeps_system32(scope, name, old.as_ref(), new.as_ref()) {
         return Err(tr!("env.err.system32"));
     }
+    if scope == "system" {
+        super::ask::confirm(|| system_question(name, old.as_ref(), new.as_ref()))?;
+        // câu hỏi có thể mở rất lâu: chương trình khác vừa đổi biến này thì không ghi đè
+        let now = read_one(scope, name)?;
+        if now != old {
+            return Ok(Outcome { change: None, conflict: Some(Conflict { current: now }) });
+        }
+    }
     // bước hoàn tác phải nằm trên đĩa trước khi giá trị cũ mất khỏi registry
     let before = history()?;
     let c = Change { id: before.iter().map(|c| c.id).max().unwrap_or(0) + 1, at: chrono::Utc::now().timestamp_millis(), scope: scope.into(), name: name.into(), old, new, undo_of };
@@ -521,6 +529,40 @@ fn apply(scope: &str, name: &str, base: Option<&str>, undo_of: Option<u64>, make
     super::util::log_line(&format!("[Biến môi trường] {what} {name} ({scope})"));
     broadcast();
     Ok(Outcome { change: Some(c), conflict: None })
+}
+
+/// Câu hỏi trước khi đổi một biến hệ thống (core/ask.rs): biến danh sách thì kể đúng các mục thêm / bỏ, biến thường thì giá trị cũ và mới.
+fn system_question(name: &str, old: Option<&Val>, new: Option<&Val>) -> super::ask::Question {
+    use super::ask::{lines, Question};
+    let show = |v: &Val| if is_secret(name, &v.value) { tr!("ask.env.secret") } else { lines(std::slice::from_ref(&v.value)) };
+    let part = |label: String, text: String| format!("{label}\n{text}");
+    let (title, what, ok) = match (old, new) {
+        (None, Some(n)) => (tr!("ask.env.new", name = name), part(tr!("ask.env.value"), show(n)), tr!("ask.env.ok_new")),
+        (Some(o), None) => (tr!("ask.env.delete", name = name), part(tr!("ask.env.value"), show(o)), tr!("ask.env.ok_delete")),
+        (Some(o), Some(n)) => {
+            let what = if o.value == n.value {
+                tr!("ask.env.kind")
+            } else if is_list(name, &o.value) || is_list(name, &n.value) {
+                let split = |v: &Val| -> Vec<String> { v.value.split(';').map(str::trim).filter(|x| !x.is_empty()).map(str::to_owned).collect() };
+                let minus = |a: &[String], b: &[String]| -> Vec<String> {
+                    let keys: HashSet<String> = b.iter().map(|x| entry_key(x)).collect();
+                    a.iter().filter(|x| !keys.contains(&entry_key(x))).cloned().collect()
+                };
+                let (a, b) = (split(o), split(n));
+                let parts: Vec<String> = [(tr!("ask.env.added"), minus(&b, &a)), (tr!("ask.env.removed"), minus(&a, &b))]
+                    .into_iter()
+                    .filter(|(_, l)| !l.is_empty())
+                    .map(|(label, l)| part(label, lines(&l)))
+                    .collect();
+                if parts.is_empty() { tr!("ask.env.order") } else { parts.join("\n\n") }
+            } else {
+                format!("{}\n\n{}", part(tr!("ask.env.old"), show(o)), part(tr!("ask.env.set"), show(n)))
+            };
+            (tr!("ask.env.change", name = name), what, tr!("ask.env.ok_change"))
+        }
+        (None, None) => (String::new(), String::new(), String::new()),
+    };
+    Question { title, body: format!("{what}\n\n{}", tr!("ask.env.note")), ok }
 }
 
 /// Đặt (Some) hoặc xoá (None) một biến. Kiểu REG_EXPAND_SZ khi giá trị có %…% hoặc biến cũ đã là kiểu đó.
@@ -651,6 +693,20 @@ mod tests {
         assert!(read_history(&dir).unwrap().is_empty());
         assert!(dir.join("env_history.dat.bad").exists() && !dir.join(HISTORY).exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_system_change_is_asked_with_what_really_changes() {
+        let v = |s: &str| Val { value: s.into(), expand: false };
+        let q = |n: &str, a: Option<&str>, b: Option<&str>| system_question(n, a.map(v).as_ref(), b.map(v).as_ref());
+        let path = q("Path", Some(r"C:\Windows;C:\old;C:\keep"), Some(r"c:\windows\;C:\keep;D:\new"));
+        assert!(path.body.contains("Thêm vào:\nD:\\new") && path.body.contains("Bỏ đi:\nC:\\old") && !path.body.contains("keep"), "{}", path.body);
+        assert!(q("Path", Some(r"C:\a;C:\b"), Some(r"C:\b;C:\a")).body.starts_with(&tr!("ask.env.order")));
+        let plain = q("LANG", Some("vi"), Some("en"));
+        assert!(plain.title.contains("LANG") && plain.body.contains("cũ:\nvi") && plain.body.contains("mới:\nen"), "{}", plain.body);
+        let secret = q("DB_PASSWORD", Some("hunter2"), Some("hunter3"));
+        assert!(!secret.body.contains("hunter"), "{}", secret.body);
+        assert_eq!((q("X", None, Some("1")).ok, q("X", Some("1"), None).ok), (tr!("ask.env.ok_new"), tr!("ask.env.ok_delete")));
     }
 
     #[test]

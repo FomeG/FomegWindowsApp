@@ -28,6 +28,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Remove dead apps from the list.** The Apps page has a "No uninstaller" tab for apps that can no longer be uninstalled. If the uninstaller was deleted by hand, "Remove from list" deletes that line from the Windows app list, touches no files and keeps a .reg copy to restore it. For packages such as Visual C++ whose saved setup file is missing, the app explains how to download that version again to uninstall it.
 - **See the largest files at once.** The Disk page has a new "Largest files" tab: the 200 files that take the most space on disk in what was scanned, however deep they are; open, delete and right-click work as in the folder tree. Files of Windows such as pagefile.sys and hiberfil.sys are marked and cannot be deleted. The AI assistant and the MCP server can read this list too.
 - **Shortcut to the Storage page of Windows.** The Cleanup page has an "Open the Storage page" button that goes straight to Windows Settings, where previous Windows installations and update files can be removed.
+- **After closing unexpectedly right after opening, the app asks first.** Instead of scanning again and maybe closing again, it shows a small screen: check for an update at once, open the log, or open the app normally.
 
 ### Changed
 
@@ -170,6 +171,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 ### Security
 
+- **The administrator window asks in a Windows dialog before anything that can't be undone.** Permanent deletion, changes to system variables, removing Store packages for every account and turning on a startup entry of the whole PC from an old copy run only after you agree in a dialog that lists each item.
+- **Startup entries and services are changed only as the latest scan saw them.** If an entry has changed since then, the app asks you to refresh instead of acting on old information.
 - **The elevated app ignores environment variables that could be abused.** The account's `WEBVIEW2_*`, `COR_*`, `CORECLR_*` and `DOTNET_STARTUP_HOOKS` variables are dropped and `windir` / `SystemRoot` always point to the real Windows folder, so another program can't use these variables to make the app run its code as administrator.
 - **Windows tools and folders no longer open through the account's file associations.** Services (services.msc), Task Scheduler, the Startup folder (Services and Startup pages, Overview Shortcuts) and "Open install folder" on the Apps page are started straight from the Windows folder, so a program that changed how the account opens `.msc` files or folders can't use the app to run as administrator.
 - **Passwords and keys are hidden more thoroughly before anything goes to the AI assistant.** Environment variables and command lines are checked by name and by content (addresses with a password, connection strings, common token types); "Ask AI" on the Processes, Startup and Services pages hides them the same way. The assistant sees values only for variables known to be harmless.

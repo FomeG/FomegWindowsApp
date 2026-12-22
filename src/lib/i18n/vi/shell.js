@@ -48,6 +48,18 @@ export default {
 
   // StatusBar
   // quyền Admin (admin.svelte.js)
+  'shell.safe.title': 'Lần trước app đóng đột ngột khi vừa mở',
+  'shell.safe.text': 'Để không bị lại ngay, app chưa đọc gì trên máy. Nếu lỗi đã được sửa trong bản mới, bạn cập nhật được từ đây.',
+  'shell.safe.checking': 'Đang kiểm tra bản mới…',
+  'shell.safe.latest': 'Bạn đang dùng bản mới nhất ({v}).',
+  'shell.safe.found': 'Đã có bản {v}.',
+  'shell.safe.failed': 'Không kiểm tra được bản mới: {error}',
+  'shell.safe.open': 'Mở app bình thường',
+  'shell.safe.see': 'Xem bản {v}',
+  'shell.safe.check': 'Kiểm tra bản mới',
+  'shell.safe.log': 'Mở nhật ký',
+  'shell.safe.log_failed': 'Không mở được nhật ký',
+  'shell.safe.hint': 'Màn hình này cũng hiện khi máy tắt hoặc app bị kết thúc trong 20 giây đầu sau khi mở. Khi đó cứ mở bình thường.',
   'shell.admin.relaunch': 'Mở lại bằng quyền Admin',
   'shell.admin.failed': 'Chưa mở lại được bằng quyền Admin',
   'shell.admin.normal': 'Quyền thường',

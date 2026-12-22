@@ -77,6 +77,7 @@ await i18n.init();
 // các tuỳ chọn có tác dụng khi ẩn: nhịp lấy mẫu khi ẩn, độ dài lịch sử hiệu năng và nút đóng thu xuống khay (ngôn ngữ menu
 // khay đã gửi trong i18n.init). sys.init gửi lại khi giao diện đã vẽ (vô hại).
 let startPage = ''; // app vừa được mở lại bằng quyền Admin: mở đúng trang đang xem
+let safe = false; // lần trước app tắt đột ngột khi vừa mở: hỏi trước khi quét gì (SafeStart.svelte)
 async function waitUntilShown() {
   try {
     let shown;
@@ -84,6 +85,7 @@ async function waitUntilShown() {
     const off = await api.listen('tray', (e) => { if (!e?.hidden) shown(); }); // đăng ký TRƯỚC khi hỏi: không lỡ sự kiện
     const l = await api.launchInfo();
     startPage = l?.page || '';
+    safe = !!l?.safe;
     if (l?.private) mirrorTo(api.uiPrefsSave);
     if (l?.hidden) {
       if (prefs.idleMs !== 5000) api.setIdleInterval(prefs.idleMs).catch(() => {});
@@ -96,5 +98,5 @@ async function waitUntilShown() {
 }
 await waitUntilShown();
 if (prefs.zoom !== 100) await api.setZoom(prefs.zoom).catch(() => {}); // trước khi vẽ: không thấy trang đổi cỡ
-const app = mount(App, { target: document.getElementById('app'), props: { startPage } });
+const app = mount(App, { target: document.getElementById('app'), props: { startPage, safe } });
 export default app;

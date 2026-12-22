@@ -281,6 +281,7 @@ export function createDuMock(emit) {
     async du_delete({ paths, permanent }) {
       await sleep(300);
       if (paths.some((p) => PROTECTED.test(p))) throw 'Không cho phép xoá thư mục hệ thống / gốc ổ.';
+      if (permanent) askWindows('Xoá vĩnh viễn?', paths);
       console.info('[mock] du_delete', paths, permanent);
       for (const p of paths) await applyDelete(p, permanent);
       deleted.push(...paths);
@@ -303,6 +304,7 @@ export function createDuMock(emit) {
     },
     async du_delete_paths({ paths, permanent }) {
       await sleep(600);
+      if (permanent) try { askWindows('Xoá vĩnh viễn?', paths); } catch (error) { return paths.map((path) => ({ path, ok: false, error })); }
       console.info('[mock] du_delete_paths', paths, permanent);
       const res = [];
       for (const path of paths) {
@@ -324,4 +326,10 @@ export function createDuMock(emit) {
   };
   return mock;
 }
+/** Câu hỏi do Windows vẽ trong cửa sổ Admin (core/ask.rs). Trong trình duyệt: confirm() của trình duyệt; chạy test thì coi như đồng ý. */
+export function askWindows(title, lines = []) {
+  if (/[?&]noadmin\b/.test(location.search) || typeof window === 'undefined' || typeof window.confirm !== 'function') return;
+  if (!window.confirm([title, ...lines].join('\n'))) throw '\u2064Bạn đã chọn Huỷ ở câu hỏi xác nhận nên app không làm gì.';
+}
+
 const deleted = [];

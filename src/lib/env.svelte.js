@@ -238,7 +238,8 @@ class EnvStore {
     try {
       const v = this.find(c.scope, c.name);
       const old = c.old?.value ?? null;
-      if (c.scope === 'system' && (v?.value ?? null) === (c.new?.value ?? null)) {
+      // cửa sổ Admin: Windows tự hỏi trước khi ghi biến hệ thống
+      if (c.scope === 'system' && !store.settings.admin_session && (v?.value ?? null) === (c.new?.value ?? null)) {
         const yes = await store.confirm({ title: t('env.undo.system', { name: c.name }), message: this.#undoText(v, v?.value ?? null, old), okLabel: t('env.ov.undo') });
         if (!yes) return;
       }

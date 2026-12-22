@@ -78,6 +78,7 @@ pub fn install(quiet: fn() -> bool) {
             text = last; // lần sập đầu mới là nguyên nhân
         }
         if !cfg!(test) {
+            super::start_guard::crashed();
             if !quiet() {
                 show(&text, log.map(|d| d.join("log.txt").to_string_lossy().into_owned()));
             }

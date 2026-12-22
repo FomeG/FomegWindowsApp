@@ -390,6 +390,12 @@ pub fn turn_on(name: &str) -> Result<(), String> {
     change(name, SERVICE_AUTO_START, None)
 }
 
+/// Driver cũng nằm trong danh sách của Service Control Manager; tắt nhầm một driver có thể làm Windows không mở được. Hai trang của app
+/// không liệt kê chúng nên cũng không đổi, không chạy / dừng chúng. 0 = chưa đọc được kiểu.
+fn is_driver(kind: u32) -> bool {
+    kind != 0 && kind & SERVICE_WIN32.0 == 0
+}
+
 /// Đổi kiểu khởi động; `delayed` = cờ trễ mong muốn (None = không đụng). Bản theo lần đăng nhập: đổi ở bản gốc, có hiệu lực với mọi
 /// tài khoản từ lần đăng nhập sau (đổi ở bản đang chạy thì Windows từ chối, hoặc mất khi đăng xuất).
 fn change(name: &str, st: SERVICE_START_TYPE, delayed: Option<bool>) -> Result<(), String> {
@@ -399,7 +405,11 @@ fn change(name: &str, st: SERVICE_START_TYPE, delayed: Option<bool>) -> Result<(
     }
     let m = scm(SC_MANAGER_CONNECT)?;
     let mut buf = Buf::new(8 * 1024);
-    let copy = query_config(&open(&m, name, SERVICE_QUERY_CONFIG)?, &mut buf).kind & USER_COPY != 0;
+    let kind = query_config(&open(&m, name, SERVICE_QUERY_CONFIG)?, &mut buf).kind;
+    if is_driver(kind) {
+        return Err(tr!("services.err.driver"));
+    }
+    let copy = kind & USER_COPY != 0;
     let target = if copy { template_name(name) } else { name };
     if lowers && is_critical(target) {
         return Err(tr!("services.err.critical_change"));
@@ -453,6 +463,9 @@ pub fn control(name: &str, start: bool) -> Result<(), SvcErr> {
         return Err(tr!("services.err.critical_stop").into());
     }
     let m = scm(SC_MANAGER_CONNECT)?;
+    if open(&m, name, SERVICE_QUERY_CONFIG).is_ok_and(|h| is_driver(query_config(&h, &mut Buf::new(8 * 1024)).kind)) {
+        return Err(tr!("services.err.driver").into());
+    }
     let h = open(&m, name, if start { SERVICE_START } else { SERVICE_STOP } | SERVICE_QUERY_STATUS)?;
     let state = || status(&h).map(|s| s.dwCurrentState);
     // lệnh chạy bị từ chối vì dịch vụ chưa dừng hẳn (đang dừng, tạm dừng…): dừng xong thì chạy lại một lần
@@ -506,6 +519,12 @@ mod tests {
         assert_eq!(template_name("My_Svc_1a2b3"), "My_Svc");
         assert_eq!(template_name("Spooler"), "Spooler");
         assert_eq!(template_name("_x"), "_x");
+    }
+
+    #[test]
+    fn drivers_are_not_services() {
+        assert!(is_driver(SERVICE_KERNEL_DRIVER.0) && is_driver(SERVICE_FILE_SYSTEM_DRIVER.0));
+        assert!(![0, SERVICE_WIN32_OWN_PROCESS.0, SERVICE_WIN32_SHARE_PROCESS.0, 0x50, 0xE0, 0x110].into_iter().any(is_driver));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 // Được import động từ api.js nên không nằm trong bundle chính khi chạy Tauri.
 // Phần v2 (metrics, tiến trình, AI) nằm trong mock-v2.js.
 import { createV2Mock } from './mock-v2.js';
-import { createDuMock } from './mock-du.js';
+import { createDuMock, askWindows } from './mock-du.js';
 import { i18n } from './i18n.svelte.js';
 import { ADMIN_MARK } from './format.js';
 
@@ -948,6 +948,7 @@ export function createMockBackend() {
   };
   handlers.leftovers_remove_packages = async ({ names }) => {
     await sleep(800);
+    askWindows('Gỡ các gói này khỏi mọi tài khoản?', names);
     leftList = leftList.filter((f) => !names.includes(f.package));
     return names.map((name) => ({ name, ok: true, error: null }));
   };
@@ -1031,6 +1032,7 @@ export function createMockBackend() {
     const nv = value == null ? null : { value, expand: value.includes('%') || !!old?.expand };
     if (JSON.stringify(old) === JSON.stringify(nv)) return { change: null, conflict: null };
     if ((old?.value ?? null) !== base) return { change: null, conflict: { current: old } };
+    if (scope === 'system') askWindows(`Đổi biến hệ thống ${name}?`, [old?.value ?? '', nv?.value ?? '']);
     if (nv == null) list.splice(i, 1);
     else if (i >= 0) list[i] = [list[i][0], nv.value, nv.expand];
     else list.push([name, nv.value, nv.expand]);

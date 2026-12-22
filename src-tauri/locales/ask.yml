@@ -1,0 +1,93 @@
+_version: 2
+# Câu hỏi do Windows vẽ khi app đang có quyền Admin (core/ask.rs).
+ask.more:
+  vi: 'và %{n} mục nữa'
+  en: 'and %{n} more'
+ask.cancel:
+  vi: 'Huỷ'
+  en: 'Cancel'
+# bắt đầu bằng ký tự ẩn U+2064: người dùng vừa tự chọn Huỷ, giao diện không báo lỗi (format.js::declined)
+ask.err.declined:
+  vi: "\u2064Bạn đã chọn Huỷ ở câu hỏi xác nhận nên app không làm gì."
+  en: "\u2064You chose Cancel in the confirmation, so nothing was changed."
+ask.err.hidden:
+  vi: 'Cửa sổ app đang bị thu nhỏ hoặc ẩn nên không hỏi xác nhận được. Mở lại cửa sổ rồi thử lại.'
+  en: 'The app window is minimized or hidden, so the confirmation cannot be shown. Open the window and try again.'
+ask.err.busy:
+  vi: 'Một câu hỏi xác nhận khác đang mở. Hãy trả lời câu đó trước.'
+  en: 'Another confirmation is still open. Answer that one first.'
+ask.delete.one:
+  vi: 'Xoá vĩnh viễn mục này?'
+  en: 'Permanently delete this item?'
+ask.delete.many:
+  vi: 'Xoá vĩnh viễn %{n} mục?'
+  en: 'Permanently delete %{n} items?'
+ask.delete.note:
+  vi: 'Không vào Thùng rác, không lấy lại được.'
+  en: 'This skips the Recycle Bin and cannot be undone.'
+ask.delete.ok:
+  vi: 'Xoá vĩnh viễn'
+  en: 'Delete permanently'
+ask.env.new:
+  vi: 'Thêm biến hệ thống %{name}?'
+  en: 'Add the system variable %{name}?'
+ask.env.change:
+  vi: 'Đổi biến hệ thống %{name}?'
+  en: 'Change the system variable %{name}?'
+ask.env.delete:
+  vi: 'Xoá biến hệ thống %{name}?'
+  en: 'Delete the system variable %{name}?'
+ask.env.note:
+  vi: 'Có tác dụng với mọi tài khoản trên máy này.'
+  en: 'This affects every account on this PC.'
+ask.env.value:
+  vi: 'Giá trị:'
+  en: 'Value:'
+ask.env.old:
+  vi: 'Giá trị cũ:'
+  en: 'Old value:'
+ask.env.set:
+  vi: 'Giá trị mới:'
+  en: 'New value:'
+ask.env.added:
+  vi: 'Thêm vào:'
+  en: 'Added:'
+ask.env.removed:
+  vi: 'Bỏ đi:'
+  en: 'Removed:'
+ask.env.order:
+  vi: 'Các mục giữ nguyên, chỉ đổi thứ tự hoặc cách viết.'
+  en: 'Same entries, only their order or spelling changes.'
+ask.env.kind:
+  vi: 'Giá trị giữ nguyên, chỉ đổi kiểu để Windows thay các chữ %TÊN% bên trong.'
+  en: 'Same value, only its type changes so that Windows expands the %NAME% parts inside.'
+ask.env.secret:
+  vi: '•••••••• (app che vì có thể là mật khẩu hoặc khoá)'
+  en: '•••••••• (hidden, it may be a password or a key)'
+ask.env.ok_new:
+  vi: 'Thêm'
+  en: 'Add'
+ask.env.ok_change:
+  vi: 'Đổi'
+  en: 'Change'
+ask.env.ok_delete:
+  vi: 'Xoá'
+  en: 'Delete'
+ask.packages.title:
+  vi: 'Gỡ các gói này khỏi mọi tài khoản?'
+  en: 'Remove these packages for every account?'
+ask.packages.note:
+  vi: 'Tài khoản khác trên máy đang dùng chúng thì phải cài lại từ Microsoft Store.'
+  en: 'Other accounts on this PC that use them have to install them again from the Microsoft Store.'
+ask.packages.ok:
+  vi: 'Gỡ'
+  en: 'Remove'
+ask.restore.title:
+  vi: 'Bật lại mục khởi động của cả máy từ bản sao cũ?'
+  en: 'Turn on startup entries of the whole PC from an old copy?'
+ask.restore.note:
+  vi: 'Bản sao do phiên bản cũ của app cất ở nơi chương trình khác sửa được. Chỉ đồng ý khi bạn nhận ra các lệnh này; chúng sẽ chạy cho mọi tài khoản.'
+  en: 'An older version of the app kept this copy where other programs can change it. Agree only if you recognise these commands; they will run for every account.'
+ask.restore.ok:
+  vi: 'Bật lại'
+  en: 'Turn on'

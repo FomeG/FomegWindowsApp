@@ -76,6 +76,8 @@ export const setCloseToTray = (on) => call('set_close_to_tray', { on });
 /** { autostart, hidden, page, private }: Windows tự mở lúc đăng nhập / cửa sổ chưa hiện lần nào (main.js đợi 'tray' { hidden: false } rồi mới vẽ) /
  *  trang cần mở khi app vừa được mở lại bằng quyền Admin (null = mở bình thường) / cửa sổ có quyền Admin, localStorage mất khi đóng. */
 export const launchInfo = () => call('launch_info');
+/** Sắp vẽ giao diện và quét lần đầu: backend đánh dấu quãng dễ sập (core/start_guard.rs). */
+export const startBegin = () => call('start_begin');
 /** Thoát hẳn dù còn việc đang chạy: chỉ gọi khi người dùng chọn "Thoát luôn" ở câu hỏi của sự kiện 'quit_asked' { jobs }. */
 export const quitApp = () => call('quit_app');
 

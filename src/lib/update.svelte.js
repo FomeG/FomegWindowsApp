@@ -37,6 +37,7 @@ class Updater {
   byUser = false;
   /** có bản mới, chờ lúc người dùng ngừng gõ rồi mới tự hiện popup */
   waiting = $state(false);
+  #quiet = false; // màn hình "mở an toàn" tự báo bản mới: popup không che lời giải thích
   #lastKey = 0;
   #timer = 0;
   #missed = false; // tới giờ kiểm tra mà cửa sổ đang khuất
@@ -47,9 +48,11 @@ class Updater {
     return !!this.avail && !this.waiting && (this.phase !== 'idle' || (!this.hidden && this.avail.version !== this.skipped));
   }
 
-  async init() {
+  /** now: kiểm tra ngay thay vì chờ 10 giây (mở an toàn sau một lần sập). */
+  async init({ now = false } = {}) {
     if (this.#started) return;
     this.#started = true;
+    this.#quiet = now;
     this.#whatsNew();
     try {
       this.info = await api.updateInfo();
@@ -68,12 +71,19 @@ class Updater {
     win.onChange((hidden) => {
       if (!hidden && this.#missed) this.#schedule(FIRST_MS);
     });
-    this.#schedule(FIRST_MS);
+    this.#schedule(now ? 0 : FIRST_MS);
+  }
+
+  /** Rời màn hình "mở an toàn": từ đây popup tự hiện như thường. */
+  unquiet() {
+    if (!this.#quiet) return;
+    this.#quiet = false;
+    this.#whenIdle();
   }
 
   /** Tự hiện popup khi đã 3 giây không gõ phím và không có hộp thoại nào khác đang mở. */
   #whenIdle() {
-    if (!this.waiting) return;
+    if (!this.waiting || this.#quiet) return;
     if (Date.now() - this.#lastKey < 3000 || document.querySelector('.modal')) setTimeout(() => this.#whenIdle(), 1000);
     else this.waiting = false;
   }

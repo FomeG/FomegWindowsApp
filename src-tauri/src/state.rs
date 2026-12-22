@@ -398,6 +398,8 @@ pub struct MetricsHistory {
 
 pub struct AppState {
     pub tracked: Mutex<Vec<Tracked>>,
+    /// mục khởi động + dịch vụ của lần quét gần nhất, theo id (cập nhật sau mỗi lần app đổi một mục)
+    items: Mutex<HashMap<String, Item>>,
     /// Gửi lại toàn bộ RAM theo mục ở lần đo tới.
     pub reset_ram: AtomicBool,
     /// Gửi lại toàn bộ danh sách tiến trình ở lần đo tới.
@@ -453,6 +455,7 @@ impl AppState {
     pub fn new() -> Self {
         AppState {
             tracked: Mutex::new(Vec::new()),
+            items: Mutex::default(),
             reset_ram: AtomicBool::new(true),
             reset_procs: AtomicBool::new(true),
             watch_procs: AtomicBool::new(false),
@@ -497,7 +500,17 @@ impl AppState {
         Some(text)
     }
 
+    /// Mục của lần quét gần nhất mà trang đang nói tới. Khoá registry, tên, lệnh, tệp đều lấy từ lần quét, không lấy bản trang gửi lên;
+    /// khác nhau (danh sách trên trang đã cũ) thì None. Riêng `on` theo trang: đó là thứ người dùng đang thấy.
+    pub fn known(&self, sent: &Item) -> Option<Item> {
+        let items = lock(&self.items);
+        let it = items.get(&sent.id)?;
+        let same = [(&it.kind, &sent.kind), (&it.key1, &sent.key1), (&it.key2, &sent.key2), (&it.key3, &sent.key3), (&it.command, &sent.command)].into_iter().all(|(a, b)| a == b);
+        same.then(|| Item { on: sent.on, ..it.clone() })
+    }
+
     pub fn set_tracked(&self, a: &[Item], b: &[Item]) {
+        *lock(&self.items) = a.iter().chain(b).map(|it| (it.id.clone(), it.clone())).collect();
         let v: Vec<Tracked> = a
             .iter()
             .chain(b.iter())
@@ -511,6 +524,9 @@ impl AppState {
     /// Một mục khởi động / dịch vụ vừa được đọc lại sau thao tác.
     pub fn note_item(&self, it: &Item) {
         lock(&self.scan_summary).note(it);
+        if let Some(old) = lock(&self.items).get_mut(&it.id) {
+            *old = it.clone();
+        }
         if it.kind == "Service" || it.kind == "Svc" {
             self.update_service(&it.key1, it.pid);
         }

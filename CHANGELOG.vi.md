@@ -28,6 +28,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Bỏ ứng dụng chết khỏi danh sách.** Trang Ứng dụng có thẻ "Mất trình gỡ" cho những ứng dụng không gỡ được nữa. Nếu trình gỡ đã bị xoá tay, nút "Bỏ khỏi danh sách" xoá dòng đó khỏi danh sách của Windows, không đụng tệp nào và lưu một bản sao .reg để khôi phục. Nếu là gói như Visual C++ thiếu bản cài lưu sẵn, app chỉ cách tải lại đúng bản đó để gỡ.
 - **Xem ngay các tệp lớn nhất.** Trang Ổ cứng có thêm thẻ "Tệp lớn nhất": 200 tệp chiếm nhiều chỗ nhất trên đĩa trong phần đã quét, dù nằm sâu ở thư mục nào; mở, xoá và chuột phải như trong cây thư mục. Tệp của Windows như pagefile.sys, hiberfil.sys được ghi rõ và không xoá được. Trợ lý AI và máy chủ MCP cũng đọc được danh sách này.
 - **Đường tắt tới trang Lưu trữ của Windows.** Trang Dọn dẹp có nút "Mở trang Lưu trữ" để vào thẳng Cài đặt của Windows, nơi dọn được bản cài đặt Windows trước đây và tệp cập nhật.
+- **App tắt đột ngột khi vừa mở thì lần sau hỏi trước.** Thay vì quét lại và có thể tắt tiếp, app hiện một màn hình nhỏ: kiểm tra bản mới ngay, mở nhật ký, hoặc mở app bình thường.
 
 ### Thay đổi
 
@@ -170,6 +171,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 ### Bảo mật
 
+- **Cửa sổ có quyền quản trị hỏi bằng hộp thoại của Windows trước việc không lấy lại được.** Xoá vĩnh viễn, đổi biến hệ thống, gỡ gói Store của mọi tài khoản và bật lại mục khởi động của cả máy từ bản sao cũ chỉ chạy sau khi bạn đồng ý ở hộp thoại ghi rõ từng mục.
+- **Chỉ đổi mục khởi động và dịch vụ đúng như lần quét gần nhất.** Mục đã khác đi từ lúc quét thì app nhắc bấm Làm mới thay vì áp dụng theo thông tin cũ.
 - **App chạy quyền Admin không nhận các biến môi trường có thể bị lợi dụng.** Các biến `WEBVIEW2_*`, `COR_*`, `CORECLR_*`, `DOTNET_STARTUP_HOOKS` của tài khoản bị bỏ qua và `windir` / `SystemRoot` luôn là thư mục Windows thật, để chương trình khác không dùng các biến này khiến app chạy mã của nó với quyền Admin.
 - **Công cụ Windows và thư mục không còn mở qua liên kết tệp của tài khoản.** Dịch vụ (services.msc), Task Scheduler, thư mục Startup (trang Dịch vụ, Khởi động, Lối tắt ở Tổng quan) và "Mở thư mục cài đặt" ở trang Ứng dụng được mở thẳng từ thư mục Windows, nên chương trình đã sửa cách mở tệp `.msc` / thư mục của tài khoản không mượn được app để chạy với quyền Admin.
 - **Che mật khẩu và khoá kỹ hơn trước khi gửi cho trợ lý AI.** Biến môi trường và dòng lệnh được xét cả tên lẫn nội dung (địa chỉ có mật khẩu, chuỗi kết nối, các loại token thường gặp); nút "Hỏi AI" ở trang Tiến trình, Khởi động và Dịch vụ cũng che như vậy. Trợ lý chỉ thấy giá trị của những biến biết chắc là vô hại.

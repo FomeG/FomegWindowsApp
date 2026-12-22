@@ -75,6 +75,8 @@ pub fn run(mcp_exe: &'static [u8]) {
     tray::set_launch(autostart);
     // dữ liệu của tên cũ (QuanLyKhoiDong) -> tên mới; phải trước khi tạo webview
     crate::core::migrate::run();
+    // lần trước tắt đột ngột khi vừa mở thì lần này giao diện chưa quét gì
+    crate::core::start_guard::begin();
     // cửa sổ có quyền Admin không dùng hồ sơ trình duyệt lưu trên đĩa của tài khoản; tuỳ chọn giao diện đi qua core/ui_prefs.rs
     let private = crate::core::elevate::is_session();
     let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
@@ -132,6 +134,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             tray::retitle(app.handle());
             if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
                 window_place::restore(h);
+                crate::core::ask::set_owner(h);
             }
             // Cửa sổ được tạo ẩn (tauri.conf.json `visible: false`). Mở bình thường: hiện ngay. Mở cùng Windows: nằm ở khay,
             // trừ khi không tạo được icon khay (không thì app chạy mà không có cách nào mở ra); icon chưa hiện thì tray.rs thử lại.
@@ -170,6 +173,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::set_close_to_tray,
             commands::quit_app,
             commands::launch_info,
+            commands::start_begin,
             commands::autostart_get,
             commands::autostart_set,
             commands::relaunch_admin,
@@ -237,6 +241,11 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::env_history_clear,
             commands::env_restore
         ]))
-        .run(context)
-        .expect("lỗi khi chạy ứng dụng");
+        .build(context)
+        .expect("lỗi khi chạy ứng dụng")
+        .run(|_, e| {
+            if matches!(e, tauri::RunEvent::Exit) {
+                crate::core::start_guard::settle();
+            }
+        });
 }

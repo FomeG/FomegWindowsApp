@@ -9,7 +9,7 @@
   import { isTauri } from './api.js';
   import { toasts } from './toasts.svelte.js';
   import { ai } from './ai.svelte.js';
-  import { fmtBytes, fmtInt, fmtPct, fmtSecs, copyText, errText, rowDomId } from './format.js';
+  import { fmtBytes, fmtInt, fmtPct, fmtSecs, copyText, declined, errText, rowDomId } from './format.js';
   import { t, i18n } from './i18n.svelte.js';
   import Glyph from './Glyph.svelte';
   import AdminHint from './AdminHint.svelte';
@@ -266,9 +266,10 @@
     const size = tg.r.type === 'dir' ? tg.r.n.size : tg.r.f.size;
     const params = { path: tg.path, size: fmtBytes(size) };
     const ask = t(permanent ? (tg.isDir ? 'disk.confirm.nuke_dir' : 'disk.confirm.nuke_file') : tg.isDir ? 'disk.confirm.recycle_dir' : 'disk.confirm.recycle_file', params);
-    const ok = await store.confirm({
+    // cửa sổ Admin: xoá hẳn thì Windows hỏi (kèm dung lượng và cùng lời nhắc này), khỏi hỏi hai lần
+    const ok = (permanent && store.settings.admin_session) || await store.confirm({
       title: t(permanent ? 'disk.confirm.nuke_title' : 'disk.confirm.recycle_title'),
-      message: info?.cloud ? `${ask}\n\n${t('disk.confirm.cloud')}` : ask,
+      message: [ask, info?.cloud ? t('disk.confirm.cloud') : info?.warn].filter(Boolean).join('\n\n'),
       okLabel: t(permanent ? 'disk.confirm.nuke_ok' : 'disk.confirm.recycle_ok'),
       danger: true,
     });
@@ -278,6 +279,7 @@
     let res = null;
     let err = null;
     try { res = await api.duDelete([tg.path], permanent); } catch (e) { err = e; }
+    if (declined(err)) return;
     if (res?.error) err = res.error;
     let gone = false;
     try { gone = !(await api.duExists(tg.path)); } catch {}

@@ -33,6 +33,9 @@ services.err.critical_change:
 services.err.critical_stop:
   vi: 'Dịch vụ hệ thống quan trọng, app không cho dừng.'
   en: 'Critical system service; the app does not allow stopping it.'
+services.err.driver:
+  vi: 'Đây là driver của Windows, không phải dịch vụ: app không đổi, không chạy và không dừng driver.'
+  en: 'This is a Windows driver, not a service: the app does not change, start or stop drivers.'
 services.err.bad_mode:
   vi: 'Kiểu khởi động không hợp lệ: %{mode}'
   en: 'Invalid startup type: %{mode}'

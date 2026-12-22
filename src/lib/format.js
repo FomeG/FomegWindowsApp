@@ -125,6 +125,9 @@ export function errText(e) {
  */
 export const ADMIN_MARK = '\u2063';
 export const needsAdmin = (text) => typeof text === 'string' && text.includes(ADMIN_MARK);
+/** Người dùng vừa chọn Huỷ ở câu hỏi do Windows vẽ (cửa sổ Admin, core/ask.rs): không phải lỗi, toast bỏ qua. */
+export const DECLINED_MARK = '\u2064';
+export const declined = (text) => typeof text === 'string' && text.includes(DECLINED_MARK);
 
 /** Mã những mục đã chọn mà bảng không hiện (bộ lọc, ô tìm). `id`: mục -> mã, như mã của hàng trong bảng. */
 export function hiddenOf(chosen, rows, id = (x) => x.id) {

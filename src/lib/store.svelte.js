@@ -259,7 +259,8 @@ class Store {
     const results = new Map(items.filter((it) => it.on === on).map((it) => [it.id, '']));
     if (!todo.length) return results;
     // bản sao do phiên bản cũ của app cất ở phần registry của tài khoản, chương trình khác sửa được: cho xem đúng lệnh sẽ ghi lại
-    const old = on ? todo.filter((it) => it.user_backup) : [];
+    // (cửa sổ Admin thì Windows hỏi, core/ask.rs)
+    const old = on && !this.settings.admin_session ? todo.filter((it) => it.user_backup) : [];
     if (old.length) {
       const yes = await this.confirm({
         title: t('startup.confirm.restore_title'),
