@@ -164,3 +164,15 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
     app.exit(0);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    /// Cấu hình updater trong tauri.conf.json: sai kiểu hoặc thiếu trường thì app lỗi ngay lúc mở, nên kiểm ở đây.
+    #[test]
+    fn updater_config_is_valid() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let cfg: tauri_plugin_updater::Config = serde_json::from_value(conf["plugins"]["updater"].clone()).unwrap();
+        assert!(cfg.require_signed_version, "chữ ký phải ghi version (chống hạ version)");
+        assert!(cfg.endpoints.is_empty() && cfg.pubkey.is_empty(), "địa chỉ và khoá do CI nhúng lúc build");
+    }
+}

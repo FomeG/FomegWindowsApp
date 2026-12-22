@@ -14,7 +14,7 @@ Trạng thái: **đã làm xong** (code + CI). Còn các bước một lần ở
 | Cập nhật trong app | **`tauri-plugin-updater` 2** gọi từ Rust (`src-tauri/src/update.rs`), không dùng API JS của plugin |
 | Chữ ký bản cập nhật | Cặp khoá minisign của Tauri (`npx tauri signer generate`) |
 | Nơi chứa bản phát hành | **GitHub Releases**: `…_x64-setup.exe`, `…_x64-setup.exe.sig`, `latest.json` |
-| Build + phát hành | **GitHub Actions**: `ci.yml` (kiểm tra) + `release.yml` (`tauri-apps/tauri-action@v0`) trên `windows-latest` |
+| Build + phát hành | **GitHub Actions**: `ci.yml` (kiểm tra) + `release.yml` (build trên `windows-latest`, ký và phát hành ở job riêng) |
 | Phụ thuộc | Dependabot mở PR vào `dev` mỗi tháng (`.github/dependabot.yml`) |
 
 ## 2. Luồng nhánh
@@ -31,6 +31,11 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
 - **CI** (`.github/workflows/ci.yml`) chạy khi mở / cập nhật PR vào `main` (và PR vào `dev` của Dependabot), sau khi merge vào `main` (chỉ để lưu cache cho các PR sau, không ai phải chờ), hoặc bấm tay ở tab Actions: kiểm tra đa ngôn ngữ, test giao diện, build giao diện, `cargo test` + `cargo clippy -D warnings` với profile `ci` (= release bỏ LTO, nhanh hơn nhiều) cho cả workspace (app + MCP, chung một Cargo.lock nên PR của Dependabot cũng xanh). Lần đầu khoảng 10–15 phút (chưa có cache), sau đó vài phút.
 - Muốn phát hành: trên `dev` chạy `npm run bump 0.3.1` (hoặc `patch` / `minor` / `major`), commit, mở PR `dev → main`, merge.
 - **Release** (`.github/workflows/release.yml`) chạy khi `main` thay đổi: nếu chưa có Release `v<version>` thì build và phát hành (không chạy lại CI: code đã qua CI ở PR, nên bật branch protection bắt buộc CI xanh); có rồi thì bỏ qua. Có thể chạy tay ở tab Actions (`workflow_dispatch`).
+  - **Ba job**: `version` (có gì để phát hành không) → `build` (biên dịch, không có khoá ký, không có quyền ghi) → `publish` (ký, viết `latest.json`, tạo Release). Code của các thư viện npm / cargo chỉ chạy ở `build`; khoá ký chỉ có ở bước ký của `publish`, nơi chỉ dùng action của GitHub và Tauri CLI.
+  - **Bản nháp trước, công bố sau**: Release là bản nháp cho tới khi có đủ `setup.exe`, `.sig`, `.sha256`, `latest.json`. Lỗi giữa chừng thì người dùng không thấy gì; sửa xong bấm **Re-run failed jobs** (giữ bộ cài đã build) hoặc chạy lại từ đầu, bản nháp cũ của CI tự bị thay.
+  - Version có hậu tố (`0.4.0-beta.1`) thành bản thử (pre-release), app đã cài không thấy.
+  - **Build thử**: chạy tay ở nhánh khác `main` (vd. `gh workflow run release.yml --ref dev`) thì chỉ có job `build`; bộ cài nằm ở mục Artifacts của lần chạy (7 ngày), chưa ký, không phát hành. Dùng để thử cài trên máy ảo.
+  - Action ghim theo mã commit, có ghi chú version ở cuối dòng để Dependabot cập nhật. Thêm action mới cũng phải ghim.
 - Nên bật **branch protection** cho `main` (Settings → Branches): bắt buộc PR + CI xanh (`Build + lint + test (Windows)`), cấm push thẳng.
 
 ## 3. Người dùng thấy gì
@@ -66,7 +71,7 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
 - `npm run bump <x.y.z|patch|minor|major>` (`scripts/bump.mjs`) đổi package.json + package-lock.json + version của 2 crate Rust + Cargo.lock chung của workspace (giữ CRLF), và từ chối version không lớn hơn bản hiện tại (người dùng chỉ nhận bản lớn hơn).
 
 ### Cấu hình phát hành: `src-tauri/tauri.release.conf.json`
-Build trên máy giữ nguyên (exe portable, `bundle.active: false`). CI thêm `--config src-tauri/tauri.release.conf.json`: NSIS, `createUpdaterArtifacts: true`, `installMode: perMachine`.
+Build trên máy giữ nguyên (exe portable, `bundle.active: false`). CI thêm `--config src-tauri/tauri.release.conf.json`: NSIS, `installMode: perMachine`. Không có `createUpdaterArtifacts`: bộ cài được ký riêng ở job `publish`.
 - **Vì sao perMachine (Program Files)**: app có thể được mở lại bằng quyền Admin; exe trong `%LOCALAPPDATA%` thì chương trình thường nào cũng ghi đè được rồi chờ bạn mở bằng Admin (leo thang quyền). Program Files chỉ Admin sửa được.
 - `productName` của bộ cài dùng dấu nháy cong `’` ("Vietnamese’s Ultimate W App"): script NSIS của Tauri đặt đường dẫn shortcut trong dấu nháy đơn, dấu `'` thường làm makensis lỗi ("macro NSISCOMCALL requires 4 parameter(s), passed 9"). Tên cửa sổ vẫn là tên gốc (`app.windows[].title`).
 - `mainBinaryName: fomeg-windows-app` giữ tên exe sau khi cài (named pipe của MCP kiểm tra tên tiến trình này).
@@ -76,10 +81,10 @@ Build trên máy giữ nguyên (exe portable, `bundle.active: false`). CI thêm 
   - Đổi thư mục mà không gỡ bản cũ: xoá exe cũ, chuyển shortcut và mục "Chạy app cùng Windows".
   - Gỡ thật: xoá mục đó và chương trình MCP. Bộ cài mới gọi bộ gỡ cũ (`$EXEDIR = $INSTDIR`) thì giữ. Tích ô xoá dữ liệu: xoá `%LOCALAPPDATA%\fomeg-windows-app`, thư mục WebView2 và khoá registry (giữ khoá `Disabled` khi còn mục). Dùng `rd /s /q` vì `RMDir /r` của NSIS đi theo liên kết thư mục.
   - Cập nhật không thành: mở lại bản đang có bằng quyền thường.
-- Tauri CLI ký bộ cài rồi **tự kiểm chữ ký bằng `plugins.updater.pubkey` của cấu hình**; `tauri.conf.json` để `""` nên `release.yml` ghi variable `TAURI_UPDATER_PUBKEY` vào `tauri.release.conf.json` ngay trước khi build (chỉ trên máy CI). Thiếu bước này: bộ cài build xong nhưng lệnh lỗi "failed to decode pubkey: Missing comment in public key".
-- Chỉ kiểm bộ cài có biên dịch được không (không ký, ~10 giây, cần sẵn `target\debug\fomeg-windows-app.exe`): `npx tauri bundle --debug --bundles nsis --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
-- Thử bộ cài trên máy: đặt `TAURI_SIGNING_PRIVATE_KEY` (+ `_PASSWORD`), tạm điền nội dung `.key.pub` vào `plugins.updater.pubkey` của `tauri.release.conf.json` (đừng commit), rồi `npm run build:setup` (bản này không có repo nhúng nên không tự cập nhật).
-- Cache CI: chỉ lần chạy trên `main` lưu cache Rust (PR đọc được cache của main, cache tạo trong PR thì PR khác không dùng được). Lần đầu sau khi đổi đường dẫn cache (vd. chuyển sang workspace) build từ đầu ~10 phút, các lần sau chỉ biên dịch lại crate của app.
+- Ký: `npx tauri signer sign --app-version <version> <setup.exe>` ra tệp `.sig`. `scripts/latest-json.mjs` viết `latest.json` và **tự kiểm chữ ký bằng variable `TAURI_UPDATER_PUBKEY`** (khoá nhúng trong app): ký nhầm khoá, tệp đã đổi hoặc chữ ký không ghi đúng version thì dừng trước khi tạo Release. Test: `tests/js/release.test.mjs`.
+- Chỉ kiểm bộ cài có biên dịch được không (không ký, ~10 giây, cần sẵn `target\debug\fomeg-windows-app.exe`): `npx tauri bundle --debug --bundles nsis --config src-tauri/tauri.release.conf.json`.
+- Thử bộ cài trên máy: `npm run build:setup` (không cần khoá ký; bản này không có repo nhúng nên không tự cập nhật).
+- Cache của `ci.yml` (job phát hành không dùng cache): chỉ lần chạy trên `main` lưu cache Rust (PR đọc được cache của main, cache tạo trong PR thì PR khác không dùng được). Lần đầu sau khi đổi đường dẫn cache (vd. chuyển sang workspace) build từ đầu ~10 phút, các lần sau chỉ biên dịch lại crate của app.
 
 ## 5. Việc bạn tự làm một lần
 
@@ -91,7 +96,8 @@ Build trên máy giữ nguyên (exe portable, `bundle.active: false`). CI thêm 
 2. **GitHub → repo → Settings → Secrets and variables → Actions**:
    - tab **Secrets**: `TAURI_SIGNING_PRIVATE_KEY` = toàn bộ nội dung tệp `.key`; `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` = mật khẩu.
    - tab **Variables**: `TAURI_UPDATER_PUBKEY` = toàn bộ nội dung tệp `.key.pub`.
-   Thiếu thứ nào thì job Release dừng sớm và báo rõ thiếu gì.
+   Thiếu thứ nào thì lần chạy dừng và báo rõ thiếu gì.
+   - (Nên) **Settings → Environments → `release`** (GitHub tự tạo ở lần phát hành đầu tiên, hoặc bấm New environment): *Deployment branches and tags* → *Selected branches* → `main`; thêm 2 secret ở trên vào **Environment secrets** rồi xoá chúng ở tab Secrets của repo. Khi đó chỉ job `publish` chạy từ `main` đọc được khoá. Muốn tự bấm duyệt mỗi lần phát hành: bật *Required reviewers*. Chưa làm bước này thì mọi thứ vẫn chạy với secret của repo.
 3. Nếu job Release báo lỗi 403 khi tạo Release: **Settings → Actions → General → Workflow permissions** → *Read and write permissions*.
 4. **Sao lưu tệp `.key` và mật khẩu** ở chỗ an toàn (password manager). Mất khoá = các bản đã cài không nhận cập nhật được nữa, người dùng phải tự tải lại bộ cài. Không bao giờ commit tệp `.key` (`.gitignore` đã chặn `*.key`).
 5. (Nên) bật branch protection cho `main` như mục 2.
@@ -116,7 +122,7 @@ CI build rồi tạo Release `v0.3.1`. Người dùng thấy thông báo ở l�
 - **SmartScreen**: lần tải `setup.exe` đầu tiên bằng trình duyệt bị cảnh báo "Unknown publisher" vì chưa có chữ ký Authenticode (chữ ký minisign chỉ dùng cho updater). Các lần cập nhật trong app tải trực tiếp nên thường không bị. Muốn hết hẳn: Azure Trusted Signing hoặc SignPath (miễn phí cho mã nguồn mở), cấu hình `bundle.windows.signCommand` trong `tauri.release.conf.json`.
 - **UAC khi cập nhật**: bộ cài ghi vào Program Files nên mỗi lần cập nhật Windows hỏi một lần.
 - **Bản portable / tự build** không tự cập nhật; người dùng bản cũ (`quanlykhoidong.exe`) cài `setup.exe` một lần, dữ liệu được `core/migrate.rs` chuyển sang tên mới.
-- **Chống hạ version**: `requireSignedVersion` của plugin chưa bật; chỉ bật sau khi kiểm chứng CLI trong CI ghi version vào chữ ký, nếu không mọi bản cập nhật sẽ bị từ chối.
+- **Chống hạ version**: `plugins.updater.requireSignedVersion` đã bật, nên app từ chối bản cập nhật mà chữ ký không ghi version hoặc ghi khác `latest.json`. Ký tay thì phải có `--app-version`.
 
 ## 8. Cách kiểm tra lần đầu
 

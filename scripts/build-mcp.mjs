@@ -9,7 +9,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const target = resolve(root, process.env.CARGO_TARGET_DIR || 'target');
 const EXE = 'fomeg-windows-app-mcp.exe';
 
-const r = spawnSync('cargo', ['build', '--release', '-p', 'fomeg-windows-app-mcp', ...process.argv.slice(2)], { cwd: root, stdio: 'inherit' });
+// trên CI: đúng phiên bản thư viện trong Cargo.lock, lệch thì báo lỗi thay vì tự đổi
+const locked = process.env.CI ? ['--locked'] : [];
+const r = spawnSync('cargo', ['build', '--release', '-p', 'fomeg-windows-app-mcp', ...locked, ...process.argv.slice(2)], { cwd: root, stdio: 'inherit' });
 if (r.status !== 0) process.exit(r.status ?? 1);
 
 const built = readFileSync(join(target, 'release', EXE));

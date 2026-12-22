@@ -6,7 +6,6 @@
     "targets": [
       "nsis"
     ],
-    "createUpdaterArtifacts": true,
     "windows": {
       "nsis": {
         "installMode": "perMachine",

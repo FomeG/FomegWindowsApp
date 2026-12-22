@@ -29,20 +29,24 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      # rustup có sẵn trên máy của GitHub
+      - name: Rust bản ổn định mới nhất
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
 
       # cache thư viện Rust đã biên dịch (profile ci, workspace ở gốc). Chỉ main LƯU cache: PR (cả PR vào dev) đọc được cache
       # của main, còn cache tạo trong PR thì PR khác không dùng được -> lưu ở PR chỉ tốn ~1 phút và ~650 MB / 10 GB hạn mức.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
           shared-key: windows-ci

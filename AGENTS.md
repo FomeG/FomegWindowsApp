@@ -23,7 +23,7 @@ npm run tauri dev       # Vite :1420 + debug exe, NOT elevated (writes fail with
 npm run dev             # UI only in a browser, mock backend (src/lib/mock.js + mock-v2.js)
 npm run tauri build     # target\release\fomeg-windows-app.exe (builds and embeds the MCP exe first)
 npm run build:mcp       # target\release\fomeg-windows-app-mcp.exe
-npm run build:setup     # NSIS installer like CI (needs TAURI_SIGNING_PRIVATE_KEY)
+npm run build:setup     # NSIS installer like CI (unsigned; release.yml signs it)
 npm test                # daily check: quick Rust tests + JS tests + i18n in parallel, skips what did not change
 npm run test:full       # everything, also the machine_* tests that read (one writes and undoes) the real PC
 npm run test:js         # only tests/js (frontend logic + commands vs mocks vs contract)
