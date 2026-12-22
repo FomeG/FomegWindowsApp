@@ -905,30 +905,34 @@ export function createMockBackend() {
     }
     return out;
   }
-  handlers.env_list = async () => { await sleep(40); return { vars: envBuild(), can_system: true, took_ms: 3, history: clone(envHistory) }; };
-  function envApply(scope, name, value, undoOf) {
+  handlers.env_list = async () => { await sleep(40); return { vars: envBuild(), can_system: true, took_ms: 3, history: clone(envHistory), errors: { user: null, system: null, history: null } }; };
+  function envApply(scope, name, value, base, undoOf) {
     const list = envVars[scope];
     if (!list) throw envErr('Phạm vi không hợp lệ.', 'Invalid scope.');
     if (!name || /[=]/.test(name) || name.trim() !== name) throw envErr('Tên biến không hợp lệ.', 'Invalid variable name.');
     const i = list.findIndex(([n]) => n.toLowerCase() === name.toLowerCase());
     const old = i >= 0 ? { value: list[i][1], expand: list[i][2] } : null;
     if (value == null && envProtected.test(name)) throw envErr(`Không xoá được ${name}: Windows và nhiều chương trình cần biến này.`, `Can’t delete ${name}: Windows and many programs need it.`);
-    if (value != null && /^path$/i.test(name) && !value.replace(/;/g, '').trim()) throw envErr('Không để trống Path.', 'Path can’t be empty.');
+    if (value != null && undoOf == null) value = value.replace(/^[\r\n]+|[\r\n]+$/g, '');
+    if (value != null && envProtected.test(name) && !value.replace(/;/g, '').trim()) throw envErr(`Không để trống ${name}.`, `${name} can’t be empty.`);
     const nv = value == null ? null : { value, expand: value.includes('%') || !!old?.expand };
-    if (JSON.stringify(old) === JSON.stringify(nv)) return null;
+    if (JSON.stringify(old) === JSON.stringify(nv)) return { change: null, conflict: null };
+    if ((old?.value ?? null) !== base) return { change: null, conflict: { current: old } };
     if (nv == null) list.splice(i, 1);
     else if (i >= 0) list[i] = [list[i][0], nv.value, nv.expand];
     else list.push([name, nv.value, nv.expand]);
     const c = { id: (envHistory.at(-1)?.id || 0) + 1, at: Date.now(), scope, name: i >= 0 ? list[i]?.[0] || name : name, old, new: nv, ...(undoOf ? { undo_of: undoOf } : {}) };
     envHistory = [...envHistory, c].slice(-100);
-    return c;
+    return { change: c, conflict: null };
   }
-  handlers.env_set = async ({ scope, name, value }) => { await sleep(60); return envApply(scope, name, value); };
+  handlers.env_set = async ({ scope, name, value, base }) => { await sleep(60); return envApply(scope, name, value, base ?? null); };
+  // thử trong trình duyệt: mô phỏng trình cài đặt vừa thêm một mục vào Path trong lúc trang đang mở
+  if (typeof window !== 'undefined') window.__envOutside = (add = String.raw`C:\Program Files\Vừa cài\bin`) => { const p = envVars.user.find(([n]) => /^path$/i.test(n)); p[1] += `;${add}`; };
   handlers.env_restore = async ({ id }) => {
     await sleep(60);
     const c = envHistory.find((x) => x.id === id);
     if (!c) throw envErr('Không tìm thấy thay đổi này trong lịch sử.', 'This change is not in the history.');
-    return envApply(c.scope, c.name, c.old?.value ?? null, id);
+    return envApply(c.scope, c.name, c.old?.value ?? null, c.new?.value ?? null, id);
   };
 
   handlers.cleanup_scan = async () => {

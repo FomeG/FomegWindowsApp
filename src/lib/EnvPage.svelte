@@ -29,7 +29,19 @@
   let focusId = $state(null);
   let menu = $state(null);
 
-  onMount(() => env.load());
+  // Mở lại cửa sổ (từ khay, từ trình cài đặt…): đọc lại, ~1–5 ms. Đang gõ dở một mục thì thôi.
+  function refresh() {
+    if (!document.hidden && !env.loading && !env.saving && !env.editing) env.load();
+  }
+  onMount(() => {
+    env.load();
+    addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  });
   // vừa thêm biến / mở từ đề xuất AI: chọn và cuộn tới
   $effect(() => {
     const id = env.reveal;
@@ -149,8 +161,8 @@
       <div>
         <h1>{t('env.title')}</h1>
         <p class="muted ports-sum">
-          {#if env.error}
-            <span class="warn-text">{env.error}</span>
+          {#if env.error || env.errors.user || env.errors.system}
+            <span class="warn-text">{env.error || env.errors.user || env.errors.system}</span>
           {:else if !env.loaded}
             {t('env.sum.loading')}
           {:else}
@@ -197,6 +209,7 @@
         <span class="cell-name ellipsis" title={v.name}>
           <Glyph name={v.secret ? 'key' : v.list ? 'bullets' : 'document'} size={13} />
           <span class="ellipsis">{v.name}</span>
+          {#if env.drafts.has(v.id)}<span class="warn-text" title={t('env.insp.unsaved')}><Glyph name="edit" size={11} /></span>{/if}
           {#if v.protected}<span class="faint" title={t('env.protected_tip')}><Glyph name="lock" size={11} /></span>{/if}
         </span>
       {:else if key === 'scope'}

@@ -5,7 +5,7 @@
   // - Biến thường: ô văn bản + bản mở rộng (%…%). Biến bí mật (KEY, TOKEN…) bị che cho tới khi bấm Hiện.
   // - Thêm biến mới (adding). Không có gì -> tổng quan: số biến, sức khoẻ Path, biến cần xem, thay đổi gần đây (Hoàn tác).
   import { untrack } from 'svelte';
-  import { env, SCOPE_LABELS, badEntry, entryKey, varId } from './env.svelte.js';
+  import { env, SCOPE_LABELS, badEntry, entryKey, splitEntries, varId } from './env.svelte.js';
   import { ai } from './ai.svelte.js';
   import * as api from './api.js';
   import { fmtInt, copyText } from './format.js';
@@ -19,32 +19,26 @@
   const MAX = 32766;
   const canWrite = (v) => v.scope === 'user' || env.canSystem;
 
-  // ---------- sửa một biến (bản nháp, chỉ ghi khi bấm Lưu) ----------
-  let draft = $state.raw([]); // biến danh sách: [{ id, raw }]
-  let text = $state(''); // biến thường
+  // ---------- sửa một biến ----------
+  // Bản nháp nằm trong store (env.drafts) nên bấm dòng khác, đóng ngăn hay chuyển trang không mất; chỉ ghi khi bấm Lưu.
+  const pending = $derived(item ? env.drafts.get(item.id) || null : null);
+  const draft = $derived(item?.list ? env.rowsOf(item) : []); // biến danh sách: [{ id, raw }]
+  const text = $derived(item && !item.list ? env.textOf(item) : ''); // biến thường
+  const setRows = (rows) => env.edit(item, { rows });
   let reveal = $state(false);
-  let editing = $state(-1);
   let editText = $state('');
   let addText = $state('');
   let fresh = $state.raw(new Map()); // mục mới thêm: đường dẫn (thường) -> còn tồn tại
-  let seq = 0;
 
-  function reset() {
-    draft = item?.list ? item.entries.map((e) => ({ id: ++seq, raw: e.raw })) : [];
-    text = item && !item.list ? item.value : '';
-    editing = -1;
-    addText = '';
-  }
-  // đổi biến / giá trị trên đĩa đổi (sau khi lưu) -> nháp mới
-  const itemKey = $derived(item ? `${item.id}\u0000${item.value}` : '');
-  let lastId = '';
+  // đổi biến: che lại giá trị bí mật, bỏ ô đang gõ
+  const itemId = $derived(item?.id || '');
   $effect(() => {
-    itemKey;
+    itemId;
     untrack(() => {
-      if (item?.id !== lastId) reveal = false;
-      lastId = item?.id || '';
-      reset();
+      reveal = false;
+      addText = '';
     });
+    return () => (env.editing = '');
   });
 
   const info = $derived(new Map((item?.entries || []).map((e) => [e.raw.toLowerCase(), e])));
@@ -56,12 +50,14 @@
       const k = entryKey(expanded);
       const dup = seen.has(k);
       seen.add(k);
-      return { ...d, expanded, exists: e ? e.exists : fresh.get(d.raw.toLowerCase()), other: !!e?.other, dup, isNew: !e };
+      return { ...d, expanded, exists: e ? e.exists : fresh.get(d.raw.toLowerCase()), other: !!e?.other, dup, isNew: !e, outside: !!pending?.outside?.has?.(k) };
     });
   });
   const badRows = $derived(rows.filter(badEntry));
   const joined = $derived(draft.map((d) => d.raw).join(';'));
-  const dirty = $derived(!!item && (item.list ? joined !== item.entries.map((e) => e.raw).join(';') : text !== item.value));
+  const dirty = $derived(!!pending);
+  const isEmpty = $derived(!!item && !(item.list ? joined : text).replace(/;/g, '').trim());
+  const hasBreak = (s) => /[\r\n]/.test(s.trim());
   const length = $derived(item ? (item.list ? joined.length : text.length) : 0);
   const writable = $derived(!!item && canWrite(item));
 
@@ -70,31 +66,46 @@
     if (j < 0 || j >= draft.length) return;
     const next = draft.slice();
     [next[i], next[j]] = [next[j], next[i]];
-    draft = next;
+    setRows(next);
   }
-  function removeAt(i) {
-    draft = draft.filter((_, k) => k !== i);
-    editing = -1;
+  function removeId(id) {
+    setRows(draft.filter((d) => d.id !== id));
+    env.editing = '';
   }
-  function startEdit(i) {
+  function startEdit(r) {
     if (!writable) return;
-    editing = i;
-    editText = draft[i].raw;
+    env.editing = r.id;
+    editText = r.raw;
   }
   function commitEdit() {
-    const i = editing;
-    if (i < 0) return;
-    const v = editText.trim().replace(/;+/g, '');
-    editing = -1;
-    if (!v) return removeAt(i);
+    const i = draft.findIndex((d) => d.id === env.editing);
+    env.editing = '';
+    const parts = splitEntries(editText);
+    if (i < 0 || !parts.length || (parts.length === 1 && parts[0] === draft[i].raw)) return;
     const next = draft.slice();
-    next[i] = { ...next[i], raw: v };
-    draft = next;
-    check(v);
+    next.splice(i, 1, { ...next[i], raw: parts[0] }, ...parts.slice(1).map((raw) => env.newRow(raw)));
+    setRows(next);
+    parts.forEach(check);
   }
   function editKey(e) {
-    if (e.key === 'Enter') { e.preventDefault(); commitEdit(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editing = -1; }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (editText.trim()) commitEdit();
+      else removeId(env.editing);
+    } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); env.editing = ''; }
+  }
+  /** Rời ô: nhận chữ đã gõ; ô trống thì giữ mục cũ. Chỉ chuyển sang cửa sổ khác thì để nguyên đang gõ. */
+  function editBlur() {
+    if (document.hasFocus()) commitEdit();
+  }
+  /** Dán nhiều dòng vào ô một dòng: mỗi dòng một mục (trình duyệt vốn nối liền các dòng). */
+  function pasteLines(e) {
+    const s = e.clipboardData?.getData('text') || '';
+    if (!/[\r\n]/.test(s.trim())) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setRangeText(splitEntries(s).join(';'), el.selectionStart, el.selectionEnd, 'end');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
   }
   /** Mục mới: đường dẫn thường (không %…%) thì hỏi backend còn tồn tại không. */
   async function check(raw) {
@@ -105,11 +116,11 @@
     } catch {}
   }
   function addEntry(raw = addText) {
-    const v = (raw || '').trim().replace(/;+/g, '');
-    if (!v) return;
-    draft = [...draft, { id: ++seq, raw: v }];
+    const parts = splitEntries(raw);
+    if (!parts.length) return;
+    setRows([...draft, ...parts.map((x) => env.newRow(x))]);
     addText = '';
-    check(v);
+    parts.forEach(check);
   }
   async function pickFolder() {
     try {
@@ -119,16 +130,23 @@
   }
   function removeBad() {
     const keep = new Set(rows.filter((r) => !badEntry(r)).map((r) => r.id));
-    draft = draft.filter((d) => keep.has(d.id));
+    setRows(draft.filter((d) => keep.has(d.id)));
   }
   async function save() {
-    if (!item || !dirty) return;
+    if (!item || !dirty || env.saving || (item.protected && isEmpty)) return;
     try {
       await env.set(item.scope, item.name, item.list ? joined : text);
     } catch {}
   }
+  /** Enter = lưu, Shift+Enter = xuống dòng thật. */
+  function textKey(e, go) {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    go();
+  }
   const statusOf = (r) =>
-    r.dup ? ['dup', 'copy', t('env.entry.dup')]
+    r.outside ? ['new', 'info', t('env.entry.outside')]
+    : r.dup ? ['dup', 'copy', t('env.entry.dup')]
     : r.other ? ['dup', 'copy', t('env.entry.other')]
     : r.exists === false ? ['bad', 'warning', t('env.entry.missing')]
     : r.exists === true ? ['ok', 'check', t('env.entry.ok')]
@@ -136,19 +154,20 @@
     : ['na', 'info', t('env.entry.na')];
 
   // ---------- thêm biến ----------
-  let nName = $state('');
-  let nScope = $state('user');
-  let nValue = $state('');
-  const nTrim = $derived(nName.trim());
-  const nExisting = $derived(nTrim ? env.find(nScope, nTrim) : null);
-  const nError = $derived(!nTrim ? '' : nTrim.includes('=') || nName !== nName.trimStart() ? t('env.new.bad_name') : '');
+  const form = env.form; // giữ khi đóng ngăn / chuyển trang
+  const nTrim = $derived(form.name.trim());
+  const nExisting = $derived(nTrim ? env.find(form.scope, nTrim) : null);
+  const nError = $derived(!nTrim ? '' : nTrim.includes('=') || form.name !== form.name.trimStart() ? t('env.new.bad_name') : '');
+  const nBlocked = $derived(!nTrim || !!nError || !!nExisting || env.saving || (form.scope === 'system' && !env.canSystem));
   async function create() {
-    if (!nTrim || nError || nExisting || (nScope === 'system' && !env.canSystem)) return;
+    if (nBlocked) return;
+    const { scope } = form;
+    const name = nTrim;
     try {
-      await env.set(nScope, nTrim, nValue);
-      oncreated?.(varId(nScope, nTrim));
-      nName = '';
-      nValue = '';
+      await env.set(scope, name, form.value);
+      oncreated?.(varId(scope, name));
+      form.name = '';
+      form.value = '';
     } catch {}
   }
 
@@ -176,7 +195,7 @@
     <div class="env-form">
       <label class="env-field">
         <span class="lbl">{t('env.new.name')}</span>
-        <input class="input mono" bind:value={nName} placeholder="JAVA_HOME" spellcheck="false" autocomplete="off" maxlength="255" onkeydown={(e) => e.key === 'Enter' && create()} />
+        <input class="input mono" bind:value={form.name} placeholder="JAVA_HOME" spellcheck="false" autocomplete="off" maxlength="255" onkeydown={(e) => e.key === 'Enter' && create()} />
       </label>
       {#if nError}<p class="note warn"><Glyph name="warning" size={13} /> {nError}</p>{/if}
       {#if nExisting}
@@ -186,21 +205,22 @@
         <span class="lbl">{t('env.new.scope')}</span>
         <div class="seg" role="radiogroup" aria-label={t('env.new.scope')}>
           {#each ['user', 'system'] as s (s)}
-            <button type="button" role="radio" aria-checked={nScope === s} class:active={nScope === s} onclick={() => (nScope = s)}><Glyph name={s === 'user' ? 'person' : 'monitor'} size={12} /> {SCOPE_LABELS[s]}</button>
+            <button type="button" role="radio" aria-checked={form.scope === s} class:active={form.scope === s} onclick={() => (form.scope = s)}><Glyph name={s === 'user' ? 'person' : 'monitor'} size={12} /> {SCOPE_LABELS[s]}</button>
           {/each}
         </div>
-        <span class="faint small">{nScope === 'user' ? t('env.new.scope_user_desc') : t('env.new.scope_system_desc')}</span>
+        <span class="faint small">{form.scope === 'user' ? t('env.new.scope_user_desc') : t('env.new.scope_system_desc')}</span>
       </div>
-      {#if nScope === 'system' && !env.canSystem}<p class="note warn"><Glyph name="admin" size={13} /> {t('env.need_admin')}</p>{/if}
+      {#if form.scope === 'system' && !env.canSystem}<p class="note warn"><Glyph name="admin" size={13} /> {t('env.need_admin')}</p>{/if}
       <label class="env-field">
         <span class="lbl">{t('env.new.value')}</span>
-        <textarea class="input mono env-text" bind:value={nValue} rows="3" spellcheck="false" placeholder={String.raw`C:\Program Files\Java\jdk-21`}></textarea>
+        <textarea class="input mono env-text" bind:value={form.value} rows="3" spellcheck="false" placeholder={String.raw`C:\Program Files\Java\jdk-21`} onkeydown={(e) => textKey(e, create)}></textarea>
         <span class="faint small">{t('env.new.value_hint')}</span>
       </label>
+      {#if hasBreak(form.value)}<p class="note warn"><Glyph name="warning" size={13} /> {t('env.insp.has_break')}</p>{/if}
       <div class="env-save">
         <span class="grow"></span>
         <button type="button" class="btn sm" onclick={() => oncanceladd?.()}>{t('shell.cancel')}</button>
-        <button type="button" class="btn sm primary" disabled={!nTrim || !!nError || !!nExisting || env.saving || (nScope === 'system' && !env.canSystem)} onclick={create}><Glyph name="check" size={12} /> {t('env.new.create')}</button>
+        <button type="button" class="btn sm primary" disabled={nBlocked} onclick={create}><Glyph name="check" size={12} /> {t('env.new.create')}</button>
       </div>
     </div>
   </InspectorShell>
@@ -221,6 +241,10 @@
     {/snippet}
 
     {#if !writable}<p class="note warn"><Glyph name="admin" size={13} /> {t('env.need_admin')}</p>{/if}
+
+    {#if pending?.outside}
+      <p class="note warn"><Glyph name="info" size={13} /> <span>{item.list ? t('env.insp.outside_list') : item.secret && !reveal ? t('env.insp.outside_secret') : t('env.insp.outside_text', { value: item.value || '–' })}</span></p>
+    {/if}
 
     {#if item.list}
       <section class="insp-card">
@@ -245,20 +269,20 @@
           <li class="env-entry {st[0]}">
             <span class="num faint mono">{i + 1}</span>
             <span class="st" title={st[2]}><Glyph name={st[1]} size={12} /></span>
-            {#if editing === i}
+            {#if env.editing === r.id}
               <!-- svelte-ignore a11y_autofocus -->
-              <input class="input sm mono grow" bind:value={editText} onkeydown={editKey} onblur={commitEdit} autofocus spellcheck="false" aria-label={t('env.entry.edit')} />
+              <input class="input sm mono grow" bind:value={editText} onkeydown={editKey} onblur={editBlur} onpaste={pasteLines} autofocus spellcheck="false" aria-label={t('env.entry.edit')} />
             {:else}
-              <button type="button" class="ent-text" disabled={!writable} onclick={() => startEdit(i)} title={(r.expanded !== r.raw ? `${r.raw}\n→ ${r.expanded}\n` : '') + st[2] + (writable ? `\n${t('env.entry.click_edit')}` : '')}>
+              <button type="button" class="ent-text" disabled={!writable} onclick={() => startEdit(r)} title={(r.expanded !== r.raw ? `${r.raw}\n→ ${r.expanded}\n` : '') + st[2] + (writable ? `\n${t('env.entry.click_edit')}` : '')}>
                 <span class="raw mono ellipsis">{r.raw}</span>
                 {#if r.expanded !== r.raw}<span class="exp mono faint ellipsis">{r.expanded}</span>{/if}
               </button>
             {/if}
-            {#if writable && editing !== i}
+            {#if writable && env.editing !== r.id}
               <span class="ent-act">
                 <button type="button" class="icon-btn xs" disabled={i === 0} onclick={() => move(i, -1)} title={t('env.entry.up')} aria-label={t('env.entry.up')}><Glyph name="chevronUp" size={10} /></button>
                 <button type="button" class="icon-btn xs" disabled={i === rows.length - 1} onclick={() => move(i, 1)} title={t('env.entry.down')} aria-label={t('env.entry.down')}><Glyph name="chevronDown" size={10} /></button>
-                <button type="button" class="icon-btn xs danger" onclick={() => removeAt(i)} title={t('env.entry.remove')} aria-label={t('env.entry.remove')}><Glyph name="close" size={10} /></button>
+                <button type="button" class="icon-btn xs danger" onclick={() => removeId(r.id)} title={t('env.entry.remove')} aria-label={t('env.entry.remove')}><Glyph name="close" size={10} /></button>
               </span>
             {/if}
           </li>
@@ -267,7 +291,7 @@
 
       {#if writable}
         <div class="env-add">
-          <input class="input sm mono grow" bind:value={addText} placeholder={t('env.entry.add_ph')} spellcheck="false" onkeydown={(e) => e.key === 'Enter' && addEntry()} aria-label={t('env.entry.add_ph')} />
+          <input class="input sm mono grow" bind:value={addText} placeholder={t('env.entry.add_ph')} spellcheck="false" onkeydown={(e) => e.key === 'Enter' && addEntry()} onpaste={pasteLines} aria-label={t('env.entry.add_ph')} />
           <button type="button" class="btn sm" onclick={pickFolder} title={t('env.entry.pick_tip')}><Glyph name="folder" size={12} /> {t('env.entry.pick')}</button>
           <button type="button" class="btn sm" disabled={!addText.trim()} onclick={() => addEntry()}><Glyph name="add" size={12} /> {t('env.entry.add')}</button>
         </div>
@@ -283,7 +307,8 @@
           </div>
           <span class="faint small">{t('env.secret_tip')}</span>
         {:else}
-          <textarea class="input mono env-text" bind:value={text} rows={Math.min(8, Math.max(2, Math.ceil(text.length / 48)))} spellcheck="false" readonly={!writable} aria-label={t('env.insp.value')}></textarea>
+          <textarea class="input mono env-text" value={text} oninput={(e) => env.edit(item, { text: e.currentTarget.value })} onkeydown={(e) => textKey(e, save)} rows={Math.min(8, Math.max(2, Math.ceil(text.length / 48)))} spellcheck="false" readonly={!writable} aria-label={t('env.insp.value')}></textarea>
+          {#if hasBreak(text)}<p class="note warn"><Glyph name="warning" size={13} /> {t('env.insp.has_break')}</p>{/if}
           {#if item.expand || text.includes('%')}
             <span class="faint small mono env-exp" title={item.expanded}>→ {dirty ? t('env.insp.expand_after') : item.expanded}</span>
           {/if}
@@ -295,8 +320,8 @@
       <div class="env-save">
         <Glyph name="edit" size={12} />
         <span class="small grow">{t('env.insp.unsaved')}</span>
-        <button type="button" class="btn sm" onclick={reset} disabled={env.saving}>{t('env.insp.discard')}</button>
-        <button type="button" class="btn sm primary" onclick={save} disabled={env.saving || (item.name.toLowerCase() === 'path' && !(item.list ? joined : text).replace(/;/g, '').trim())}><Glyph name="check" size={12} /> {env.saving ? t('env.insp.saving') : t('env.insp.save')}</button>
+        <button type="button" class="btn sm" onclick={() => { env.editing = ''; env.discard(item.id); }} disabled={env.saving}>{t('env.insp.discard')}</button>
+        <button type="button" class="btn sm primary" onclick={save} disabled={env.saving || (item.protected && isEmpty)}><Glyph name="check" size={12} /> {env.saving ? t('env.insp.saving') : t('env.insp.save')}</button>
       </div>
     {/if}
     <div class="faint small">{t('env.insp.hint')}</div>
@@ -349,7 +374,7 @@
             <button type="button" class="btn xs" disabled={env.saving || (c.scope === 'system' && !env.canSystem)} onclick={() => env.restore(c)} title={t('env.ov.undo_tip')}>{t('env.ov.undo')}</button>
           </div>
         {:else}
-          <div class="faint small">{t('env.ov.no_history')}</div>
+          <div class="small {env.errors.history ? 'warn-text' : 'faint'}">{env.errors.history || t('env.ov.no_history')}</div>
         {/each}
       </section>
       <div class="faint small">{t('env.ov.hint')}</div>

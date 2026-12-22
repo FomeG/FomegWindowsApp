@@ -118,11 +118,12 @@ export const cleanupScan = () => call('cleanup_scan');
 export const cleanupApply = (id, items, keepRecent, parts = {}) => call('cleanup_apply', { id, items, keepRecent, parts });
 
 // ---------- Biến môi trường (docs/contract-v2.md "Env") ----------
-/** { vars: [Var], can_system, took_ms, history: [Change] } */
+/** { vars: [Var], can_system, took_ms, history: [Change], errors: { user, system, history } } */
 export const envList = () => call('env_list');
-/** Đặt (`value` chuỗi) hoặc xoá (`value` null) biến; trả Change hoặc null nếu không đổi gì. */
-export const envSet = (scope, name, value) => call('env_set', { scope, name, value });
-/** Hoàn tác thay đổi `id` của lịch sử. */
+/** Đặt (`value` chuỗi) hoặc xoá (`value` null) biến. `base` = giá trị gốc đang hiện (null = chưa có). Trả { change, conflict }: conflict =
+ *  { current } khi giá trị trong Windows đã khác base (chưa ghi gì); cả hai null = không đổi gì. */
+export const envSet = (scope, name, value, base) => call('env_set', { scope, name, value, base });
+/** Hoàn tác thay đổi `id` của lịch sử; trả như envSet (conflict: biến đã đổi tiếp sau thay đổi đó). */
 export const envRestore = (id) => call('env_restore', { id });
 
 // ---------- Ứng dụng đã cài (docs/contract-v2.md "Apps") ----------

@@ -37,7 +37,7 @@
   <div class="modal-backdrop" role="presentation" onclick={() => c.resolve(false)}></div>
   <div class="modal" bind:this={box} role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-msg">
     <h2 id="modal-title">{c.title || t('shell.confirm.title')}</h2>
-    <p id="modal-msg">{c.message}</p>
+    <p id="modal-msg" style="white-space: pre-line; overflow-wrap: anywhere">{c.message}</p>
     {#if c.checkLabel}
       <label class="check modal-check"><input type="checkbox" bind:checked={c.checked} /> {c.checkLabel}</label>
     {/if}

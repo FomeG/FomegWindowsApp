@@ -24,6 +24,9 @@ du.err.not_absolute:
 du.err.gone:
   vi: 'Không còn tồn tại'
   en: 'This path no longer exists.'
+du.err.unreadable:
+  vi: 'Không đọc được mục này (không đủ quyền hoặc ổ đĩa không phản hồi) nên không xoá.'
+  en: 'This item could not be read (no access, or the drive does not respond), so it was not deleted.'
 du.err.not_deleted:
   vi: 'Chưa xoá được (bị khoá hoặc không đủ quyền).'
   en: 'Not deleted (locked or access denied).'

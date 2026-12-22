@@ -300,14 +300,19 @@ block in `SYSTEM` (`core/ai.rs`).
 
 | Command | Args | Returns |
 | --- | --- | --- |
-| `env_list` | – | `{ vars: [Var], can_system: bool, took_ms, history: [Change] }` (history oldest first) |
-| `env_set` | `scope: "user"\|"system"`, `name`, `value: string \| null` (null = delete) | `Change \| null` (null = nothing changed) |
-| `env_restore` | `id` | `Change \| null` – puts back `old` of change `id` (recorded with `undo_of`) |
+| `env_list` | – | `{ vars: [Var], can_system: bool, took_ms, history: [Change], errors: { user, system, history } }` (history oldest first). `errors.*` = translated text when that scope or the undo history could not be read, else `null`; the rest is still returned |
+| `env_set` | `scope: "user"\|"system"`, `name`, `value: string \| null` (null = delete), `base: string \| null` (the raw value the page shows, null = no such variable) | `Outcome` |
+| `env_restore` | `id` | `Outcome` – puts back `old` of change `id` (recorded with `undo_of`), only while the variable still has that change’s `new` |
 
 `Var = { name, scope, value (raw, %VAR% unexpanded), expand (REG_EXPAND_SZ), expanded, list, entries: [Entry], secret, protected, issues }`,
 `Entry = { raw, expanded, exists: bool | null (null = not a local path), dup, other (user entry already in the system variable) }`,
 `Change = { id, at (ms), scope, name, old: Val | null, new: Val | null, undo_of? }`, `Val = { value, expand }`.
-Errors (translated): bad scope / name, protected name deleted, value > 32 766 chars, empty Path, missing history id, no admin
+`Outcome = { change: Change | null, conflict: { current: Val | null } | null }`; both null = nothing changed. **`conflict` = nothing was written**
+because the value in the registry is no longer `base` (an installer added a Path entry while the page was open). The page then reloads and
+applies the unsaved edits to the new list (`rebase` in `env.svelte.js`); the user presses Save again. Undo of an older change asks first and, for
+lists, takes back only that change. The undo step is stored before the registry is written; if it can't be stored, or the current
+value can't be read, nothing is written. The log gets scope + name, never the value.
+Errors (translated): bad scope / name, protected name deleted or saved empty, value > 32 766 chars, empty Path, missing history id, no admin
 for `system`. After every write the backend broadcasts `WM_SETTINGCHANGE "Environment"`. AI: tool `environment_variables`
 (`name` filter, full output, secrets masked) and the `bien_moi_truong` action block.
 
