@@ -26,6 +26,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **New versions are announced in a popup.** When an update is found, a popup shows the versions, what changed and the buttons Update now / Later / Skip this version; the download progress is shown right in the popup.
 - **Easier default sources for the Startup page.** In Settings → Pages, tick the sources you want to see when the page opens (with the presets "Like Task Manager" and "All sources") instead of the old switch; the Startup page's "Reset to default" button returns to this choice.
 - **Performance history uses less RAM.** The last 15 minutes still keep every sample; older data is merged into one point per 5 seconds that keeps the highest value, so short spikes still show on the charts.
+- **The app asks before actions that are easy to trigger by mistake.** "Restart" on the Processes page always asks first and works only when the group has a single running instance; changing the mode of, starting or stopping 2 or more services, disabling 2 or more startup items and deleting a saved API key also ask first and list the names. Switching a single startup item still takes effect right away.
+- **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
 
 ### Fixed
 
@@ -35,11 +37,20 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Performance charts include the time the window was hidden.** After the window was hidden to the tray, minimized or paused, the charts show what the app measured meanwhile instead of a straight line across the gap.
 - **Answering No / Cancel when Windows asks to delete permanently is reported correctly.** When a folder sent to the Recycle Bin is too big for it (or the drive has no Recycle Bin), Windows asks whether to delete it permanently; No / Cancel keeps the folder, the app says "Not deleted: the operation was cancelled or skipped…" instead of "locked or access denied" or an error code, and you are not asked again for each folder (Disk page, the AI assistant's delete popup, uninstall, Leftovers tab).
 - **Shared folders can no longer be ticked by mistake when uninstalling.** If an app declares a shared folder (such as AppData, Program Files on any drive, the Windows folder or Documents) as its install folder, or a folder another app is installed in (such as a Steam game library), the uninstall popup shows it as "not cleaned" and it can't be ticked; the Leftovers tab doesn't list it either.
+- **Saving environment variables no longer overwrites changes made by other programs.** If an installer adds a Path entry while you are editing, the app keeps it, applies your edits to the new list and lets you check it before saving. Undoing an older change takes back only that change, and unsaved edits survive switching to another variable or page.
+- **When data can't be read, the app stops and says so.** If an environment variable, a service's state, the Recycle Bin, a folder to delete or one of the app's own settings files can't be read, the app shows an error instead of treating it as empty and overwriting it or reporting success.
+- **Rows no longer move right after you turn an item off.** The Startup page and the "Heaviest startup items" widget keep the item you just turned off in its place, so a second click can't turn off the program below it.
+- **Stray keystrokes no longer change your PC.** Arrow keys or typing on a service's startup type only open the list. The new version popup waits until you stop typing, and popups no longer start with the confirm button focused.
+- **The AI assistant's cleanup proposals no longer pre-tick items that need a second thought.** Items such as the Recycle Bin come with a note and the reason, so you decide.
+- **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again.
 
 ### Security
 
 - **The elevated app ignores environment variables that could be abused.** The account's `WEBVIEW2_*`, `COR_*`, `CORECLR_*` and `DOTNET_STARTUP_HOOKS` variables are dropped and `windir` / `SystemRoot` always point to the real Windows folder, so another program can't use these variables to make the app (especially when it starts with Windows without a UAC prompt) run its code as administrator.
 - **Windows tools and folders no longer open through the account's file associations.** Services (services.msc), Task Scheduler, the Startup folder (Services and Startup pages, Overview Shortcuts) and "Open install folder" on the Apps page are started straight from the Windows folder, so a program that changed how the account opens `.msc` files or folders can't use the app to run as administrator.
+- **Passwords and keys are hidden more thoroughly before anything goes to the AI assistant.** Environment variables and command lines are checked by name and by content (addresses with a password, connection strings, common token types); "Ask AI" on the Processes, Startup and Services pages hides them the same way. The assistant sees values only for variables known to be harmless.
+- **The AI assistant and MCP don't open network paths on their own.** The folder-measuring tools accept only folders on this PC's drives.
+- **The app uses only Windows' own components.** System libraries and the MSI uninstaller are always opened from the Windows folder, and the app's window uses the app's own WebView2 settings.
 
 ## [0.3.1] - 2026-11-27
 

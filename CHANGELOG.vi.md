@@ -26,6 +26,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Báo bản mới bằng popup.** Khi có bản mới, app hiện popup gồm phiên bản, những thay đổi của bản đó và các nút Cập nhật ngay / Để sau / Bỏ qua bản này; tiến trình tải hiện ngay trong popup.
 - **Chọn nguồn mặc định của trang Khởi động dễ hơn.** Ở Cài đặt → Các trang, tích trực tiếp các nguồn muốn thấy khi mở trang (có hai nút chọn nhanh "Như Task Manager" và "Mọi nguồn") thay cho công tắc cũ; nút "Về mặc định" ở trang Khởi động đưa về đúng lựa chọn này.
 - **Lịch sử hiệu năng tốn ít RAM hơn.** 15 phút gần nhất vẫn giữ từng mẫu; phần cũ hơn gộp thành một điểm mỗi 5 giây, giữ giá trị cao nhất nên các đỉnh ngắn vẫn hiện trên biểu đồ.
+- **Hỏi lại trước những việc dễ bấm nhầm.** "Khởi động lại" ở trang Tiến trình luôn hỏi trước và chỉ dùng được khi nhóm có một bản đang chạy; đổi kiểu, chạy hoặc dừng từ 2 dịch vụ, tắt từ 2 mục khởi động và xoá khoá API đã lưu cũng hỏi trước, kèm tên từng mục. Tắt / mở từng mục khởi động vẫn đổi ngay như cũ.
+- **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
 
 ### Sửa lỗi
 
@@ -35,11 +37,20 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Biểu đồ Hiệu năng có cả lúc cửa sổ ẩn.** Mở lại cửa sổ sau khi ẩn xuống khay, thu nhỏ hoặc tạm dừng cập nhật, biểu đồ hiện số liệu app đã đo trong lúc đó thay vì một đường thẳng nối qua khoảng trống.
 - **Chọn Không / Huỷ khi Windows hỏi xoá vĩnh viễn được báo đúng.** Khi chuyển vào Thùng rác một thư mục quá lớn (hoặc trên ổ không có Thùng rác), Windows hỏi có xoá vĩnh viễn không; chọn Không / Huỷ thì thư mục được giữ nguyên, app báo "Chưa xoá: thao tác bị huỷ hoặc bỏ qua…" thay cho "bị khoá hoặc không đủ quyền" hay một mã lỗi, và không hỏi lại cho từng thư mục (trang Ổ cứng, popup xoá của trợ lý AI, gỡ cài đặt, tab Còn sót lại).
 - **Không còn tích nhầm được thư mục chung khi gỡ.** Nếu một ứng dụng khai thư mục cài đặt là thư mục chung (như AppData, Program Files trên bất kỳ ổ nào, thư mục Windows, Documents), hoặc là thư mục có ứng dụng khác cài bên trong (như thư viện game Steam), popup gỡ cài đặt hiện thư mục đó là "không dọn" và không cho tích; tab Còn sót lại cũng không liệt kê nó.
+- **Lưu biến môi trường không ghi đè thay đổi của chương trình khác.** Một bộ cài thêm mục vào Path trong lúc bạn đang sửa thì app giữ mục đó, áp phần bạn sửa lên danh sách mới rồi để bạn xem lại trước khi lưu. Hoàn tác một lần thay đổi cũ chỉ bỏ đúng lần đó, và bản đang sửa không mất khi bạn chuyển sang biến hay trang khác.
+- **Không đọc được dữ liệu thì app dừng lại và nói rõ.** Biến môi trường, trạng thái dịch vụ, Thùng rác, thư mục cần xoá hay tệp cài đặt của app không đọc được thì app báo lỗi, thay vì coi như trống rồi ghi đè hoặc báo đã xong.
+- **Hàng không còn trôi khi vừa tắt một mục.** Trang Khởi động và widget "Khởi động tốn RAM nhất" giữ nguyên chỗ của mục bạn vừa tắt, nên bấm thêm lần nữa không tắt nhầm chương trình bên dưới.
+- **Phím bấm nhầm không còn thay đổi máy.** Dùng phím mũi tên hay gõ chữ trên ô kiểu khởi động của dịch vụ chỉ mở danh sách. Popup bản mới đợi bạn ngừng gõ mới hiện, và các popup không đặt sẵn con trỏ ở nút xác nhận.
+- **Đề xuất dọn dẹp của trợ lý AI không tích sẵn mục cần cân nhắc.** Các mục như Thùng rác có lời nhắc kèm lý do để bạn tự quyết.
+- **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại.
 
 ### Bảo mật
 
 - **App chạy quyền Admin không nhận các biến môi trường có thể bị lợi dụng.** Các biến `WEBVIEW2_*`, `COR_*`, `CORECLR_*`, `DOTNET_STARTUP_HOOKS` của tài khoản bị bỏ qua và `windir` / `SystemRoot` luôn là thư mục Windows thật, để chương trình khác không dùng các biến này khiến app (nhất là khi app tự mở cùng Windows không hỏi UAC) chạy mã của nó với quyền Admin.
 - **Công cụ Windows và thư mục không còn mở qua liên kết tệp của tài khoản.** Dịch vụ (services.msc), Task Scheduler, thư mục Startup (trang Dịch vụ, Khởi động, Lối tắt ở Tổng quan) và "Mở thư mục cài đặt" ở trang Ứng dụng được mở thẳng từ thư mục Windows, nên chương trình đã sửa cách mở tệp `.msc` / thư mục của tài khoản không mượn được app để chạy với quyền Admin.
+- **Che mật khẩu và khoá kỹ hơn trước khi gửi cho trợ lý AI.** Biến môi trường và dòng lệnh được xét cả tên lẫn nội dung (địa chỉ có mật khẩu, chuỗi kết nối, các loại token thường gặp); nút "Hỏi AI" ở trang Tiến trình, Khởi động và Dịch vụ cũng che như vậy. Trợ lý chỉ thấy giá trị của những biến biết chắc là vô hại.
+- **Trợ lý AI và MCP không tự mở đường dẫn mạng.** Các công cụ đo thư mục chỉ nhận thư mục trên ổ của máy này.
+- **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
 
 ## [0.3.1] - 2026-11-27
 
