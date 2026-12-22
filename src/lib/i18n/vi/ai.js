@@ -192,7 +192,6 @@ export default {
   'ai.review.ports.confirm': 'Kết thúc chương trình',
   'ai.review.ports.confirm_n_other': 'Kết thúc chương trình ({n} cổng)',
   'ai.review.ports.summary_other': 'Đã chọn {n} cổng · {procs} tiến trình',
-  'ai.review.ports.no_response': 'không có phản hồi',
   'ai.review.ports.ok_other': 'Đã đóng {n} cổng',
   'ai.review.ports.fail_other': 'Không đóng được {n} cổng',
 

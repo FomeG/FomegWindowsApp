@@ -82,6 +82,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       user: o.user ?? 'ADMIN',
       kind: o.kind ?? 'background',
       odd_place: !!o.odd_place,
+      own: !!o.own, // của chính app này
       _cpu: o.cpu ?? 0, // CPU nền (%)
       _mem: o.mem ?? (2 + rand() * 20) * MB,
       _disk: o.disk ?? 0,
@@ -185,7 +186,8 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     add({ name: 'conhost.exe', exe: W + 'conhost.exe', desc: 'Console Window Host', publisher: MS, ppid: ps.pid, kind: 'windows', mem: 7 * MB });
     if (i === 0) for (let k = 0; k < 5; k++) add({ name: 'node.exe', exe: PF + 'nodejs\\node.exe', desc: 'Node.js JavaScript Runtime', publisher: 'Node.js', ppid: ps.pid, mem: (40 + rand() * 180) * MB, cpu: k === 0 ? 2.5 : 0.2, cmd: `"C:\\Program Files\\nodejs\\node.exe" ${k === 0 ? 'node_modules/vite/bin/vite.js' : 'node_modules/esbuild/lib/main.js --service=0.25.0 --ping'}` });
   }
-  add({ name: 'fomeg-windows-app.exe', exe: 'C:\\Users\\ADMIN\\Downloads\\quanlykhoidong\\fomeg-windows-app.exe', desc: "Vietnamese's Ultimate W App", publisher: '', ppid: explorer.pid, kind: 'app', window: "Vietnamese's Ultimate W App", mem: 22 * MB, cpu: 0.3, elevated: true });
+  const app = add({ name: 'fomeg-windows-app.exe', exe: 'C:\\Program Files\\fomeg-windows-app\\fomeg-windows-app.exe', desc: "Vietnamese's Ultimate W App", publisher: '', ppid: explorer.pid, kind: 'app', window: "Vietnamese's Ultimate W App", mem: 22 * MB, cpu: 0.3, elevated: true, own: true });
+  for (let i = 0; i < 4; i++) add({ name: 'msedgewebview2.exe', exe: wv, desc: 'Microsoft Edge WebView2', publisher: MS, ppid: app.pid, mem: (15 + rand() * 60) * MB, cmd: `"${wv}" --embedded-browser-webview=1 --webview-exe-name=${app.name}`, own: true });
   add({ name: 'notepad.exe', exe: W + 'notepad.exe', desc: 'Notepad', publisher: MS, ppid: explorer.pid, kind: 'app', window: 'ghichu.txt - Notepad', mem: 30 * MB });
   add({ name: 'Taskmgr.exe', exe: W + 'Taskmgr.exe', desc: 'Task Manager', publisher: MS, ppid: explorer.pid, kind: 'app', window: 'Task Manager', mem: 45 * MB, cpu: 0.9, elevated: true });
 
@@ -405,7 +407,7 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     return { t, reset, added, removed, rows, windows };
   }
   function staticOf(p) {
-    return { pid: p.pid, ppid: p.ppid, name: p.name, exe: p.exe, desc: p.desc, publisher: p.publisher, cmd: p.cmd, start_ms: p.start_ms, session: p.session, elevated: p.elevated, user: p.user, kind: p.kind };
+    return { pid: p.pid, ppid: p.ppid, name: p.name, exe: p.exe, desc: p.desc, publisher: p.publisher, cmd: p.cmd, start_ms: p.start_ms, session: p.session, elevated: p.elevated, user: p.user, kind: p.kind, odd_place: p.odd_place, ...(p.own ? { own: true } : {}) };
   }
 
   function tick() {
@@ -662,47 +664,53 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
       for (const t of targets) {
         const key = String(t).trim().replace(/^pid\s*/i, '');
         const pid = /^\d+$/.test(key) ? Number(key) : 0;
-        const found = [...procs.values()].filter((p) => (pid ? p.pid === pid : p.name.toLowerCase() === key.toLowerCase())).slice(0, 40);
+        const found = [...procs.values()].filter((p) => (pid ? p.pid === pid : p.name.toLowerCase() === key.toLowerCase())).sort((a, b) => b._mem - a._mem || a.pid - b.pid);
         if (!found.length) out.push({ target: t, pid, name: '', exe: '', desc: '', mem: 0, children: 0, started: 0, blocked: 'Không tìm thấy (đã thoát?)' });
         for (const p of found) {
           const n = p.name.toLowerCase();
-          const blocked = p.pid === 4 || crit.includes(n) ? 'Tiến trình hệ thống quan trọng của Windows' : n === 'svchost.exe' ? 'Chứa dịch vụ Windows – hãy dừng dịch vụ ở trang Dịch vụ' : undefined;
+          const blocked = p.own ? 'Đang vẽ cửa sổ của chính ứng dụng này' : p.pid === 4 || crit.includes(n) ? 'Tiến trình hệ thống quan trọng của Windows' : n === 'svchost.exe' ? 'Chứa dịch vụ Windows – hãy dừng dịch vụ ở trang Dịch vụ' : undefined;
           const children = [...procs.values()].filter((c) => c.ppid === p.pid && c.pid !== p.pid).length;
           out.push({ target: t, pid: p.pid, name: p.name, exe: p.exe, desc: p.desc, mem: Math.round(p._mem), children, started: p.start_ms, ...(blocked ? { blocked } : {}) });
         }
       }
       return out;
     },
-    async proc_kill({ pids, tree }) {
+    async proc_kill({ targets, tree }) {
       await sleep(80 + rand() * 200);
-      const res = [];
-      const kill = (pid) => {
+      const fail = (pid, code, error) => ({ pid, ok: false, code, error });
+      const kill = ({ pid, start_ms }) => {
         const p = procs.get(pid);
-        if (!p) return { pid, ok: false, error: 'Tiến trình không còn tồn tại.' };
+        if (!p || p.start_ms !== start_ms) return fail(pid, 'gone', 'Không tìm thấy tiến trình hoặc tiến trình đã thoát.');
+        if (p.own) return fail(pid, 'own', 'Tiến trình này đang vẽ cửa sổ của chính ứng dụng này nên được giữ lại.');
         if (pid === 4 || pid === 120 || ['csrss.exe', 'wininit.exe', 'services.exe', 'lsass.exe', 'smss.exe', 'Memory Compression'].includes(p.name)) {
-          return { pid, ok: false, error: 'Truy cập bị từ chối (mã 5).' };
+          return fail(pid, 'critical', 'Không thể kết thúc tiến trình hệ thống quan trọng của Windows.');
         }
-        if (rand() < 0.05) return { pid, ok: false, error: 'Tiến trình không thoát sau 3 giây.' };
+        if (p.name === 'svchost.exe' && /RpcSs|Dcom|Power|Schedule|gpsvc/i.test(p.cmd)) return fail(pid, 'service', 'Tiến trình này chứa dịch vụ Windows cần để chạy: Remote Procedure Call (RPC). Muốn dừng dịch vụ khác trong đó, mở trang Dịch vụ.');
+        if (rand() < 0.03) return fail(pid, 'running', 'Hết thời gian chờ, tiến trình vẫn đang chạy.');
         removeProc(pid);
         return { pid, ok: true };
       };
-      for (const pid of pids) {
-        if (tree) {
-          const order = [];
-          const walk = (q) => {
-            for (const c of procs.values()) if (c.ppid === q && c.pid !== q) walk(c.pid);
-            order.push(q);
-          };
-          walk(pid);
-          for (const q of order) res.push(kill(q));
-        } else res.push(kill(pid));
-      }
-      return res;
+      return targets.map((x) => {
+        const r = kill(x);
+        if (!tree || !r.ok) return r;
+        const left = [];
+        const walk = (q) => {
+          for (const c of [...procs.values()]) {
+            if (c.ppid !== q || c.pid === q) continue;
+            const { pid, ok, code, error } = kill(c);
+            if (!ok) left.push({ pid, code, error });
+            if (ok || code === 'gone') walk(pid);
+          }
+        };
+        walk(x.pid);
+        return left.length ? { ...r, left } : r;
+      });
     },
-    async proc_restart({ pid }) {
+    async proc_restart({ target: { pid, start_ms } }) {
       await sleep(300 + rand() * 400);
       const p = procs.get(pid);
-      if (!p) return { ok: false, error: 'Tiến trình không còn tồn tại.' };
+      if (!p || p.start_ms !== start_ms) return { ok: false, code: 'gone', error: 'Không tìm thấy tiến trình hoặc tiến trình đã thoát.' };
+      if (p.own) return { ok: false, code: 'own', error: 'Tiến trình này đang vẽ cửa sổ của chính ứng dụng này nên được giữ lại.' };
       if (!p.exe || !p.cmd) return { ok: false, error: 'Không đọc được dòng lệnh (truy cập bị từ chối).' };
       if (p.kind === 'windows' && p.session === 0) return { ok: false, error: 'Không khởi động lại tiến trình hệ thống.' };
       const title = windowsMap.get(pid);
@@ -713,10 +721,10 @@ export function createV2Mock(emit, { diskReply, portsReply, cleanupReply } = {})
     },
     async proc_open_location({ path }) { await sleep(50); console.info('[mock] proc_open_location', path); return null; },
     async proc_properties({ path }) { await sleep(50); console.info('[mock] proc_properties', path); return null; },
-    async proc_set_priority({ pid, level }) {
+    async proc_set_priority({ target: { pid, start_ms }, level }) {
       await sleep(60);
       const p = procs.get(pid);
-      if (!p) return { ok: false, error: 'Tiến trình không còn tồn tại.' };
+      if (!p || p.start_ms !== start_ms) return { ok: false, error: 'Tiến trình không còn tồn tại.' };
       if (p.session === 0 && p.user === 'SYSTEM' && rand() < 0.7) return { ok: false, error: 'Truy cập bị từ chối (mã 5).' };
       console.info('[mock] priority', pid, level);
       return { ok: true };

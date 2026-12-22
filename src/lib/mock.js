@@ -246,6 +246,7 @@ const MOCK_PORTS = [
   ['udp', 123, ['0.0.0.0'], 2600, 'svchost.exe', 0, 0, 5],
 ];
 const reachOf = (addrs) => (addrs.some((a) => a === '0.0.0.0' || a === '::') ? 'all' : addrs.every((a) => a === '127.0.0.1' || a === '::1') ? 'local' : 'network');
+const PORT_START = Date.now() - 3 * 36e5; // chương trình giữ cổng mở từ 3 giờ trước
 let killedPorts = new Set();
 
 function buildServices() {
@@ -674,7 +675,7 @@ export function createMockBackend() {
     async ports_list({ udp }) {
       await sleep(jitter(30));
       const uses = MOCK_PORTS.filter((p) => (udp || p[0] === 'tcp') && !killedPorts.has(p[3])).map(([proto, port, addrs, pid, name, conns, cpu, mb]) => ({
-        proto, port, addrs, pid, conns, reach: reachOf(addrs), name, exe: `C:\\mock\\${name}`,
+        proto, port, addrs, pid, conns, reach: reachOf(addrs), name, exe: `C:\\mock\\${name}`, start_ms: PORT_START,
         block: pid === 4 ? 'system' : /^svchost/i.test(name) ? 'svchost' : /^(lsass|wininit|services|csrss)/i.test(name) ? 'critical' : name ? '' : 'unknown',
         cpu: Math.max(0, cpu + (cpu ? (rand() - 0.5) * cpu : 0)), mem: Math.round(mb * 1048576 * (0.97 + rand() * 0.06)),
       }));
@@ -1062,7 +1063,7 @@ export function createMockBackend() {
     const res = await v2Kill(args);
     return res.map((r) => {
       if (!portPids.has(r.pid)) return r;
-      if (r.pid === 4 || r.pid === 812 || r.pid === 700) return { pid: r.pid, ok: false, error: 'Truy cập bị từ chối (mã 5).' };
+      if (r.pid === 4 || r.pid === 812 || r.pid === 700) return { pid: r.pid, ok: false, code: 'critical', error: 'Không thể kết thúc tiến trình hệ thống quan trọng của Windows.' };
       killedPorts.add(r.pid);
       return { pid: r.pid, ok: true };
     });

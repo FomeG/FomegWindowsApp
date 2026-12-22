@@ -94,7 +94,7 @@ export default {
   'settings.pages.preset_all_tip': 'Thêm RunOnce / Policy, Scheduled Task, Dịch vụ và App Store (MSIX)',
   'settings.pages.procs': 'Tiến trình',
   'settings.pages.ask_kill': 'Hỏi lại trước khi kết thúc tiến trình',
-  'settings.pages.ask_kill_desc': 'Tắt khi bạn đã chọn “Không hỏi lại” trong popup; bật lại ở đây. Tiến trình hệ thống quan trọng luôn bị chặn.',
+  'settings.pages.ask_kill_desc': 'Tắt khi bạn đã chọn “Không hỏi lại” trong popup; bật lại ở đây. Kết thúc nhiều hàng, cả cây hoặc tiến trình của Windows thì luôn hỏi; tiến trình hệ thống quan trọng luôn bị chặn.',
   'settings.pages.apps': 'Ứng dụng',
   'settings.pages.stale': 'Ngưỡng “Lâu không dùng”',
   'settings.pages.stale_desc': 'Ứng dụng không mở quá số ngày này hiện ở tab Lâu không dùng (dựa trên dấu vết Windows ghi lại).',

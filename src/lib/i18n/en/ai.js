@@ -213,7 +213,6 @@ export default {
   'ai.review.ports.confirm_n_other': 'End programs ({n} ports)',
   'ai.review.ports.summary_one': '{n} port selected · {procs} processes',
   'ai.review.ports.summary_other': '{n} ports selected · {procs} processes',
-  'ai.review.ports.no_response': 'no response',
   'ai.review.ports.ok_one': 'Closed {n} port',
   'ai.review.ports.ok_other': 'Closed {n} ports',
   'ai.review.ports.fail_one': 'Could not close {n} port',

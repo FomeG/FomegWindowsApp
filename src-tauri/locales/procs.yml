@@ -10,8 +10,8 @@ procs.err.ppl:
   vi: 'Tiến trình được Windows bảo vệ (PPL), không thể kết thúc từ ứng dụng thường.'
   en: 'The process is protected by Windows (PPL) and cannot be ended from a normal app.'
 procs.err.service:
-  vi: 'Đây là tiến trình hệ thống/dịch vụ – hãy khởi động lại dịch vụ ở tab Dịch vụ.'
-  en: 'This is a system/service process. Restart the service on the Services tab.'
+  vi: 'Đây là tiến trình hệ thống hoặc dịch vụ. Hãy khởi động lại dịch vụ ở trang Dịch vụ.'
+  en: 'This is a system or service process. Restart the service on the Services page.'
 procs.err.still_running:
   vi: 'Hết thời gian chờ, tiến trình vẫn đang chạy.'
   en: 'Timed out; the process is still running.'
@@ -27,9 +27,18 @@ procs.err.sys_code:
 procs.err.self:
   vi: 'Không thể kết thúc chính tiến trình của ứng dụng.'
   en: 'Cannot end this app''s own process.'
-procs.err.taskkill_denied:
-  vi: "\u2063Không đủ quyền kết thúc tiến trình hoặc Windows từ chối yêu cầu (taskkill: %{code})."
-  en: "\u2063Not allowed to end the process, or Windows refused the request (taskkill: %{code})."
+procs.err.own_window:
+  vi: 'Tiến trình này đang vẽ cửa sổ của chính ứng dụng này nên được giữ lại.'
+  en: 'This process draws the window of this very app, so it was left running.'
+procs.err.hosts:
+  vi: 'Tiến trình này chứa dịch vụ Windows cần để chạy: %{names}. Muốn dừng dịch vụ khác trong đó, mở trang Dịch vụ.'
+  en: 'This process hosts services Windows needs to run: %{names}. To stop another service in it, use the Services page.'
+procs.err.hosts_more:
+  vi: 'Tiến trình này chứa dịch vụ Windows cần để chạy: %{names} và %{n} dịch vụ khác. Muốn dừng dịch vụ khác trong đó, mở trang Dịch vụ.'
+  en: 'This process hosts services Windows needs to run: %{names} and %{n} more. To stop another service in it, use the Services page.'
+procs.err.hosts_unknown:
+  vi: 'Không đọc được tiến trình này đang chứa dịch vụ Windows nào nên không kết thúc.'
+  en: 'Could not read which Windows services this process hosts, so it was not ended.'
 procs.err.read_tree:
   vi: 'Không đọc được cây tiến trình (NTSTATUS 0x%{status}).'
   en: 'Could not read the process tree (NTSTATUS 0x%{status}).'
@@ -84,15 +93,6 @@ procs.act.read_name:
 procs.act.kill:
   vi: 'Không kết thúc được tiến trình'
   en: 'Could not end the process'
-procs.act.run_taskkill:
-  vi: 'Không chạy được taskkill'
-  en: 'Could not run taskkill'
-procs.act.read_taskkill:
-  vi: 'Không đọc được kết quả taskkill'
-  en: 'Could not read the taskkill result'
-procs.act.read_root_created:
-  vi: 'Không đọc được thời điểm tạo tiến trình gốc'
-  en: 'Could not read the root process creation time'
 procs.act.open_explorer:
   vi: 'Không mở được tiến trình Explorer'
   en: 'Could not open the Explorer process'

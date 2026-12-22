@@ -53,6 +53,8 @@ const SYSTEM_PROCESS_INFORMATION: u32 = 5;
 const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
 const DWMWA_CLOAKED: u32 = 14;
 const FILETIME_UNIX_EPOCH: i64 = 116_444_736_000_000_000;
+/// Tiến trình WebView2 (vẽ cửa sổ của app này và của nhiều app khác).
+pub(crate) const WEBVIEW_EXE: &str = "msedgewebview2.exe";
 const MAX_PATH_CHARS: usize = 32_768;
 const WINDOW_INTERVAL: u8 = 3;
 const MAX_CACHED_USERS: usize = 1_024;
@@ -73,6 +75,14 @@ pub struct ProcStatic {
     pub elevated: bool,
     pub user: String,
     pub kind: String,
+    /// của chính app này (exe hoặc WebView2 đang vẽ cửa sổ của nó): không cho kết thúc
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
+}
+
+/// Lúc bắt đầu theo Unix ms từ FILETIME gốc; giao diện gửi lại số này để chỉ đúng tiến trình.
+pub(crate) fn start_ms(created: i64) -> i64 {
+    created.saturating_sub(FILETIME_UNIX_EPOCH).max(0) / 10_000
 }
 
 #[derive(Clone, Copy)]
@@ -424,11 +434,12 @@ impl Details {
             desc: String::new(),
             publisher: String::new(),
             cmd: String::new(),
-            start_ms: raw.created.saturating_sub(FILETIME_UNIX_EPOCH).max(0) / 10_000,
+            start_ms: start_ms(raw.created),
             session: raw.session,
             elevated: false,
             user: String::new(),
             kind: String::new(),
+            own: false,
         };
         if let Some(process) = Handle::process(data.pid, raw.created) {
             data.exe = self.exe(&process);
@@ -804,7 +815,9 @@ impl ProcSampler {
         let added = added
             .into_iter()
             .filter_map(|pid| {
+                let own = self.is_own(pid);
                 let proc = self.live.get_mut(&pid)?;
+                proc.data.own = own;
                 if !window_membership_changed {
                     proc.update_kind(&self.windows.titles, &self.window_exes);
                 }
@@ -827,9 +840,23 @@ impl ProcSampler {
         self.live.get(&pid).map(|p| &p.data)
     }
 
-    /// FILETIME gốc để đối chiếu với GetProcessTimes khi thao tác theo PID.
-    pub(crate) fn creation_time(&self, pid: u32) -> Option<u64> {
-        self.live.get(&pid).map(|p| p.created as u64)
+    /// App này hoặc một tiến trình WebView2 do nó mở (lần ngược theo cha; cùng luật với `proc_actions::own_pids`).
+    fn is_own(&self, pid: u32) -> bool {
+        let me = std::process::id();
+        let mut cur = pid;
+        for _ in 0..8 {
+            if cur == me {
+                return true;
+            }
+            let Some(proc) = self.live.get(&cur).filter(|p| p.data.name.eq_ignore_ascii_case(WEBVIEW_EXE)) else {
+                return false;
+            };
+            if self.live.get(&proc.data.ppid).is_none_or(|parent| parent.created > proc.created) {
+                return false;
+            }
+            cur = proc.data.ppid;
+        }
+        false
     }
 
     pub fn exe_of(&self, pid: u32) -> Option<&str> {

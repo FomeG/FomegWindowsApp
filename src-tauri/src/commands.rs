@@ -8,6 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::core::{actions, ai, apps, autostart, cleanup, elevate, gpu, icons, jobs, metrics, proc_actions, registry, scan, ui_prefs, util, Item, ScanResult};
+use crate::core::proc_actions::ProcRef;
 use crate::state::{AppState, MetricsHistory};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -587,8 +588,14 @@ pub fn set_watch(state: St<'_>, procs: bool) {
 pub struct KillRes {
     pid: u32,
     ok: bool,
+    /// Vì sao không được (proc_actions::Fail): gone | own | critical | service | running | "" (lỗi khác)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// Kết thúc cả cây: các tiến trình con còn chạy.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left: Vec<proc_actions::Left>,
 }
 
 #[derive(Serialize)]
@@ -609,8 +616,11 @@ pub struct ProcLookup {
     blocked: Option<String>,
 }
 
+/// Số đích tối đa của một lần `proc_lookup`.
+const MAX_LOOKUP: usize = 50;
+
 /// Kiểm tra lại các tiến trình trợ lý đề xuất kết thúc (khối `ket_thuc`): đích là PID hoặc tên exe (mọi tiến trình
-/// cùng tên). Một lần lấy mẫu riêng (~vài chục ms), không đụng vòng monitor. Chỉ đọc.
+/// cùng tên, nhiều RAM trước). Một lần lấy mẫu riêng (~vài chục ms), không đụng vòng monitor. Chỉ đọc.
 #[tauri::command]
 pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String> {
     blocking(move || {
@@ -621,20 +631,32 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
         for p in &all {
             *kids.entry(p.ppid).or_default() += 1;
         }
-        let me = std::process::id();
+        let missing = |target: &str, pid: u32, why: String| ProcLookup {
+            target: target.to_string(),
+            pid,
+            name: String::new(),
+            exe: String::new(),
+            desc: String::new(),
+            mem: 0,
+            children: 0,
+            started: 0,
+            blocked: Some(why),
+        };
+        let mem = |pid: u32| rows.get(&pid).copied().unwrap_or(0);
         let mut out = Vec::new();
-        for t in targets.iter().take(50) {
+        for t in targets.iter().take(MAX_LOOKUP) {
             let key = t.trim().trim_start_matches("PID").trim();
-            let found: Vec<_> = match key.parse::<u32>() {
+            let mut found: Vec<_> = match key.parse::<u32>() {
                 Ok(pid) => all.iter().filter(|p| p.pid == pid).collect(),
                 Err(_) => all.iter().filter(|p| p.name.eq_ignore_ascii_case(key)).collect(),
             };
             if found.is_empty() {
-                out.push(ProcLookup { target: t.clone(), pid: key.parse().unwrap_or(0), name: String::new(), exe: String::new(), desc: String::new(), mem: 0, children: 0, started: 0, blocked: Some(tr!("procs.lookup.not_found")) });
+                out.push(missing(t, key.parse().unwrap_or(0), tr!("procs.lookup.not_found")));
             }
-            for p in found.into_iter().take(40) {
-                let blocked = if p.pid == me {
-                    Some(tr!("procs.lookup.self"))
+            found.sort_unstable_by_key(|p| (std::cmp::Reverse(mem(p.pid)), p.pid));
+            for p in found {
+                let blocked = if p.own {
+                    Some(if p.pid == std::process::id() { tr!("procs.lookup.self") } else { tr!("procs.lookup.own_window") })
                 } else {
                     match crate::core::trust::end_block(p.pid, &p.name, &p.exe) {
                         "system" | "critical" => Some(tr!("procs.lookup.critical")),
@@ -648,41 +670,40 @@ pub async fn proc_lookup(targets: Vec<String>) -> Result<Vec<ProcLookup>, String
                     name: p.name.clone(),
                     exe: p.exe.clone(),
                     desc: p.desc.clone(),
-                    mem: rows.get(&p.pid).copied().unwrap_or(0),
+                    mem: mem(p.pid),
                     children: kids.get(&p.pid).copied().unwrap_or(0),
                     started: p.start_ms,
                     blocked,
                 });
             }
         }
+        for t in targets.iter().skip(MAX_LOOKUP) {
+            out.push(missing(t, 0, tr!("procs.lookup.too_many", n = MAX_LOOKUP)));
+        }
         out
     })
     .await
 }
 
+/// Kết thúc các tiến trình được chọn; `start_ms` của từng cái lấy từ chính hàng người dùng nhìn thấy.
 #[tauri::command]
-pub async fn proc_kill(state: St<'_>, pids: Vec<u32>, tree: bool) -> Result<Vec<KillRes>, String> {
+pub async fn proc_kill(state: St<'_>, targets: Vec<ProcRef>, tree: bool) -> Result<Vec<KillRes>, String> {
     let st = state.inner().clone();
-    let targets: Vec<_> = {
-        let times = st.proc_creation_times.lock().map_err(|_| tr!("errors.lock"))?;
-        pids.into_iter().map(|pid| (pid, times.get(&pid).copied())).collect()
-    };
-    let r = blocking(move || {
-        let r: Vec<KillRes> = targets
+    blocking(move || {
+        let r: Vec<KillRes> = proc_actions::kill_all(&targets, tree)
             .into_iter()
-            .map(|(pid, expected_time)| match proc_actions::kill(pid, tree, expected_time) {
+            .map(|proc_actions::Ended { pid, result, left }| match result {
                 Ok(()) => {
                     util::log_line(&format!("[Tiến trình] Kết thúc PID {pid}{}", if tree { " (cả cây)" } else { "" }));
-                    KillRes { pid, ok: true, error: None }
+                    KillRes { pid, ok: true, code: None, error: None, left }
                 }
-                Err(e) => KillRes { pid, ok: false, error: Some(e) },
+                Err(e) => KillRes { pid, ok: false, code: Some(e.code), error: Some(e.text), left },
             })
             .collect();
         st.wake();
         r
     })
-    .await?;
-    Ok(r)
+    .await
 }
 
 #[derive(Serialize)]
@@ -690,21 +711,23 @@ pub struct RestartRes {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
+    /// như `KillRes::code`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
 #[tauri::command]
-pub async fn proc_restart(state: St<'_>, pid: u32) -> Result<RestartRes, String> {
+pub async fn proc_restart(state: St<'_>, target: ProcRef) -> Result<RestartRes, String> {
     let st = state.inner().clone();
-    let expected_time = st.proc_creation_times.lock().map_err(|_| tr!("errors.lock"))?.get(&pid).copied();
     blocking(move || {
-        let r = match proc_actions::restart(pid, expected_time) {
+        let r = match proc_actions::restart(target) {
             Ok(n) => {
-                util::log_line(&format!("[Tiến trình] Khởi động lại PID {pid} -> {n}"));
-                RestartRes { ok: true, pid: Some(n), error: None }
+                util::log_line(&format!("[Tiến trình] Khởi động lại PID {} -> {n}", target.pid));
+                RestartRes { ok: true, pid: Some(n), code: None, error: None }
             }
-            Err(e) => RestartRes { ok: false, pid: None, error: Some(e) },
+            Err(e) => RestartRes { ok: false, pid: None, code: Some(e.code), error: Some(e.text) },
         };
         st.wake();
         r
@@ -730,10 +753,10 @@ pub struct OkRes {
 }
 
 #[tauri::command]
-pub async fn proc_set_priority(pid: u32, level: String) -> Result<OkRes, String> {
-    blocking(move || match proc_actions::set_priority(pid, &level) {
+pub async fn proc_set_priority(target: ProcRef, level: String) -> Result<OkRes, String> {
+    blocking(move || match proc_actions::set_priority(target, &level) {
         Ok(()) => OkRes { ok: true, error: None },
-        Err(e) => OkRes { ok: false, error: Some(e) },
+        Err(e) => OkRes { ok: false, error: Some(e.text) },
     })
     .await
 }
@@ -1413,7 +1436,8 @@ fn fill_port_procs(st: &AppState, uses: &mut [crate::core::ports::PortUse]) -> b
                 Some(p) => {
                     u.name.clone_from(&p.name);
                     u.exe.clone_from(&p.exe);
-                    u.block = crate::core::trust::end_block(u.pid, &u.name, &u.exe);
+                    u.start_ms = p.start_ms;
+                    u.block = if p.own { "own" } else { crate::core::trust::end_block(u.pid, &u.name, &u.exe) };
                     u.cpu = p.cpu;
                     u.mem = p.mem;
                 }

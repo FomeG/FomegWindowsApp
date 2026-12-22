@@ -10,6 +10,7 @@ globalThis.window = {
   __TAURI_INTERNALS__: { transformCallback: () => 0, invoke: async (cmd, args) => (answers.has(cmd) ? answers.get(cmd)(args) : null) },
 };
 const { REVIEW_KINDS } = await import('../../src/lib/reviewKinds.js');
+const { freePorts } = await import('../../src/lib/procEnd.js');
 
 test('kết thúc tiến trình: PID chỉ đúng khi còn là tiến trình trợ lý đã xem', async () => {
   const at = 1_000_000;
@@ -33,12 +34,55 @@ test('kết thúc tiến trình: PID chỉ đúng khi còn là tiến trình tr�
 
 test('đóng cổng: chương trình mở sau khi trợ lý viết thì không tích sẵn', async () => {
   const at = 1_000_000;
-  mockCall('ports_list', () => ({ uses: [{ port: 3000, proto: 'tcp', pid: 7, name: 'node.exe', reach: 'local', block: '' }] }));
-  const row = async (started) => {
-    mockCall('proc_lookup', () => [{ target: '7', pid: 7, name: 'node.exe', started }]);
+  const row = async (start_ms) => {
+    mockCall('ports_list', () => ({ uses: [{ port: 3000, proto: 'tcp', pid: 7, name: 'node.exe', start_ms, reach: 'local', block: '' }] }));
     const [r] = await REVIEW_KINDS.dong_cong.load([{ key: '3000', label: '', port: 3000, reason: '' }], { at });
     return [r.checked, r.warn, !!r.blocked];
   };
   assert.deepEqual(await row(at - 1), [true, false, false]);
   assert.deepEqual(await row(at + 60_000), [false, true, false]);
+});
+
+test('kết thúc: gửi đúng các tiến trình đã hiện trong popup, cái đã thoát theo cha không phải lỗi', async () => {
+  const proc = (pid, blocked) => ({ target: 'chrome.exe', pid, name: 'chrome.exe', exe: '', desc: '', mem: pid, children: 0, started: pid * 10, ...(blocked ? { blocked } : {}) });
+  mockCall('proc_lookup', () => [proc(1), proc(2), proc(3, 'của app này')]);
+  const item = { key: 'chrome.exe', label: 'chrome.exe', target: 'chrome.exe', name: 'chrome.exe', reason: '' };
+  const rows = await REVIEW_KINDS.ket_thuc.load([item], { at: 1_000_000 });
+  let sent;
+  const run = async (res) => {
+    mockCall('proc_kill', (args) => ((sent = args), res));
+    return (await REVIEW_KINDS.ket_thuc.run(rows, { tree: true })).get('chrome.exe');
+  };
+  assert.deepEqual(await run([{ pid: 1, ok: true }, { pid: 2, ok: false, code: 'gone', error: 'x' }]), { ok: true });
+  assert.deepEqual(sent, { targets: [{ pid: 1, start_ms: 10 }, { pid: 2, start_ms: 20 }], tree: true });
+  assert.equal((await run([{ pid: 1, ok: true }, { pid: 2, ok: false, code: 'running', error: 'còn chạy' }])).ok, false);
+  assert.equal((await run([{ pid: 1, ok: true }])).ok, false); // thiếu kết quả của một tiến trình
+  assert.deepEqual(await run([{ pid: 1, ok: true, left: [{ pid: 9, code: 'own', error: '' }] }, { pid: 2, ok: true }]), { ok: true });
+});
+
+test('đề xuất bị cắt bớt vẫn hiện lý do của backend', async () => {
+  mockCall('proc_lookup', () => [{ target: 'a.exe', pid: 0, name: '', exe: '', desc: '', mem: 0, children: 0, started: 0, blocked: 'Quá nhiều mục' }]);
+  const [r] = await REVIEW_KINDS.ket_thuc.load([{ key: 'a.exe', label: 'a.exe', target: 'a.exe', name: 'a.exe', reason: '' }], { at: 1 });
+  assert.equal(r.blocked, 'Quá nhiều mục');
+});
+
+test('giải phóng cổng: thành công là cổng đã trống', async () => {
+  const use = (port, pid, more = {}) => ({ port, proto: 'tcp', pid, name: 'node.exe', start_ms: pid * 10, reach: 'local', block: '', ...more });
+  const list = [use(3000, 7), use(5173, 7), use(8080, 8)];
+  let reads, killed;
+  const run = async (reading, res) => {
+    reads = 0; killed = null;
+    mockCall('ports_list', () => ({ uses: reading[Math.min(reads++, reading.length - 1)] }));
+    mockCall('proc_kill', ({ targets }) => ((killed = targets), res));
+    return [...(await freePorts(list))].map(([port, why]) => [port, !why]);
+  };
+  // một chương trình giữ hai cổng: kết thúc một lần
+  assert.deepEqual(await run([list, []], [{ pid: 7, ok: true }, { pid: 8, ok: false, code: 'gone' }]), [[3000, true], [5173, true], [8080, true]]);
+  assert.deepEqual(killed, [{ pid: 7, start_ms: 70 }, { pid: 8, start_ms: 80 }]);
+  // chương trình đã tự thôi giữ cổng: không kết thúc gì
+  assert.deepEqual(await run([[]], []), [[3000, true], [5173, true], [8080, true]]);
+  assert.equal(killed, null);
+  // không kết thúc được, và cổng bị giữ lại bởi bản vừa mở lại
+  assert.deepEqual(await run([list, [use(3000, 9), use(8080, 8)]], [{ pid: 7, ok: true }, { pid: 8, ok: false, code: '', error: 'từ chối' }]),
+    [[3000, false], [5173, true], [8080, false]]);
 });

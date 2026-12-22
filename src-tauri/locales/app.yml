@@ -99,6 +99,12 @@ procs.lookup.critical:
 procs.lookup.self:
   vi: 'Đây là chính ứng dụng này'
   en: 'This is this app itself'
+procs.lookup.own_window:
+  vi: 'Đang vẽ cửa sổ của chính ứng dụng này'
+  en: 'Draws the window of this very app'
+procs.lookup.too_many:
+  vi: 'Quá nhiều mục: mỗi lần chỉ xem được %{n} mục đầu. Hãy bảo trợ lý chia nhỏ đề xuất.'
+  en: 'Too many entries: only the first %{n} can be reviewed at once. Ask the assistant to split the proposal.'
 procs.lookup.svchost:
   vi: 'Chứa dịch vụ Windows – hãy dừng dịch vụ ở trang Dịch vụ'
   en: 'Hosts Windows services – stop the service on the Services page'

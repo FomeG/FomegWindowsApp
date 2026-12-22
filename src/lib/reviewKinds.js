@@ -27,6 +27,7 @@ import { ai } from './ai.svelte.js';
 import { toasts } from './toasts.svelte.js';
 import { fmtBytes, fmtInt, errText, KIND_LABELS, START_LABELS, STATE_LABELS, CRITICAL, ADMIN_MARK } from './format.js';
 import { endBlocked, relayHint, REACH, PORTS_CHANGED } from './ports.js';
+import { freePorts, killOutcome, procRef, readPorts } from './procEnd.js';
 import { cleanup } from './cleanup.svelte.js';
 import { store } from './store.svelte.js';
 import { procs } from './procs.svelte.js';
@@ -109,9 +110,8 @@ const ports = {
   get hint() { return t('ai.review.ports.hint'); },
   get doneText() { return t('ai.review.ports.done'); },
   async load(items, review) {
-    const r = await api.portsList(true);
     const by = new Map();
-    for (const u of r?.uses || []) {
+    for (const u of await readPorts()) {
       if (!by.has(u.port)) by.set(u.port, []);
       by.get(u.port).push(u);
     }
@@ -119,12 +119,10 @@ const ports = {
       const all = by.get(x.port) || [];
       return all.some((u) => u.proto === 'tcp') ? all.filter((u) => u.proto === 'tcp') : all;
     };
-    // cổng có thể đã sang chương trình khác từ lúc trợ lý viết: chương trình mở sau đó thì không tích sẵn
-    const pids = [...new Set(items.flatMap((x) => usesOf(x).map((u) => u.pid)))];
-    const started = new Map(((pids.length && (await api.procLookup(pids.map(String)).catch(() => []))) || []).map((p) => [p.pid, p.started]));
     return items.map((x) => {
       const uses = usesOf(x);
-      const later = uses.some((u) => !ranThen(started.get(u.pid), review?.at));
+      // cổng có thể đã sang chương trình khác từ lúc trợ lý viết: chương trình mở sau đó thì không tích sẵn
+      const later = uses.some((u) => !ranThen(u.start_ms, review?.at));
       const blocked = !uses.length ? t('ai.review.ports.empty') : uses.map(endBlocked).find(Boolean) || '';
       const reach = uses.find((u) => u.reach === 'all')?.reach || uses[0]?.reach;
       const relay = uses.map((u) => relayHint(u.name)).find(Boolean);
@@ -137,8 +135,9 @@ const ports = {
         icon: 'network',
         blocked,
         checked: !blocked && !later,
+        port: x.port,
         pids: [...new Set(uses.map((u) => u.pid))],
-        owners: new Map(uses.map((u) => [u.pid, (u.name || '').toLowerCase()])),
+        uses,
         side: reach ? REACH[reach][0] : '',
       };
     });
@@ -146,20 +145,8 @@ const ports = {
   confirmLabel: (o, n) => (n ? t('ai.review.ports.confirm_n', cnt(n)) : t('ai.review.ports.confirm')),
   summary: (chosen) => t('ai.review.ports.summary', cnt(chosen.length, { procs: fmtInt(new Set(chosen.flatMap((r) => r.pids)).size) })),
   async run(chosen) {
-    const fresh = (await api.portsList(true))?.uses || [];
-    const matching = new Map(chosen.map((r) => [r.key, new Set(r.pids.filter((pid) =>
-      fresh.some((u) => u.port === Number(r.key) && u.pid === pid && u.name && u.name.toLowerCase() === r.owners.get(pid))
-    ))]));
-    const pids = [...new Set(chosen.flatMap((r) => [...matching.get(r.key)]))];
-    const res = pids.length ? (await api.procKill(pids, false)) || [] : [];
-    const byPid = new Map(res.map((x) => [x.pid, x]));
-    const out = new Map();
-    for (const r of chosen) {
-      const bad = r.pids.find((pid) => !matching.get(r.key).has(pid) || !byPid.get(pid)?.ok);
-      const error = matching.get(r.key).has(bad) ? byPid.get(bad)?.error || t('ai.review.ports.no_response') : t('ai.review.kill.not_found');
-      out.set(r.key, bad == null ? { ok: true } : { ok: false, error: `PID ${bad}: ${error}` });
-    }
-    return out;
+    const why = await freePorts(chosen.flatMap((r) => r.uses));
+    return new Map(chosen.map((r) => [r.key, why.get(r.port) ? { ok: false, error: why.get(r.port) } : { ok: true }]));
   },
   after(ok, fail) {
     window.dispatchEvent(new Event(PORTS_CHANGED)); // trang Cổng (nếu đang mở) đọc lại ngay
@@ -456,7 +443,7 @@ const kill = {
       const key = (p.name || p.target).toLowerCase();
       let g = groups.get(key);
       if (!g) {
-        g = { key, name: p.name || x?.label || p.target, exe: p.exe, desc: p.desc, reasons: [], procs: [] };
+        g = { key, name: p.name || x?.label || p.target, exe: p.exe, desc: p.desc, why: p.blocked, reasons: [], procs: [] };
         groups.set(key, g);
       }
       g.exe ||= p.exe;
@@ -469,7 +456,7 @@ const kill = {
     return [...[...groups.values()].map((g) => {
       const live = g.procs.filter((p) => !p.blocked);
       const mem = live.reduce((a, p) => a + (p.mem || 0), 0);
-      const blocked = !g.procs.length ? t('ai.review.kill.not_found') : !live.length ? g.procs[0].blocked : '';
+      const blocked = !g.procs.length ? g.why || t('ai.review.kill.not_found') : !live.length ? g.procs[0].blocked : '';
       const skipped = g.procs.length - live.length;
       return {
         key: g.key,
@@ -480,8 +467,7 @@ const kill = {
         blocked,
         checked: !blocked,
         pids: live.map((p) => p.pid),
-        started: new Map(live.map((p) => [p.pid, p.started])),
-        lookupTargets: [...new Set(live.map((p) => p.target))],
+        refs: live.map(procRef),
         mem,
         side: !g.procs.length
           ? ''
@@ -508,20 +494,11 @@ const kill = {
       mem: fmtBytes(chosen.reduce((a, r) => a + r.mem, 0)),
     })),
   async run(chosen, o) {
-    const fresh = (await api.procLookup([...new Set(chosen.flatMap((r) => r.lookupTargets))])) || [];
-    const now = new Map(fresh.filter((p) => p.name && !p.blocked).map((p) => [p.pid, p]));
-    const same = (r, pid) => now.get(pid)?.name.toLowerCase() === r.label.toLowerCase() && now.get(pid).started === r.started.get(pid);
-    const pids = [...new Set(chosen.flatMap((r) => r.pids.filter((pid) => same(r, pid))))];
-    const res = pids.length ? (await api.procKill(pids, !!o.tree)) || [] : [];
-    const by = new Map(res.map((x) => [x.pid, x]));
+    // đúng các tiến trình đã hiện trong popup: cái mở sau đó không bị kết thúc, cái đã thoát thì coi như xong
+    const by = new Map(((await api.procKill(chosen.flatMap((r) => r.refs), !!o.tree)) || []).map((x) => [x.pid, x]));
     return new Map(chosen.map((r) => {
-      // tiến trình con có thể đã thoát cùng tiến trình cha -> "không tìm thấy" không tính là lỗi
-      // (so với lỗi của backend, tiếng Việt hoặc tiếng Anh)
-      const gone = r.pids.filter((pid) => !same(r, pid)).length;
-      const bad = r.pids.map((pid) => by.get(pid)).filter((x) => x && !x.ok && !/không tìm thấy|đã thoát|không còn|not found|exited|no longer/i.test(x.error || '')); // i18n-ignore: đọc chữ của model / backend
-      const failed = gone + bad.length;
-      const error = gone ? t('ai.review.kill.not_found') : bad[0]?.error;
-      return [r.key, failed ? { ok: false, error: t('ai.review.kill.partial', cnt(r.pids.length, { bad: fmtInt(failed), error })) } : { ok: true }];
+      const { errors } = killOutcome(r.pids.map((pid) => by.get(pid) ?? { pid, error: t('procs.err.no_reply') }));
+      return [r.key, errors.length ? { ok: false, error: t('ai.review.kill.partial', cnt(r.pids.length, { bad: fmtInt(errors.length), error: errors[0] })) } : { ok: true }];
     }));
   },
   after(ok, fail) {

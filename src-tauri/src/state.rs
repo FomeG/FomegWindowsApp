@@ -338,8 +338,6 @@ pub struct AppState {
     pub reset_ram: AtomicBool,
     /// Gửi lại toàn bộ danh sách tiến trình ở lần đo tới.
     pub reset_procs: AtomicBool,
-    /// Thời điểm tạo (FILETIME) của từng PID trong mẫu gần nhất.
-    pub proc_creation_times: Mutex<HashMap<u32, u64>>,
     pub watch_procs: AtomicBool,
     /// cửa sổ đang mở trên màn hình (không ở khay, không thu nhỏ); chỉ tray.rs ghi
     pub visible: AtomicBool,
@@ -376,6 +374,8 @@ pub const PORT_WATCH_MS: u128 = 6000;
 pub struct PortProc {
     pub name: String,
     pub exe: String,
+    pub start_ms: i64,
+    pub own: bool,
     pub cpu: f32,
     pub mem: u64,
 }
@@ -386,7 +386,6 @@ impl AppState {
             tracked: Mutex::new(Vec::new()),
             reset_ram: AtomicBool::new(true),
             reset_procs: AtomicBool::new(true),
-            proc_creation_times: Mutex::new(HashMap::new()),
             watch_procs: AtomicBool::new(false),
             visible: AtomicBool::new(true),
             page_visible: AtomicBool::new(true),

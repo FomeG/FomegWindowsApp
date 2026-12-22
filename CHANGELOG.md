@@ -32,6 +32,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Minimized or in the tray, the app almost stops.** The interface stops all periodic work and gives memory back to Windows; only the samples for the performance history go on, at the rate chosen in Settings.
 - **The app remembers the window's size and position.** Open it again and the window is where you left it, maximized too; if a second monitor is gone, the window moves to one that is there. The window can now be as small as 960 × 520.
 - **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
+- **"Don't ask again" when ending a process has limits.** It now skips the question only for one ordinary row; ending several rows, a whole tree or a Windows process on the Processes page always asks, and for `svchost` the question names the services running inside.
 
 ### Fixed
 
@@ -57,6 +58,12 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The AI assistant shows Windows paths correctly.** `C:\Users\An\.gradle` or `D:\Game\_CommonRedist` lost the `\` before a dot or an underscore.
 - **"Ask AI" buttons keep the question you are typing.** The chat also scrolls to the question just asked, and returns to where you were reading after you open Settings.
 - **No more "{input} → {output} tokens" text under replies.** It appeared when a custom AI server sent no token counts.
+- **Ending the WebView2 group no longer blanks the app's own window.** The Processes page, the Ports page and AI assistant suggestions keep the processes that draw this app's window; other WebView2 processes can still be ended.
+- **A `svchost` that hosts services Windows needs can no longer be ended.** Pressing Delete on that group could make Windows restart by itself. The message names the services and points to the Services page.
+- **Ending a whole group or tree is faster and reported correctly.** The app ends every process in one pass instead of waiting for each, including child processes started meanwhile; processes that exit together with the main one no longer count as errors.
+- **A paused process list no longer ends the wrong program.** End task, Restart and Set priority act only on the process you see in the row; if its PID now belongs to another program, the app says the process has exited.
+- **Freeing a port reports the real state of the port.** A free port is a success even when the program had just exited by itself; if the program starts again and holds the port, the app says so.
+- **AI assistant suggestions to end an app cover all of its processes.** An app with more than 40 processes used to be ended only in part.
 
 ### Security
 

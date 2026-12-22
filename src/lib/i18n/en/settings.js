@@ -90,7 +90,7 @@ export default {
   'settings.pages.preset_all_tip': 'Also RunOnce / Policy, Scheduled Tasks, Services and Store apps (MSIX)',
   'settings.pages.procs': 'Processes',
   'settings.pages.ask_kill': 'Ask before ending a process',
-  'settings.pages.ask_kill_desc': 'Turned off when you pick “Don’t ask again” in the popup; turn it back on here. Critical system processes are always blocked.',
+  'settings.pages.ask_kill_desc': 'Turned off when you pick “Don’t ask again” in the popup; turn it back on here. Ending several rows, a process tree or a Windows process always asks; critical system processes are always blocked.',
   'settings.pages.apps': 'Apps',
   'settings.pages.stale': '“Not used recently” threshold',
   'settings.pages.stale_desc': 'Apps not opened for more than this many days appear in the Not used recently tab (based on traces Windows records).',

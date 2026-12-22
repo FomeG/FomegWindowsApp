@@ -142,22 +142,13 @@ class Procs {
     return out;
   }
 
-  snapshot(pids) {
-    return new Map(Array.from(pids, (pid) => [pid, this.map.get(pid)]));
-  }
-
-  stillSame(snapshot) {
-    const same = [], gone = [];
-    for (const [pid, entry] of snapshot) {
-      (entry && this.map.get(pid) === entry ? same : gone).push(pid);
-    }
-    return { same, gone };
-  }
-
-  /** Bỏ ngay các pid đã kết thúc (không chờ tick sau). */
-  dropLocal(pids) {
+  /** Bỏ ngay các tiến trình đã kết thúc (không chờ tick sau). PID nay thuộc tiến trình khác thì giữ. */
+  dropLocal(list) {
     let n = 0;
-    for (const pid of pids) if (this.map.delete(pid)) { this.windows.delete(pid); this.#ph.delete(pid); n++; }
+    for (const { pid, start_ms } of list) {
+      if (this.map.get(pid)?.start_ms !== start_ms) continue;
+      this.map.delete(pid); this.windows.delete(pid); this.#ph.delete(pid); n++;
+    }
     if (n) this.version++;
   }
 

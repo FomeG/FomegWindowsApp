@@ -36,7 +36,9 @@ pub struct PortUse {
     /// Điền ở commands.rs từ lần đo gần nhất của monitor (rỗng / 0 nếu chưa có).
     pub name: String,
     pub exe: String,
-    /// Vì sao không kết thúc được (trust::end_block): "" | system | critical | svchost | unknown
+    /// Lúc tiến trình bắt đầu (Unix ms, 0 = chưa biết); gửi lại khi kết thúc để chỉ đúng tiến trình này.
+    pub start_ms: i64,
+    /// Vì sao không kết thúc được (trust::end_block): "" | system | critical | svchost | unknown | own (của chính app này)
     pub block: &'static str,
     pub cpu: f32,
     pub mem: u64,
@@ -179,6 +181,7 @@ pub fn list(udp: bool) -> Result<Vec<PortUse>, String> {
                 reach: REACH[reach as usize],
                 name: String::new(),
                 exe: String::new(),
+                start_ms: 0,
                 block: "unknown",
                 cpu: 0.0,
                 mem: 0,

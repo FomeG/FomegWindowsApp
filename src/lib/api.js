@@ -93,14 +93,16 @@ export const relaunchAdmin = (page, prefs) => call('relaunch_admin', { page, pre
 export const uiPrefsSave = (prefs) => call('ui_prefs_save', { prefs });
 export const setWatch = (procs) => call('set_watch', { procs });
 
-export const procKill = (pids, tree = false) => call('proc_kill', { pids, tree });
+/** targets = [{ pid, start_ms }] (procRef trong procEnd.js). -> [{ pid, ok, code?, error?, left? }], đọc bằng killOutcome */
+export const procKill = (targets, tree = false) => call('proc_kill', { targets, tree });
 /** Kiểm tra lại tiến trình trợ lý đề xuất kết thúc (đích = PID hoặc tên exe): [{ target, pid, name, exe, desc, mem, children, blocked? }] */
 export const procLookup = (targets) => call('proc_lookup', { targets });
-export const procRestart = (pid) => call('proc_restart', { pid });
+/** target = { pid, start_ms } -> { ok, pid?, code?, error? } */
+export const procRestart = (target) => call('proc_restart', { target });
 export const procOpenLocation = (path) => call('proc_open_location', { path });
 export const procProperties = (path) => call('proc_properties', { path });
 /** level ∈ idle|below|normal|above|high|realtime */
-export const procSetPriority = (pid, level) => call('proc_set_priority', { pid, level });
+export const procSetPriority = (target, level) => call('proc_set_priority', { target, level });
 export const getIcons = (paths) => call('get_icons', { paths });
 
 export const aiGetConfig = () => call('ai_get_config');

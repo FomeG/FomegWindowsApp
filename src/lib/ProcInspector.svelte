@@ -5,6 +5,7 @@
   // Số liệu đọc theo procs.version / sys.m; lịch sử tiến trình lấy từ vòng đệm trong procs.svelte.js.
   import { procs } from './procs.svelte.js';
   import { sys } from './sys.svelte.js';
+  import { store } from './store.svelte.js';
   import { ai } from './ai.svelte.js';
   import { C } from './colors.js';
   import { fmtPct, fmtBytes, fmtRate, fmtInt, fmtDuration, fmtGB, fmtGHz, copyText, memModuleLines } from './format.js';
@@ -56,6 +57,8 @@
     for (const c of procs.map.values()) if (c.ppid === p.pid && c.pid !== p.pid) n++;
     return n;
   });
+  // dịch vụ đang chạy trong tiến trình này (svchost chứa nhiều dịch vụ)
+  const services = $derived(p && !isGroup ? store.servicesIn(p.pid) : []);
   const exeIcon = $derived((procs.iconV, p?.exe ? procs.icons.get(p.exe) : null));
   const winTitle = $derived((procs.version, target ? procs.windows.get(target.pid) || target.title : ''));
   const kindLabel = $derived(p ? KIND[procs.windows.has(p.pid) ? 'app' : p.kind] || '' : '');
@@ -122,9 +125,9 @@
     {/snippet}
     {#snippet actions()}
       {#if live}
-        <button type="button" class="btn sm danger" onclick={() => onaction('kill')} title={t('procs.insp.kill_tip')}><Glyph name="close" size={10} /> {t('procs.kill.ok')}</button>
+        <button type="button" class="btn sm danger" disabled={p?.own} onclick={() => onaction('kill')} title={p?.own ? t('procs.menu.own') : t('procs.insp.kill_tip')}><Glyph name="close" size={10} /> {t('procs.kill.ok')}</button>
         <button type="button" class="btn sm" onclick={() => onaction('open')} disabled={!p?.exe}><Glyph name="folder" size={12} /> {t('procs.menu.open')}</button>
-        <button type="button" class="btn sm icon-only" disabled={target.roots > 1} onclick={() => onaction('restart')} title={target.roots > 1 ? t('procs.restart.many_tip', { n: target.roots }) : t('procs.restart.tip')} aria-label={t('procs.menu.restart')}><Glyph name="restart" size={12} /></button>
+        <button type="button" class="btn sm icon-only" disabled={target.roots > 1 || p?.own} onclick={() => onaction('restart')} title={target.roots > 1 ? t('procs.restart.many_tip', { n: target.roots }) : t('procs.restart.tip')} aria-label={t('procs.menu.restart')}><Glyph name="restart" size={12} /></button>
         <button type="button" class="btn sm icon-only" onclick={(e) => onmore(e)} title={t('procs.insp.more')} aria-label={t('procs.insp.more')}><Glyph name="more" size={12} /></button>
       {/if}
     {/snippet}
@@ -159,6 +162,7 @@
           <dt>{t('procs.insp.file')}</dt><dd>{p.name}</dd>
           <dt>{t('procs.col.publisher')}</dt><dd>{p.publisher || '–'}</dd>
           <dt>{t('procs.col.user')}</dt><dd>{p.user || '–'}</dd>
+          {#if services.length}<dt>{t('procs.insp.services')}</dt><dd>{services.map((s) => s.name).join(', ')}</dd>{/if}
           <dt>{t('procs.insp.parent')}</dt><dd>{#if parent}{parent.name} <span class="mono muted">({p.ppid})</span>{:else}<span class="mono">{p.ppid || '–'}</span>{/if}</dd>
           <dt>{t('procs.insp.children')}</dt><dd>{children}</dd>
           {#if live}<dt>{t('procs.insp.thr_hnd')}</dt><dd>{fmtInt(live.thr)} · {fmtInt(live.hnd)}</dd>{/if}

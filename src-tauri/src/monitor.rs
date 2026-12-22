@@ -105,18 +105,6 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                 last_start = Some(started);
 
                 let s = ps.sample();
-                if !s.removed.is_empty() || !s.added.is_empty() {
-                    let mut times = st.proc_creation_times.lock().unwrap_or_else(|e| e.into_inner());
-                    // PID tái sử dụng xuất hiện ở cả hai danh sách: xóa bản cũ trước.
-                    for pid in &s.removed {
-                        times.remove(pid);
-                    }
-                    for p in &s.added {
-                        if let Some(created) = ps.creation_time(p.pid) {
-                            times.insert(p.pid, created);
-                        }
-                    }
-                }
                 let m = ms.sample();
                 let (gpus, gpu_pid) = gs.sample();
                 let total = m.mem.total;
@@ -149,8 +137,9 @@ pub fn spawn(app: AppHandle, st: Arc<AppState>) {
                 if let Some(pids) = want {
                     let mut out: HashMap<u32, PortProc> = HashMap::with_capacity(pids.len());
                     for r in s.rows.iter().filter(|r| pids.binary_search(&r.pid).is_ok()) {
-                        let (name, exe) = ps.get_static(r.pid).map(|x| (x.name.clone(), x.exe.clone())).unwrap_or_default();
-                        out.insert(r.pid, PortProc { name, exe, cpu: round1(r.cpu), mem: r.mem });
+                        let (name, exe, start_ms, own) =
+                            ps.get_static(r.pid).map(|x| (x.name.clone(), x.exe.clone(), x.start_ms, x.own)).unwrap_or_default();
+                        out.insert(r.pid, PortProc { name, exe, start_ms, own, cpu: round1(r.cpu), mem: r.mem });
                     }
                     if let Ok(mut pp) = st.port_procs.lock() {
                         *pp = out;

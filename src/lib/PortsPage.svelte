@@ -12,7 +12,8 @@
   import { prefs, loadPref, savePref } from './prefs.svelte.js';
   import { win } from './win.svelte.js';
   import * as api from './api.js';
-  import { toasts, summarize } from './toasts.svelte.js';
+  import { toasts } from './toasts.svelte.js';
+  import { freePorts } from './procEnd.js';
   import { PORTS_CHANGED, KNOWN, CAT, known, browsable, REACH, REACH_ORDER, parsePort, endBlocked, relayHint } from './ports.js';
   import { collator, errText, fmtBytes, fmtPct, fmtInt } from './format.js';
   import DataTable from './DataTable.svelte';
@@ -180,10 +181,6 @@
   async function endUses(list, port) {
     const why = blockedOf(list);
     if (why) return toasts.error(t('ports.toast.end_failed', { port }), [why]);
-    const pids = [...new Set(list.map((u) => u.pid))];
-    const snapshot = new Map(pids.map((pid) => [pid, procs.map.get(pid)]));
-    const ownerKey = ({ pid, port, proto }) => `${pid}:${port}:${proto}`;
-    const confirmedOwners = new Set(list.map(ownerKey));
     const relay = relayOf(list);
     const yes = await store.confirm({
       title: t('ports.confirm.title', { port }),
@@ -193,30 +190,9 @@
     });
     if (!yes) return;
     try {
-      // Trang Cổng không bật luồng tiến trình, nên kiểm tra lại chủ cổng nếu chưa có trong bộ nhớ.
-      const verifiedOwners = new Set();
-      if (pids.some((pid) => !snapshot.get(pid)) && canPoll()) {
-        const fresh = await api.portsList(udp);
-        for (const owner of fresh?.uses || []) {
-          if (confirmedOwners.has(ownerKey(owner))) verifiedOwners.add(owner.pid);
-        }
-      }
-      const currentPids = [];
-      const errors = [];
-      for (const pid of pids) {
-        const previous = snapshot.get(pid);
-        const sameOwner = previous ? procs.map.get(pid) === previous : verifiedOwners.has(pid);
-        if (sameOwner) currentPids.push(pid);
-        else errors.push(`PID ${pid}: ${t('ai.review.kill.not_found')}`);
-      }
-      const res = currentPids.length ? (await api.procKill(currentPids, false)) || [] : [];
-      const failed = res.filter((x) => !x.ok);
-      for (const { pid, error } of failed) errors.push(`PID ${pid}: ${error || t('ports.error')}`);
-      const ok = res.length - failed.length;
-      if (ok + errors.length === 1) {
-        if (errors.length) toasts.error(t('ports.toast.end_failed', { port }), errors);
-        else toasts.success(t('ports.toast.freed', { port }), [procText(list)]);
-      } else summarize(t('ports.summ.verb'), t('ports.summ.unit'), ok, errors);
+      const why = (await freePorts(list)).get(port);
+      if (why) toasts.error(t('ports.toast.not_freed', { port }), [why]);
+      else toasts.success(t('ports.toast.freed', { port }), [procText(list)]);
     } catch (e) {
       toasts.error(t('ports.toast.end_failed', { port }), [errText(e)]);
     }

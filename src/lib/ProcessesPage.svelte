@@ -12,6 +12,7 @@
   import * as api from './api.js';
   import { toasts, summarize } from './toasts.svelte.js';
   import { buildRows, heat } from './procview.js';
+  import { procRef, isServiceHost, killOutcome } from './procEnd.js';
   import { loadPref, savePref } from './prefs.svelte.js';
   import { fmtPct, fmtBytes, fmtRate, fmtInt, fmtDuration, copyText, errText } from './format.js';
   import Glyph from './Glyph.svelte';
@@ -150,16 +151,25 @@
     }
   });
 
+  // Tiến trình của hàng đang chọn nhưng không hiện (đã lọc / thu gọn): đúng tiến trình lúc chọn, không phải tiến trình
+  // khác vừa nhận lại PID đó.
+  const born = new Map(); // key 'p<pid>' -> start_ms
+  function hiddenProc(k) {
+    const p = k[0] === 'p' ? procs.map.get(Number(k.slice(1))) : null;
+    return p && (born.get(k) ?? p.start_ms) === p.start_ms ? p : null;
+  }
   // bỏ chọn các tiến trình đã thoát
   $effect(() => {
     const rs = rows;
     untrack(() => {
-      if (!sel.size && !focusKey) return;
+      if (!sel.size && !focusKey) return born.clear();
       const keys = new Set();
       for (const r of rs) keys.add(r.key);
-      const alive = (k) => (k[0] === 'p' ? procs.map.has(Number(k.slice(1))) : keys.has(k));
+      const alive = (k) => (k[0] === 'p' ? !!hiddenProc(k) : keys.has(k));
       for (const k of [...sel]) if (!alive(k)) sel.delete(k);
       if (focusKey && !alive(focusKey)) focusKey = null;
+      for (const k of born.keys()) if (!sel.has(k)) born.delete(k);
+      for (const k of sel) if (k[0] === 'p' && !born.has(k)) born.set(k, procs.map.get(Number(k.slice(1))).start_ms);
     });
   });
 
@@ -352,14 +362,16 @@
     for (const k of sel) {
       const r = byKey.get(k);
       if (r) out.push(r);
-      else if (k[0] === 'p') {
-        const p = procs.map.get(Number(k.slice(1)));
+      else {
+        const p = hiddenProc(k);
         if (p) out.push({ key: k, type: 'proc', p, pid: p.pid, label: p.name, exe: p.exe, cmd: p.cmd, cpu: p.cpu, mem: p.mem, count: 1 });
       }
     }
     return out;
   }
   const pidsOf = (r) => (r.type === 'group' ? r.pids : [r.pid]);
+  /** Tiến trình của các hàng, lấy từ chính hàng đang hiện (danh sách tạm dừng thì vẫn là tiến trình người dùng nhìn thấy). */
+  const procsOf = (tg) => [...new Map(tg.flatMap((r) => (r.type === 'group' ? r.members : [r.p])).map((p) => [p.pid, p])).values()];
   const nameOf = (r) => (r.type === 'group' ? r.p.name : r.p?.name || r.label);
 
   // ---------- menu chuột phải ----------
@@ -385,10 +397,11 @@
     const tg = menu.targets;
     const one = tg.length === 1 ? tg[0] : null;
     const n = tg.reduce((a, r) => a + pidsOf(r).length, 0);
+    const own = tg.every((r) => r.p?.own);
     return [
-      { id: 'kill', label: n > 1 ? t('procs.menu.kill_n', { n }) : t('procs.menu.kill'), glyph: 'close', hint: 'Delete', danger: true },
-      { id: 'killtree', label: t('procs.menu.killtree'), glyph: 'tree', danger: true },
-      { id: 'restart', label: t('procs.menu.restart'), glyph: 'restart', danger: true, disabled: !one || one.roots > 1, hint: one?.roots > 1 ? t('procs.restart.many', { n: one.roots }) : undefined },
+      { id: 'kill', label: n > 1 ? t('procs.menu.kill_n', { n }) : t('procs.menu.kill'), glyph: 'close', hint: own ? t('procs.menu.own') : 'Delete', danger: true, disabled: own },
+      { id: 'killtree', label: t('procs.menu.killtree'), glyph: 'tree', danger: true, disabled: own },
+      { id: 'restart', label: t('procs.menu.restart'), glyph: 'restart', danger: true, disabled: own || !one || one.roots > 1, hint: one?.roots > 1 ? t('procs.restart.many', { n: one.roots }) : undefined },
       { sep: true },
       { id: 'details', label: t('procs.menu.details'), glyph: 'info', hint: 'Enter', disabled: !one },
       { id: 'open', label: t('procs.menu.open'), glyph: 'folder', disabled: !one?.exe },
@@ -422,31 +435,41 @@
   }
 
   async function killRows(tg, tree) {
-    const pids = [...new Set(tg.flatMap(pidsOf))];
-    if (!pids.length) return;
-    const snapshot = procs.snapshot(pids);
+    const all = procsOf(tg);
+    if (!all.length) return;
     const label = tg.length === 1 ? nameOf(tg[0]) : t('procs.kill.n_items', { n: tg.length });
-    const sysProc = tg.some((r) => (r.p?.kind || r.kind) === 'windows' && !procs.windows.has(r.pid));
-    if (!loadPref('proc:noAskKill', false)) {
-      const key = pids.length > 1 ? (tree ? 'procs.kill.msg_many_tree' : 'procs.kill.msg_many') : (tree ? 'procs.kill.msg_tree' : 'procs.kill.msg');
-      const msg = t(key, { label, n: pids.length }) + (sysProc ? ' ' + t('procs.kill.msg_sys') : '');
-      const r = await store.confirm({ title: tree ? t('procs.menu.killtree') : t('procs.menu.kill'), message: msg, okLabel: t('procs.kill.ok'), danger: true, checkLabel: t('procs.kill.no_ask') });
-      if (!r.ok) return;
+    // Cửa sổ của chính app này và cả loạt svchost: không gửi đi, nói rõ là được giữ lại.
+    const own = all.filter((p) => p.own);
+    const hosts = all.filter(isServiceHost);
+    const list = all.filter((p) => !p.own && (hosts.length < 2 || !isServiceHost(p)));
+    const kept = [own.length ? t('procs.kill.kept_own', { n: own.length }) : '', hosts.length > 1 ? t('procs.kill.kept_hosts', { n: hosts.length }) : ''].filter(Boolean);
+    if (!list.length) return toasts.error(t('procs.toast.kill_fail', { name: label }), kept);
+    const sysProc = list.some((p) => p.kind === 'windows' && !procs.windows.has(p.pid));
+    // "Không hỏi lại" chỉ bỏ câu hỏi cho một hàng thường; cả cây, nhiều hàng hoặc tiến trình của Windows thì luôn hỏi.
+    const simple = tg.length === 1 && !tree && !sysProc;
+    const ask = !simple || !loadPref('proc:noAskKill', false);
+    if (ask) {
+      const key = list.length > 1 ? (tree ? 'procs.kill.msg_many_tree' : 'procs.kill.msg_many') : (tree ? 'procs.kill.msg_tree' : 'procs.kill.msg');
+      const services = hosts.length === 1 ? store.servicesIn(hosts[0].pid).map((s) => s.name) : [];
+      const msg = [
+        t(key, { label, n: list.length }) + (sysProc ? ' ' + t('procs.kill.msg_sys') : ''),
+        services.length ? t('procs.kill.msg_services', { names: services.join(', ') }) : '',
+        ...kept,
+      ].filter(Boolean).join('\n\n');
+      const r = await store.confirm({ title: tree ? t('procs.menu.killtree') : t('procs.menu.kill'), message: msg, okLabel: t('procs.kill.ok'), danger: true, checkLabel: simple ? t('procs.kill.no_ask') : undefined });
+      if (simple ? !r.ok : !r) return;
       if (r.checked) savePref('proc:noAskKill', true);
     }
     try {
-      const { same, gone } = procs.stillSame(snapshot);
-      const res = same.length ? (await api.procKill(same, tree)) || [] : [];
-      for (const pid of gone) res.push({ pid, ok: false, error: t('ai.review.kill.not_found') });
-      const okPids = res.filter((x) => x.ok).map((x) => x.pid);
-      procs.dropLocal(okPids.filter((pid) => procs.map.get(pid) === snapshot.get(pid)));
-      const errors = res.filter((x) => !x.ok).map((x) => {
-        const name = snapshot.get(x.pid)?.name;
-        return `PID ${x.pid}${name ? ' (' + name + ')' : ''}: ${x.error || t('procs.err.generic')}`;
-      });
-      if (res.length === 1 && !errors.length) toasts.success(t('procs.toast.killed', { name: label }));
-      else if (res.length === 1) toasts.error(t('procs.toast.kill_fail', { name: label }), errors);
-      else summarize(t('procs.kill.verb'), t('procs.unit'), okPids.length, errors);
+      const names = new Map(list.map((p) => [p.pid, p.name]));
+      const res = killOutcome((await api.procKill(list.map(procRef), tree)) || [], (pid) => names.get(pid) || procs.map.get(pid)?.name);
+      const done = new Set([...res.ended, ...res.gone]);
+      procs.dropLocal(list.filter((p) => done.has(p.pid)));
+      if (!res.ended.length && !res.errors.length && res.gone.length) toasts.info(t('procs.toast.already_gone', { name: label }));
+      else if (tg.length === 1 && !res.errors.length) toasts.success(t('procs.toast.killed', { name: label }), done.size > 1 ? [`${fmtInt(done.size)} ${t('procs.unit')}`] : []);
+      else if (tg.length === 1 && !res.ended.length) toasts.error(t('procs.toast.kill_fail', { name: label }), res.errors);
+      else summarize(t('procs.kill.verb'), t('procs.unit'), done.size, res.errors);
+      if (res.own || (own.length && !ask)) toasts.info(t('procs.toast.kept_own'));
     } catch (e) {
       toasts.error(t('procs.toast.kill_fail', { name: label }), [errText(e)]);
     }
@@ -455,13 +478,11 @@
   async function restart(r) {
     if (r.roots > 1) return;
     const name = nameOf(r);
-    const snapshot = procs.snapshot([r.pid]);
     // luôn hỏi (không theo "đừng hỏi lại" của Kết thúc): chương trình bị đóng ngay, tài liệu chưa lưu sẽ mất
     const yes = await store.confirm({ title: t('procs.restart.title'), message: t('procs.restart.msg', { name, pid: r.pid }), okLabel: t('procs.menu.restart'), danger: true });
     if (!yes) return;
-    if (procs.stillSame(snapshot).gone.length) return toasts.error(t('procs.toast.restart_fail', { name }), [t('ai.review.kill.not_found')]);
     try {
-      const res = await api.procRestart(r.pid);
+      const res = await api.procRestart(procRef(r.p));
       if (res?.ok) {
         toasts.success(t('procs.toast.restarted', { name }), res.pid ? [t('procs.toast.new_pid', { pid: res.pid })] : []);
         if (res.pid && r.type === 'proc' && sel.has(r.key)) selectOnly('p' + res.pid);
@@ -482,8 +503,7 @@
       });
       if (!yes) return;
     }
-    const pids = [...new Set(tg.flatMap(pidsOf))];
-    const res = await Promise.all(pids.map((pid) => api.procSetPriority(pid, level).then((r) => ({ pid, ...(r || { ok: false }) })).catch((e) => ({ pid, ok: false, error: errText(e) }))));
+    const res = await Promise.all(procsOf(tg).map((p) => api.procSetPriority(procRef(p), level).then((r) => ({ pid: p.pid, ...(r || { ok: false }) })).catch((e) => ({ pid: p.pid, ok: false, error: errText(e) }))));
     const errors = res.filter((r) => !r.ok).map((r) => `PID ${r.pid}: ${r.error || t('procs.err.generic')}`);
     const ok = res.length - errors.length;
     if (res.length === 1) {

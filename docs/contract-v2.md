@@ -194,20 +194,29 @@ true the next `procs` event has `reset: true` with every process in `added`.
   from System32, or session 0 without a readable path). `odd_place`: named like a Windows system process but running from another folder.
   `kind` can change: the frontend should treat `windows` (sent every ~3 s, else `null`) as the source of truth for
   "has a window" and `added[].kind` as the initial guess.
+- `own: true` (left out otherwise): this app's exe or a `msedgewebview2.exe` it started, which draws its window. Never ended.
+- `start_ms` names the process together with `pid`: every action sends it back (below).
 - `exe`, `cmd`, `user` may be `""` when access is denied.
 
 ### Commands
-- `proc_kill({ pids, tree })` → `[{ pid, ok, error? }]`. Immediate `TerminateProcess` (what `taskkill /F` does),
-  with SeDebugPrivilege enabled, children first when `tree`. Waits up to 3 s for exit. Errors are Vietnamese strings.
+- A process is named by `{ pid, start_ms }`, both taken from the row the user sees (`procRef` in `src/lib/procEnd.js`), never
+  looked up again by PID. Windows reuses PIDs: a different or missing `start_ms` is refused as `gone`.
+- `proc_kill({ targets: [{ pid, start_ms }], tree })` → `[{ pid, ok, code?, error?, left? }]`, one per PID. Immediate
+  `TerminateProcess` with SeDebugPrivilege. All targets are opened and checked first, then ended parents first without waiting in
+  between, then waited for together (3 s in all), so a child that exits with its parent counts as ended. `tree` adds every
+  descendant, re-reading the process list up to 3 times for children started meanwhile; `left: [{ pid, code, error }]` = descendants
+  still running. `code` ∈ `gone` (already exited, or the PID is another process now), `own` (this app's exe or its WebView2: kept,
+  and a tree stops there), `critical`, `service` (a svchost.exe hosting a service of the `CRITICAL` list, named in `error`; or the
+  service list could not be read), `running` (3 s passed), `""` (anything else). `error` is translated. `killOutcome` reads the list.
 - `proc_lookup({ targets })` → `[{ target, pid, name, exe, desc, mem, children, started, blocked? }]`: re-checks a `ket_thuc`
-  proposal (target = PID or image name = every process with that name). One own sample, read-only. `blocked` for
-  critical system processes, svchost.exe and the app itself. `started` = when the process started (ms, 0 = unknown): Windows
+  proposal (target = PID or image name = every process with that name, most memory first). One own sample, read-only. `blocked` for
+  critical system processes, svchost.exe and the app itself with its WebView2. Targets after the 50th come back blocked. `started` = when the process started (ms, 0 = unknown): Windows
   reuses PIDs, so the UI refuses a PID whose process started after the assistant wrote the proposal.
-- `proc_restart({ pid })` → `{ ok, pid?, error? }`. Reads exe + command line, kills, relaunches with the same
+- `proc_restart({ target: { pid, start_ms } })` → `{ ok, pid?, code?, error? }` (`code` as above; every svchost.exe is `service`). Reads exe + command line, kills, relaunches with the same
   command line. A non-elevated original is relaunched non-elevated (via the shell's token).
 - `proc_open_location({ path })` → null (Explorer with the file selected).
 - `proc_properties({ path })` → null (Windows file Properties dialog).
-- `proc_set_priority({ pid, level })`, level ∈ `idle|below|normal|above|high|realtime` → `{ ok, error? }`.
+- `proc_set_priority({ target: { pid, start_ms }, level })`, level ∈ `idle|below|normal|above|high|realtime` → `{ ok, error? }`.
 - `get_icons({ paths })` → `{ "<path>": "data:image/png;base64,..." | null }`. 32×32 PNG; cached in backend.
 
 ## AI chat (3 providers: Anthropic, OpenAI, Custom OpenAI-compatible) — v3
@@ -404,10 +413,11 @@ The review popup checks each path with `du_lookup`, offers "Xoá vĩnh viễn" (
 | `open_port` | `port` | opens `http://localhost:<port>` in the default browser via explorer.exe (not elevated); the URL is built from the number only |
 | `open_tool` | `name: services\|tasks\|startup_folder` | opens `<System32>\mmc.exe "<System32>\services.msc"` / `taskschd.msc`, or the user's Startup folder (`FOLDERID_Startup`) through `<Windows>\explorer.exe`; never ShellExecute (the elevated app must not run the account's own `.msc` / folder association from `HKCU\Software\Classes`); other names are rejected |
 
-`PortUse`: `{ proto: "tcp"|"udp", port, addrs: ["0.0.0.0", "::"], pid, conns (established TCP), reach: "local"|"network"|"all", name, exe, block: ""|"system"|"critical"|"svchost"|"unknown" (why it can't be ended), cpu, mem (bytes) }`.
+`PortUse`: `{ proto: "tcp"|"udp", port, addrs: ["0.0.0.0", "::"], pid, conns (established TCP), reach: "local"|"network"|"all", name, exe, start_ms (0 = unknown), block: ""|"system"|"critical"|"svchost"|"own"|"unknown" (why it can't be ended), cpu, mem (bytes) }`.
 `name/exe/cpu/mem` come from the monitor's last sample: `ports_list` stores the PIDs (with a timestamp) and the monitor copies
-just those PIDs' info each tick while the page asked within the last 6 s, so the Ports page needs no `set_watch`. Ending a
-port's program uses `proc_kill`. The UI polls every 2 s only while the page is open, the window is visible and updates aren't paused.
+just those PIDs' info each tick while the page asked within the last 6 s, so the Ports page needs no `set_watch`. `freePorts`
+(`src/lib/procEnd.js`, also used by the assistant's popup) reads the ports again, ends with `proc_kill` only the programs that still
+hold them, then reads once more: the port being free is the success, whoever ended it. The UI polls every 2 s only while the page is open, the window is visible and updates aren't paused.
 The well-known port catalog (Vite 5173, PostgreSQL 5432…) and the "why not end this" rules (System/PID 4, svchost,
 lsass/wininit/services/csrss/smss; WSL/Docker relays warn) live in `src/lib/ports.js`.
 
@@ -416,7 +426,7 @@ lsass/wininit/services/csrss/smss; WSL/Docker relays warn) live in `src/lib/port
 `ports::ai_summary` builds the `<ports>` block (≤ 3500 chars; ~2.5k chars for ~95 ports): one header line with counts, then
 one compact line per port (`3000 tcp all node.exe(18820) 0kn 96MB`), ports open to all networks first. The model proposes
 closing ports with a fenced `dong_cong` block, one `port | short reason` per line; the review popup re-reads `ports_list`,
-blocks Windows-owned / free ports, and ends the chosen ports' PIDs with `proc_kill`.
+blocks Windows-owned / free ports, and frees the chosen ports with `freePorts`.
 
 ## AI action proposals (shared)
 

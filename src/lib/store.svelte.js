@@ -23,6 +23,10 @@ class Store {
   services = $state.raw([]);
   startupById = $derived(new Map(this.startup.map((i) => [i.id, i])));
   servicesById = $derived(new Map(this.services.map((i) => [i.id, i])));
+  /** Dịch vụ đang chạy trong một tiến trình (theo lần đọc dịch vụ gần nhất). */
+  servicesIn(pid) {
+    return pid ? this.services.filter((s) => s.pid === pid) : [];
+  }
 
   // quét
   scanning = $state(false);

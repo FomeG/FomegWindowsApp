@@ -32,6 +32,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Thu nhỏ hoặc ở khay thì app gần như ngừng hẳn.** Giao diện ngừng mọi việc chạy định kỳ và trả bớt RAM cho Windows, chỉ còn lấy mẫu cho lịch sử hiệu năng theo nhịp bạn chọn trong Cài đặt.
 - **App nhớ cỡ và vị trí cửa sổ.** Mở lại app là cửa sổ ở đúng chỗ cũ, kể cả khi đang phóng to; màn hình phụ đã rút thì cửa sổ được đưa về màn hình còn lại. Cửa sổ thu nhỏ được tới 960 × 520.
 - **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
+- **"Không hỏi lại" khi kết thúc tiến trình có giới hạn.** Lựa chọn này chỉ bỏ câu hỏi cho một hàng thường; kết thúc nhiều hàng, cả cây hoặc tiến trình của Windows thì trang Tiến trình luôn hỏi, và với `svchost` câu hỏi nêu tên các dịch vụ đang chạy bên trong.
 
 ### Sửa lỗi
 
@@ -57,6 +58,12 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trợ lý AI hiện đúng đường dẫn Windows.** `C:\Users\An\.gradle` hay `D:\Game\_CommonRedist` từng hiện thiếu dấu `\` trước dấu chấm và gạch dưới.
 - **Nút "Hỏi AI" giữ lại câu bạn đang gõ dở.** Khung chat cũng cuộn tới câu vừa hỏi, và mở Cài đặt rồi quay lại thì vẫn ở đúng chỗ đang đọc.
 - **Không còn dòng "{input} → {output} token" dưới câu trả lời.** Dòng này hiện khi máy chủ AI tuỳ chỉnh không báo số token.
+- **Kết thúc nhóm WebView2 không còn làm trắng cửa sổ của app.** Trang Tiến trình, trang Cổng và đề xuất của trợ lý AI giữ lại các tiến trình đang vẽ cửa sổ của app, các tiến trình WebView2 khác vẫn kết thúc được.
+- **`svchost` chứa dịch vụ Windows cần để chạy không kết thúc được nữa.** Trước đây một phím Delete trên nhóm này có thể làm Windows tự khởi động lại. Thông báo nêu tên dịch vụ và chỉ sang trang Dịch vụ.
+- **Kết thúc cả nhóm hay cả cây nhanh hơn và báo đúng.** App kết thúc mọi tiến trình trong một lượt thay vì chờ từng cái, kể cả tiến trình con vừa sinh ra; tiến trình tự thoát theo tiến trình chính không còn bị tính là lỗi.
+- **Danh sách tiến trình đang tạm dừng không còn làm kết thúc nhầm.** Kết thúc, Khởi động lại và Đặt độ ưu tiên chỉ tác động tới đúng tiến trình bạn thấy trên hàng; số PID đã sang chương trình khác thì app báo tiến trình đã thoát.
+- **Giải phóng cổng báo theo đúng tình trạng của cổng.** Cổng đã trống là thành công, kể cả khi chương trình vừa tự thoát; chương trình mở lại ngay và giữ cổng tiếp thì app nói rõ.
+- **Đề xuất kết thúc ứng dụng của trợ lý AI xử lý đủ mọi tiến trình.** Trước đây ứng dụng có hơn 40 tiến trình chỉ được kết thúc một phần.
 
 ### Bảo mật
 

@@ -1,4 +1,5 @@
 // Dịch vụ qua Service Control Manager API (thay cho Get-CimInstance + sc.exe).
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use windows::core::PCWSTR;
@@ -124,9 +125,10 @@ fn query_config(h: &H, buf: &mut Buf) -> (String, String, String, String) {
     (path, start_str(st, delayed).to_string(), desc, account)
 }
 
-pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
+/// Một lượt hỏi trạng thái mọi dịch vụ, chưa đọc cấu hình: (tên, tên hiển thị, trạng thái, PID).
+fn enum_status(which: ENUM_SERVICE_STATE) -> Result<Vec<(String, String, &'static str, u32)>, String> {
     let m = scm(SC_MANAGER_ENUMERATE_SERVICE | SC_MANAGER_CONNECT)?;
-    let mut raw: Vec<(String, String, String, u32)> = Vec::new();
+    let mut raw = Vec::new();
     let mut buf = Buf::new(256 * 1024);
     let mut resume = 0u32;
     loop {
@@ -137,7 +139,7 @@ pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
                 m.0,
                 SC_ENUM_PROCESS_INFO,
                 SERVICE_WIN32,
-                SERVICE_STATE_ALL,
+                which,
                 Some(buf.bytes()),
                 &mut need,
                 &mut count,
@@ -151,7 +153,7 @@ pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
             raw.push((
                 pwstr(s.lpServiceName),
                 pwstr(s.lpDisplayName),
-                state_str(p.dwCurrentState).to_string(),
+                state_str(p.dwCurrentState),
                 p.dwProcessId,
             ));
         }
@@ -165,6 +167,22 @@ pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
             Err(e) => return Err(win_err(&e)),
         }
     }
+    Ok(raw)
+}
+
+/// Dịch vụ đang chạy trong từng tiến trình: PID -> (tên, tên hiển thị). ~2 ms.
+pub fn by_pid() -> Result<HashMap<u32, Vec<(String, String)>>, String> {
+    let mut out: HashMap<u32, Vec<(String, String)>> = HashMap::new();
+    for (name, display, _, pid) in enum_status(SERVICE_ACTIVE)? {
+        if pid != 0 {
+            out.entry(pid).or_default().push((name, display));
+        }
+    }
+    Ok(out)
+}
+
+pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
+    let raw = enum_status(SERVICE_STATE_ALL)?;
 
     // Đọc cấu hình song song: mỗi dịch vụ cần 2-3 lời gọi RPC tới SCM.
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
@@ -188,7 +206,7 @@ pub fn enumerate() -> Result<Vec<SvcInfo>, String> {
                             display: display.clone(),
                             path,
                             start_type,
-                            state: state.clone(),
+                            state: state.to_string(),
                             pid: *pid,
                             description,
                             account,
