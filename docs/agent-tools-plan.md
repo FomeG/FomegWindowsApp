@@ -66,6 +66,7 @@ core/agent_tools.rs   Toolbox: danh sách tool (name, description, input JSON sc
 - Giai đoạn sau (tuỳ chọn): nếu app đang mở thì `fomeg-windows-app-mcp` hỏi app qua named pipe để lấy mẫu monitor, lịch sử hiệu năng, kết
   quả quét ổ đĩa / dọn dẹp đang có. Pipe chỉ cho người dùng hiện tại, chỉ đọc.
 - Hỗ trợ: `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list|get` (vd. "Vì sao máy chậm?"). Không nghe mạng.
+  Tin nhắn đọc trên luồng riêng nên `ping` được trả lời cả khi một tool đang chạy.
 - Cấu hình mẫu cho Claude Code: `claude mcp add fomeg-windows-app -- "C:\...\fomeg-windows-app-mcp.exe"`.
 
 ## 4. Danh mục tool (theo tính năng hiện có)

@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -79,6 +80,8 @@ pub struct Toolbox<'a> {
     cleaner: Option<Cleaner>,
     /// Gửi dòng lệnh tiến trình (đã lọc bí mật). Tắt = không gửi.
     pub command_lines: bool,
+    /// Bật lên thì tool đang chạy thôi đo và trả lời ngay (nút Dừng của trợ lý trong app; MCP không có).
+    pub stop: Arc<AtomicBool>,
 }
 
 impl<'a> Toolbox<'a> {
@@ -90,6 +93,7 @@ impl<'a> Toolbox<'a> {
             scan: None,
             cleaner: None,
             command_lines: true,
+            stop: Arc::default(),
         }
     }
 
@@ -187,8 +191,9 @@ impl<'a> Toolbox<'a> {
                 arg_str(args, "path").ok_or("Thiếu `path`.")?,
                 arg_u64(args, "depth").unwrap_or(2).clamp(1, 3) as usize,
                 arg_u64(args, "limit").unwrap_or(12).clamp(3, 30) as usize,
+                &self.stop,
             ),
-            "folder_files" => folder_files(arg_str(args, "path").ok_or("Thiếu `path`.")?, arg_u64(args, "limit").unwrap_or(20).clamp(1, 50) as usize),
+            "folder_files" => folder_files(arg_str(args, "path").ok_or("Thiếu `path`.")?, arg_u64(args, "limit").unwrap_or(20).clamp(1, 50) as usize, &self.stop),
             "cleanup_report" => self.cleanup_report(),
             "installed_apps" => Ok(crate::core::apps::ai_report(
                 arg_str(args, "name"),
@@ -196,12 +201,13 @@ impl<'a> Toolbox<'a> {
                 arg_u64(args, "limit").unwrap_or(40).clamp(1, 200) as usize,
                 args.get("include_system").and_then(Value::as_bool).unwrap_or(false),
                 args.get("measure").and_then(Value::as_bool).unwrap_or(false),
+                &self.stop,
             )),
             "app_folders" => {
                 let n = arg_str(args, "name").ok_or("Thiếu `name`.")?.to_lowercase();
                 let list = crate::core::apps::list().apps;
                 let a = list.iter().find(|a| a.name.to_lowercase() == n).or_else(|| list.iter().find(|a| a.name.to_lowercase().contains(&n))).ok_or_else(|| format!("Không có ứng dụng nào tên chứa \"{n}\"."))?;
-                let r = crate::core::leftovers::related(&a.id)?;
+                let r = crate::core::leftovers::related(&a.id, &self.stop)?;
                 let mut s = format!("{} ({}) – {} thư mục:\n", a.name, a.publisher, r.len());
                 for f in r {
                     let edited = if f.newest > 0 { format!(" · tệp mới nhất sửa {}", crate::core::usage::describe(f.newest, 0)) } else { String::new() };
@@ -209,7 +215,7 @@ impl<'a> Toolbox<'a> {
                 }
                 Ok(s)
             }
-            "leftovers" => Ok(crate::core::leftovers::ai_report(&crate::core::leftovers::scan())),
+            "leftovers" => Ok(crate::core::leftovers::ai_report(&crate::core::leftovers::scan(&self.stop))),
             "environment_variables" => Ok(crate::core::env_vars::ai_report(arg_str(args, "name"))),
             "app_info" => {
                 let base = self.app.map(|a| a.app_info()).unwrap_or_else(|| format!("Vietnamese's Ultimate W App {} (MCP, app chưa mở) · Admin: {}", env!("CARGO_PKG_VERSION"), yes(crate::is_elevated())));
@@ -551,7 +557,7 @@ impl<'a> Toolbox<'a> {
             c.scan(|_, _| {})?;
             // đợi các mục lớn đo xong tối đa ~10 s
             for _ in 0..100 {
-                if c.ai_summary().is_some_and(|s| !s.contains("đang đo")) {
+                if self.stop.load(Ordering::SeqCst) || c.ai_summary().is_some_and(|s| !s.contains("đang đo")) {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -773,8 +779,41 @@ fn local_dir(path: &str) -> Result<String, String> {
     Ok(dir)
 }
 
-fn folder_files(path: &str, limit: usize) -> Result<String, String> {
+/// Ổ mạng đã gắn mà máy kia đang tắt: lần đọc đầu treo hàng chục giây. Thử trên luồng riêng và đợi tối đa `limit`; luồng bị treo
+/// không dừng được nên mỗi lúc chỉ có một.
+fn answers(dir: &str, limit: Duration, stop: &AtomicBool, read: impl FnOnce(&str) + Send + 'static) -> Result<(), String> {
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    let silent = || format!("{dir}: ổ mạng này không trả lời, có thể máy chủ đang tắt. Đừng thử lại ngay, hãy báo người dùng.");
+    if WAITING.swap(true, Ordering::SeqCst) {
+        return Err(silent());
+    }
+    let (done, wait) = std::sync::mpsc::channel();
+    let path = dir.to_owned();
+    std::thread::spawn(move || {
+        read(&path);
+        WAITING.store(false, Ordering::SeqCst);
+        let _ = done.send(());
+    });
+    let t0 = Instant::now();
+    while t0.elapsed() < limit && !stop.load(Ordering::SeqCst) {
+        if wait.recv_timeout(Duration::from_millis(50)).is_ok() {
+            return Ok(());
+        }
+    }
+    Err(silent())
+}
+
+/// Như `local_dir`, và ổ mạng phải trả lời trong 5 giây.
+fn ready_dir(path: &str, stop: &AtomicBool) -> Result<String, String> {
     let dir = local_dir(path)?;
+    if !super::util::on_local_drive(&dir) {
+        answers(&dir, Duration::from_secs(5), stop, |dir| drop(std::fs::read_dir(dir).map(|mut entries| entries.next().is_some())))?;
+    }
+    Ok(dir)
+}
+
+fn folder_files(path: &str, limit: usize, stop: &AtomicBool) -> Result<String, String> {
+    let dir = ready_dir(path, stop)?;
     let f = du::list_files(&dir, limit)?;
     let mut s = format!("{dir}: {} tệp nằm trực tiếp, lớn nhất:\n", f.total);
     for it in &f.items {
@@ -789,11 +828,11 @@ const SCAN_BUDGET: Duration = Duration::from_secs(12);
 /// Quét MỘT thư mục ngay lúc được gọi (dùng lại bộ quét của trang Ổ cứng: ≤ 6 luồng, một lần gọi mỗi thư mục, không đi
 /// theo junction/symlink, không mở tệp), trả cây thư mục con lớn nhất `depth` tầng. Chỉ đọc tên / cỡ / ngày sửa.
 /// Cây quét bị bỏ ngay sau khi trả lời (không giữ RAM).
-fn scan_folder(path: &str, depth: usize, limit: usize) -> Result<String, String> {
-    let dir = local_dir(path)?;
+fn scan_folder(path: &str, depth: usize, limit: usize, stop: &AtomicBool) -> Result<String, String> {
+    let dir = ready_dir(path, stop)?;
     let t0 = Instant::now();
     let scan = du::Scan::start(0, &dir)?;
-    while !scan.is_done() && t0.elapsed() < SCAN_BUDGET {
+    while !scan.is_done() && t0.elapsed() < SCAN_BUDGET && !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(40));
     }
     let done = scan.is_done();
@@ -866,8 +905,8 @@ mod tests {
     #[test]
     fn folder_tools_refuse_network_paths() {
         for p in [r"\\server\share", "//server/share", r"\\?\C:\Windows", r"\\?\UNC\server\share", r"\\.\C:\"] {
-            assert!(folder_files(p, 5).is_err_and(|e| e.contains("mạng")), "{p}");
-            assert!(scan_folder(p, 1, 5).is_err_and(|e| e.contains("mạng")), "{p}");
+            assert!(folder_files(p, 5, &AtomicBool::new(false)).is_err_and(|e| e.contains("mạng")), "{p}");
+            assert!(scan_folder(p, 1, 5, &AtomicBool::new(false)).is_err_and(|e| e.contains("mạng")), "{p}");
         }
         assert_eq!(local_dir("C:/Users/").unwrap(), r"C:\Users");
     }
@@ -951,6 +990,23 @@ mod tests {
         assert!(Toolbox::new(None).run("metrics_history", &json!({ "minutes": 5 })).is_err());
     }
 
+    /// Ổ mạng không trả lời: báo lại sau thời hạn, và không mở thêm luồng treo thứ hai. Bấm Dừng thì thôi đợi ngay.
+    #[test]
+    fn a_silent_network_drive_does_not_hold_the_assistant() {
+        let stop = AtomicBool::new(false);
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let t0 = Instant::now();
+        assert!(answers("Q:\\", Duration::from_millis(200), &stop, move |_| held.recv().unwrap_or_default()).unwrap_err().contains("không trả lời"));
+        assert!(answers("Q:\\", Duration::from_secs(60), &stop, |_| panic!("đang có luồng treo")).is_err());
+        go.send(()).unwrap();
+        while answers("Q:\\", Duration::from_secs(5), &stop, |_| {}).is_err() {
+            assert!(t0.elapsed() < Duration::from_secs(5));
+        }
+        stop.store(true, Ordering::SeqCst);
+        assert!(answers("Q:\\", Duration::from_secs(60), &stop, |_| std::thread::sleep(Duration::from_millis(300))).is_err());
+        assert!(t0.elapsed() < Duration::from_secs(5));
+    }
+
     #[test]
     /// Quét thử ~/.cache của máy này như trợ lý (in cây thư mục).
     #[ignore] // chạy tay: cargo test --release --lib scan_folder_user_cache -- --ignored --nocapture
@@ -958,6 +1014,21 @@ mod tests {
         let home = std::env::var("USERPROFILE").unwrap();
         let out = Toolbox::new(None).run("scan_folder", &json!({ "path": format!("{home}/.cache"), "depth": 2 })).unwrap();
         println!("{out}");
+    }
+
+    /// Dừng trong lúc quét một thư mục lớn (đọc tên tệp của ổ hệ thống): tool trả lời ngay, không đợi hết 12 giây.
+    #[test]
+    fn machine_stop_ends_a_folder_scan() {
+        let mut t = Toolbox::new(None);
+        let stop = t.stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            stop.store(true, Ordering::SeqCst);
+        });
+        let t0 = Instant::now();
+        let windows = std::env::var("SystemRoot").unwrap();
+        assert!(t.run("scan_folder", &json!({ "path": windows, "depth": 1 })).is_ok());
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
     }
 
     /// Chạy thật mọi tool trên máy này (chỉ đọc) và in kết quả.

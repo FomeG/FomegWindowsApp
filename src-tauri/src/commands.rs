@@ -70,7 +70,7 @@ pub async fn apps_list(force: Option<bool>) -> Result<apps::ListOut, String> {
 #[tauri::command]
 pub async fn apps_related(id: String) -> Result<Vec<crate::core::leftovers::Found>, String> {
     blocking(move || {
-        let r = crate::core::leftovers::related(&id);
+        let r = crate::core::leftovers::related(&id, &AtomicBool::new(false));
         crate::core::leftovers::remember_shown();
         r
     })
@@ -81,7 +81,7 @@ pub async fn apps_related(id: String) -> Result<Vec<crate::core::leftovers::Foun
 #[tauri::command]
 pub async fn leftovers_scan() -> Result<crate::core::leftovers::ScanOut, String> {
     blocking(|| {
-        let r = crate::core::leftovers::scan();
+        let r = crate::core::leftovers::scan(&AtomicBool::new(false));
         crate::core::leftovers::remember_shown();
         r
     })
@@ -955,6 +955,7 @@ pub async fn ai_send(
         // bộ tool chỉ đọc cho lượt này (lấy mẫu khi được gọi, bỏ đi khi xong lượt)
         let view = AppView(st.clone());
         let mut toolbox = crate::core::agent_tools::Toolbox::new(Some(&view));
+        toolbox.stop = stop.flag();
         let defs = toolbox.tools();
         let mut run = |name: &str, args: &serde_json::Value| toolbox.run(name, args);
         let kit = ai::ToolKit { defs, run: &mut run, label: crate::core::agent_tools::label };

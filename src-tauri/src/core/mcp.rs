@@ -9,6 +9,7 @@
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -172,37 +173,80 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-/// Vòng lặp stdio: mỗi dòng một tin JSON-RPC, mỗi câu trả lời một dòng. Kết thúc khi stdin đóng.
-pub fn serve(input: impl BufRead, output: impl Write) -> std::io::Result<()> {
-    serve_with(Server::default(), input, output)
+/// Mọi câu trả lời đi qua đây, mỗi câu một dòng trọn vẹn (hai luồng cùng ghi).
+fn reply<W: Write>(output: &Mutex<W>, r: &Value) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(r)?;
+    line.push(b'\n');
+    let mut out = output.lock().unwrap_or_else(|e| e.into_inner());
+    out.write_all(&line)?;
+    out.flush()
 }
 
-fn serve_with(mut server: Server, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
+/// Vòng lặp stdio: mỗi dòng một tin JSON-RPC, mỗi câu trả lời một dòng. Kết thúc khi stdin đóng.
+/// Đọc trên luồng riêng để trả lời `ping` ngay cả khi một tool đang chạy (client hỏi thăm lâu không thấy trả lời là ngắt kết nối).
+fn serve_with<W: Write + Send + 'static>(mut server: Server, input: impl BufRead + Send + 'static, output: Arc<Mutex<W>>) -> std::io::Result<()> {
+    let (to, from) = mpsc::channel();
+    let out = Arc::clone(&output);
+    std::thread::spawn(move || {
+        for line in input.lines() {
+            let msg = match line {
+                Ok(line) if line.trim().is_empty() => continue,
+                Ok(line) => Ok(serde_json::from_str::<Value>(&line)),
+                Err(e) => Err(e),
+            };
+            let ping = match &msg {
+                Ok(Ok(m)) if m["method"] == "ping" && m["jsonrpc"] == "2.0" => m.get("id"),
+                _ => None,
+            };
+            let gone = match ping {
+                Some(id) => reply(&out, &json!({ "jsonrpc": "2.0", "id": id, "result": {} })).is_err(),
+                None => to.send(msg).is_err(),
+            };
+            if gone {
+                return;
+            }
         }
-        let reply = match serde_json::from_str::<Value>(&line) {
+    });
+    for msg in from {
+        let answer = match msg? {
             Ok(msg) => server.handle(&msg),
             Err(_) => Some(error(Value::Null, -32700, "parse error")),
         };
-        if let Some(r) = reply {
-            serde_json::to_writer(&mut output, &r)?;
-            output.write_all(b"\n")?;
-            output.flush()?;
+        if let Some(r) = answer {
+            reply(&output, &r)?;
         }
     }
     Ok(())
 }
 
 pub fn serve_stdio() -> std::io::Result<()> {
-    serve(std::io::stdin().lock(), std::io::stdout().lock())
+    serve_with(Server::default(), std::io::BufReader::new(std::io::stdin()), Arc::new(Mutex::new(std::io::stdout())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Các câu trả lời cho những dòng này (không nối app thật).
+    fn answers(input: String) -> Vec<Value> {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        serve_with(Server { pipe: None, ..Server::default() }, std::io::Cursor::new(input), Arc::clone(&out)).unwrap();
+        let out = out.lock().unwrap();
+        std::str::from_utf8(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    /// `ping` không đợi tool đang chạy: tin gửi sau mà trả lời trước (tiến trình cần ~0,5 s để đo tốc độ CPU).
+    #[test]
+    fn ping_is_answered_while_a_tool_runs() {
+        let input = [
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_processes","arguments":{"limit":1}}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"ping"}),
+            json!({"jsonrpc":"2.0","method":"ping"}),
+        ];
+        let replies = answers(input.iter().map(|m| format!("{m}\n")).collect());
+        assert_eq!(replies.iter().map(|r| &r["id"]).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(replies[0], json!({"jsonrpc":"2.0","id":2,"result":{}}));
+    }
 
     #[test]
     fn speaks_json_rpc_and_only_lists_read_only_tools() {
@@ -219,10 +263,7 @@ mod tests {
         .map(Value::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-        let mut out = Vec::new();
-        // không nối app thật trong test
-        serve_with(Server { pipe: None, ..Server::default() }, input.as_bytes(), &mut out).unwrap();
-        let replies: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let replies = answers(input);
         assert_eq!(replies.len(), 6, "thông báo không được trả lời");
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
         let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();

@@ -1454,7 +1454,8 @@ fn short_date(ms: i64) -> String {
 }
 
 /// Danh sách cho model: lọc theo tên, sắp theo dung lượng / tên / ngày cài. Đo thư mục cài đặt khi `measure`.
-pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: bool, measure_now: bool) -> String {
+/// `measure_now` = đo thư mục cài đặt trước (tối đa 10 s, tới khi `stop`).
+pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: bool, measure_now: bool, stop: &AtomicBool) -> String {
     let all = list();
     let needle = name.map(|n| n.to_lowercase());
     let mut apps: Vec<&App> = all
@@ -1465,7 +1466,7 @@ pub fn ai_report(name: Option<&str>, sort: &str, limit: usize, include_system: b
         .collect();
     if measure_now {
         let paths: Vec<String> = apps.iter().map(|a| a.location.clone()).collect();
-        measure(&paths, Duration::from_secs(10), &AtomicBool::new(false), |_, _, _, _| {});
+        measure(&paths, Duration::from_secs(10), stop, |_, _, _, _| {});
     }
     let size = |a: &App| cached_size(&a.location).map(|v| v.0).unwrap_or(a.est_bytes);
     match sort {
@@ -1725,7 +1726,7 @@ mod tests {
             n.fetch_add(1, Ordering::Relaxed);
         });
         println!("đo {} thư mục: {} ms", n.load(Ordering::Relaxed), t0.elapsed().as_millis());
-        let rep = ai_report(None, "size", 10, false, false);
+        let rep = ai_report(None, "size", 10, false, false, &AtomicBool::new(false));
         assert!(rep.len() <= SUMMARY_MAX + 200);
     }
 }

@@ -565,10 +565,9 @@ fn dedup(v: &mut Vec<Found>) {
     *v = keep;
 }
 
-/// Đo dung lượng các thư mục (song song, có hạn), bỏ mục rỗng không đáng kể.
-fn measure(v: &mut [Found], budget: Duration) {
+/// Đo dung lượng các thư mục (song song, có hạn), bỏ mục rỗng không đáng kể. `stop` = thôi đo (người dùng bấm Dừng trợ lý).
+fn measure(v: &mut [Found], budget: Duration, stop: &AtomicBool) {
     let until = Instant::now() + budget;
-    let stop = AtomicBool::new(false);
     let next = AtomicUsize::new(0);
     let res: Mutex<Vec<(usize, apps::Walked)>> = Mutex::new(Vec::new());
     let paths: Vec<(usize, String)> = v.iter().enumerate().map(|(i, f)| (i, f.path.clone())).collect();
@@ -579,7 +578,7 @@ fn measure(v: &mut [Found], budget: Duration) {
                 while let Some((i, p)) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
                     // đo rồi (≤ 10 phút, chưa bị xoá / đổi) -> dùng lại
                     let w = apps::cached_walk(p).unwrap_or_else(|| {
-                        let w = apps::walk(p, until, &stop, &mut buf);
+                        let w = apps::walk(p, until, stop, &mut buf);
                         apps::remember_walk(p, &w);
                         w
                     });
@@ -637,7 +636,7 @@ fn ctx(list: &[App]) -> Arc<Ctx> {
 // ---------------- thư mục liên quan của một app ----------------
 
 /// Thư mục cài đặt + các thư mục liên quan của app `id`, đã đo. Thư mục cài đặt luôn đứng đầu.
-pub fn related(id: &str) -> Result<Vec<Found>, String> {
+pub fn related(id: &str, stop: &AtomicBool) -> Result<Vec<Found>, String> {
     let apps::ListOut { apps: list, unread, .. } = apps::list();
     let app = list.iter().find(|a| a.id == id).cloned().or_else(|| apps::find(id)).ok_or_else(|| tr!("apps.err.gone"))?;
     let cx = ctx(&list);
@@ -704,7 +703,7 @@ pub fn related(id: &str) -> Result<Vec<Found>, String> {
             out.insert(0, f);
         }
     }
-    measure(&mut out, RELATED_BUDGET);
+    measure(&mut out, RELATED_BUDGET, stop);
     Ok(out)
 }
 
@@ -931,7 +930,7 @@ fn old_install(id: &Ident, owners: &Owners) -> Option<Found> {
     })
 }
 
-pub fn scan() -> ScanOut {
+pub fn scan(stop: &AtomicBool) -> ScanOut {
     let t0 = Instant::now();
     let read = apps::list();
     note_seen(&read);
@@ -1011,7 +1010,7 @@ pub fn scan() -> ScanOut {
 
     protect(&mut out);
     dedup(&mut out);
-    measure(&mut out, SCAN_BUDGET.saturating_sub(t0.elapsed()).max(Duration::from_secs(3)));
+    measure(&mut out, SCAN_BUDGET.saturating_sub(t0.elapsed()).max(Duration::from_secs(3)), stop);
     let now = chrono::Utc::now().timestamp_millis();
     // dữ liệu app Store mồ côi = thư mục trong %LOCALAPPDATA%\Packages (so theo đường dẫn, không theo nhãn đã dịch)
     let store_dir = format!("{}\\Packages\\", env("LOCALAPPDATA")).to_lowercase();
@@ -1276,14 +1275,14 @@ mod tests {
         let list = apps::list().apps;
         for a in list.iter().filter(|a| a.kind == "win32").take(6) {
             let t = Instant::now();
-            let r = related(&a.id).unwrap();
+            let r = related(&a.id, &AtomicBool::new(false)).unwrap();
             println!("== {} ({} ms)", a.name, t.elapsed().as_millis());
             for f in r {
                 println!("   {} | {} | {} | sure={} shared={:?}", f.area, f.path, du::sz(f.bytes), f.sure, f.shared);
             }
         }
         let t = Instant::now();
-        let s = scan();
+        let s = scan(&AtomicBool::new(false));
         println!("== còn sót: {} mục, {} ms, lỗi WA: {:?}", s.items.len(), t.elapsed().as_millis(), s.windowsapps_error);
         for f in s.items.iter().take(15) {
             println!("   [{}] {} | {} | {} | {}", f.kind, f.area, f.path, du::sz(f.bytes), f.reason);
@@ -1308,11 +1307,11 @@ mod timing {
         let ids: Vec<String> = apps::list().apps.iter().filter(|a| a.kind == "win32").take(5).map(|a| a.id.clone()).collect();
         for (i, id) in ids.iter().enumerate() {
             let t = Instant::now();
-            let r = related(id).unwrap();
+            let r = related(id, &AtomicBool::new(false)).unwrap();
             println!("related #{i}: {} mục, {} ms", r.len(), t.elapsed().as_millis());
         }
         let t = Instant::now();
-        let _ = related(&ids[0]).unwrap();
+        let _ = related(&ids[0], &AtomicBool::new(false)).unwrap();
         println!("related #0 lần 2 (đo đã nhớ): {} ms", t.elapsed().as_millis());
     }
 }

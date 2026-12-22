@@ -114,6 +114,11 @@ impl Stop {
         self.flag.load(Ordering::SeqCst)
     }
 
+    /// Cờ này, cho các công cụ đang chạy.
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.flag)
+    }
+
     /// Đặt cờ TRƯỚC rồi mới đóng kết nối, để lỗi do đóng kết nối được hiểu là "đã dừng". Gọi được từ luồng cửa sổ.
     pub fn stop(&self) {
         self.flag.store(true, Ordering::SeqCst);
