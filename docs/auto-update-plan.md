@@ -70,8 +70,14 @@ Build trên máy giữ nguyên (exe portable, `bundle.active: false`). CI thêm 
 - **Vì sao perMachine (Program Files)**: app có thể được mở lại bằng quyền Admin; exe trong `%LOCALAPPDATA%` thì chương trình thường nào cũng ghi đè được rồi chờ bạn mở bằng Admin (leo thang quyền). Program Files chỉ Admin sửa được.
 - `productName` của bộ cài dùng dấu nháy cong `’` ("Vietnamese’s Ultimate W App"): script NSIS của Tauri đặt đường dẫn shortcut trong dấu nháy đơn, dấu `'` thường làm makensis lỗi ("macro NSISCOMCALL requires 4 parameter(s), passed 9"). Tên cửa sổ vẫn là tên gốc (`app.windows[].title`).
 - `mainBinaryName: fomeg-windows-app` giữ tên exe sau khi cài (named pipe của MCP kiểm tra tên tiến trình này).
-- Bộ cài NSIS bằng tiếng Anh (trong app vẫn theo ngôn ngữ người dùng chọn).
+- Bộ cài có tiếng Anh và tiếng Việt, theo ngôn ngữ hiển thị của Windows (`languages`, tiếng Anh đứng đầu là ngôn ngữ dự phòng). Chữ riêng của app nằm trong `hooks.nsh` (`LangString`, đủ 2 ngôn ngữ).
+- `windows/hooks.nsh` (`installerHooks`):
+  - Chỉ nhận thư mục trong Program Files: trang chọn thư mục khoá nút Cài đặt, thư mục nhớ từ bản cũ nằm ngoài thì về mặc định, `/S /D=` nằm ngoài thì từ chối. Riêng cập nhật trong app (`/UPDATE`) cài đè đúng chỗ cũ, app nhắc ở Cài đặt → Thông tin.
+  - Đổi thư mục mà không gỡ bản cũ: xoá exe cũ, chuyển shortcut và mục "Chạy app cùng Windows".
+  - Gỡ thật: xoá mục đó và chương trình MCP. Bộ cài mới gọi bộ gỡ cũ (`$EXEDIR = $INSTDIR`) thì giữ. Tích ô xoá dữ liệu: xoá `%LOCALAPPDATA%\fomeg-windows-app`, thư mục WebView2 và khoá registry (giữ khoá `Disabled` khi còn mục). Dùng `rd /s /q` vì `RMDir /r` của NSIS đi theo liên kết thư mục.
+  - Cập nhật không thành: mở lại bản đang có bằng quyền thường.
 - Tauri CLI ký bộ cài rồi **tự kiểm chữ ký bằng `plugins.updater.pubkey` của cấu hình**; `tauri.conf.json` để `""` nên `release.yml` ghi variable `TAURI_UPDATER_PUBKEY` vào `tauri.release.conf.json` ngay trước khi build (chỉ trên máy CI). Thiếu bước này: bộ cài build xong nhưng lệnh lỗi "failed to decode pubkey: Missing comment in public key".
+- Chỉ kiểm bộ cài có biên dịch được không (không ký, ~10 giây, cần sẵn `target\debug\fomeg-windows-app.exe`): `npx tauri bundle --debug --bundles nsis --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 - Thử bộ cài trên máy: đặt `TAURI_SIGNING_PRIVATE_KEY` (+ `_PASSWORD`), tạm điền nội dung `.key.pub` vào `plugins.updater.pubkey` của `tauri.release.conf.json` (đừng commit), rồi `npm run build:setup` (bản này không có repo nhúng nên không tự cập nhật).
 - Cache CI: chỉ lần chạy trên `main` lưu cache Rust (PR đọc được cache của main, cache tạo trong PR thì PR khác không dùng được). Lần đầu sau khi đổi đường dẫn cache (vd. chuyển sang workspace) build từ đầu ~10 phút, các lần sau chỉ biên dịch lại crate của app.
 

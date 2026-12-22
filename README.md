@@ -194,7 +194,7 @@ Các nhóm cài đặt:
 
 **Khay hệ thống:** bấm nút đóng (X) thì app ẩn xuống khay cạnh đồng hồ và vẫn chạy nền. Bấm vào icon để mở lại cửa sổ; chuột phải vào icon → **Thoát** để tắt hẳn. Nếu muốn nút đóng thoát app như thường, tắt tuỳ chọn "Thu xuống khay hệ thống khi đóng cửa sổ" ở **Cài đặt → Windows**. Mở app lần nữa khi nó đang chạy sẽ hiện lại cửa sổ đang có, không mở thêm bản thứ hai.
 
-**Chạy cùng Windows:** bật "Chạy app cùng Windows" ở **Cài đặt → Windows** thì mỗi lần bạn đăng nhập, app tự mở và nằm ở khay hệ thống, không hiện cửa sổ; bấm icon khay để mở. Chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. Đó là mục `fomeg-windows-app` trong khoá Run của tài khoản (thấy ở trang Khởi động và Task Manager, tắt được ở cả hai nơi); tắt tuỳ chọn hoặc gỡ app là mục bị xoá (kể cả khi cài lại bằng tay và chọn "Uninstall before installing": bật lại ở Cài đặt → Windows).
+**Chạy cùng Windows:** bật "Chạy app cùng Windows" ở **Cài đặt → Windows** thì mỗi lần bạn đăng nhập, app tự mở và nằm ở khay hệ thống, không hiện cửa sổ; bấm icon khay để mở. Chưa mở cửa sổ thì app chưa vẽ giao diện, chưa quét gì. Đó là mục `fomeg-windows-app` trong khoá Run của tài khoản (thấy ở trang Khởi động và Task Manager, tắt được ở cả hai nơi); tắt tuỳ chọn hoặc gỡ app là mục bị xoá. Cập nhật hay chạy bộ cài mới đè lên thì tuỳ chọn giữ nguyên.
 
 **Quyền Admin:** app mở bằng quyền thường. Khi cần đổi dịch vụ, mục khởi động của cả máy, biến hệ thống hay quét cả ổ nhanh, bấm **Mở lại bằng quyền Admin** ở thanh trạng thái, ở dòng đếm của trang hoặc trong thông báo lỗi: Windows hỏi UAC rồi app mở lại ở đúng trang đang xem. Lúc đó tiêu đề cửa sổ ghi "Quản trị viên", và đóng cửa sổ là thoát hẳn.
 
@@ -230,7 +230,7 @@ Bấm nút trên thẻ sẽ mở một popup. App kiểm tra lại từng mục 
 - Khoá API được mã hoá bằng DPAPI của Windows và chỉ lưu trên máy này (`%LOCALAPPDATA%\fomeg-windows-app\ai.json`). Khoá không hiện lại sau khi lưu.
 - App gọi thẳng tới nhà cung cấp bạn chọn qua HTTPS, không qua máy chủ trung gian nào.
 - Giá trị của biến môi trường trông như bí mật luôn bị che. Mật khẩu / token trong dòng lệnh của tiến trình được che theo các dạng thường gặp trước khi gửi (không chắc bắt được hết).
-- Cuộc trò chuyện được lưu mã hoá bằng DPAPI trong `%LOCALAPPDATA%\fomeg-windows-app\chats\` (tối đa 20 cuộc). Phần suy luận nội bộ của model không được lưu; kết quả tra cứu cũ chỉ giữ cho vài lượt cuối. Tắt **Giữ cuộc trò chuyện khi đóng app** để không lưu gì và xoá các cuộc đã lưu. Gỡ cài đặt app không xoá thư mục này.
+- Cuộc trò chuyện được lưu mã hoá bằng DPAPI trong `%LOCALAPPDATA%\fomeg-windows-app\chats\` (tối đa 20 cuộc). Phần suy luận nội bộ của model không được lưu; kết quả tra cứu cũ chỉ giữ cho vài lượt cuối. Tắt **Giữ cuộc trò chuyện khi đóng app** để không lưu gì và xoá các cuộc đã lưu. Gỡ cài đặt app chỉ xoá thư mục này khi bạn tích ô xoá dữ liệu.
 - Liên kết trong câu trả lời hiện dạng chữ, không bấm được.
 
 <!-- ảnh: screenshots/tro-ly-ai.png – panel Trợ lý AI đang trả lời, có các bước "Đã xem …" và một thẻ đề xuất -->
@@ -321,8 +321,8 @@ Số đo trên máy thử:
    Get-FileHash .\fomeg-windows-app_<phiên bản>_x64-setup.exe -Algorithm SHA256
    ```
 
-3. Chạy bộ cài (bộ cài bằng tiếng Anh). Nếu SmartScreen báo "Windows protected your PC", chọn **More info → Run anyway**. Cảnh báo này xuất hiện vì bộ cài chưa có chữ ký Authenticode.
-4. App được cài cho toàn máy vào Program Files, nên Windows hỏi UAC khi cài và khi cập nhật. Mở app thì không hỏi.
+3. Chạy bộ cài (tiếng Việt hoặc tiếng Anh, theo ngôn ngữ hiển thị của Windows). Nếu SmartScreen báo "Windows protected your PC", chọn **More info → Run anyway**. Cảnh báo này xuất hiện vì bộ cài chưa có chữ ký Authenticode.
+4. App được cài cho toàn máy vào Program Files, nên Windows hỏi UAC khi cài và khi cập nhật. Mở app thì không hỏi. Bộ cài chỉ nhận thư mục nằm trong Program Files, vì ở đó chương trình khác không thay được tệp của app. Bản cũ đang nằm ở nơi khác thì chạy bộ cài mới là app được chuyển vào Program Files, dữ liệu và cài đặt giữ nguyên.
 
 ### Cập nhật
 
@@ -376,7 +376,9 @@ Máy chủ MCP không mở cổng mạng.
 Hãy cài `setup.exe` một lần. Ở lần mở đầu tiên, app tự chuyển dữ liệu cũ sang tên mới: cấu hình AI, cache, log, mục khởi động đã tắt, tuỳ chọn giao diện.
 
 **Gỡ app thế nào?**
-Gỡ như mọi ứng dụng khác, trong Settings → Apps → Installed apps của Windows. Nếu muốn xoá sạch, xoá thêm các thư mục và khoá ở mục [Dữ liệu app ghi ra](#dữ-liệu-app-ghi-ra). Nên bật lại trước những mục RunOnce / Policy đã tắt mà bạn còn muốn giữ, vì bản sao của chúng nằm trong khoá `HKCU\Software\fomeg-windows-app\Disabled`.
+Gỡ như mọi ứng dụng khác, trong Settings → Apps → Installed apps của Windows. Mục "Chạy app cùng Windows" và chương trình MCP luôn được xoá; ứng dụng AI nào đang nối tới máy chủ MCP thì bạn tự bỏ nó trong ứng dụng đó (với Claude Code: `claude mcp remove fomeg-windows-app`).
+
+Tích ô xoá dữ liệu ứng dụng trong bộ gỡ để xoá luôn mọi thứ ở mục [Dữ liệu app ghi ra](#dữ-liệu-app-ghi-ra) của tài khoản đang gỡ, trừ thư mục log bạn tự chọn. Nếu còn mục RunOnce / Policy đang tắt, khoá `HKCU\Software\fomeg-windows-app\Disabled` được giữ lại (bộ gỡ có báo), vì đó là bản duy nhất của các mục này: muốn dùng tiếp thì bật lại trong app trước khi gỡ.
 
 ## Dành cho nhà phát triển
 

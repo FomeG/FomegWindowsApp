@@ -245,6 +245,7 @@ export default {
 
   'settings.about.app': 'App',
   'settings.about.app_desc': 'Manage startup, services, processes, disks, apps and cleanup.',
+  'settings.about.outside': 'The app is outside Program Files, so another program can replace its file. Download the latest installer and run it: the app moves to Program Files and keeps its data and settings.',
   'settings.about.update': 'Check for updates',
   'settings.about.update_desc': 'Checks 10 seconds after launch, then every 6 hours while the window is open. It only notifies, never installs by itself: you choose Update, Later or Skip this version.',
   'settings.about.data': 'Data folder',

@@ -28,6 +28,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Chọn nguồn mặc định của trang Khởi động dễ hơn.** Ở Cài đặt → Các trang, tích trực tiếp các nguồn muốn thấy khi mở trang (có hai nút chọn nhanh "Như Task Manager" và "Mọi nguồn") thay cho công tắc cũ; nút "Về mặc định" ở trang Khởi động đưa về đúng lựa chọn này.
 - **Lịch sử hiệu năng tốn ít RAM hơn.** 15 phút gần nhất vẫn giữ từng mẫu; phần cũ hơn gộp thành một điểm mỗi 5 giây, giữ giá trị cao nhất nên các đỉnh ngắn vẫn hiện trên biểu đồ.
 - **Hỏi lại trước những việc dễ bấm nhầm.** "Khởi động lại" ở trang Tiến trình luôn hỏi trước và chỉ dùng được khi nhóm có một bản đang chạy; đổi kiểu, chạy hoặc dừng từ 2 dịch vụ, tắt từ 2 mục khởi động và xoá khoá API đã lưu cũng hỏi trước, kèm tên từng mục. Tắt / mở từng mục khởi động vẫn đổi ngay như cũ.
+- **Bộ cài có tiếng Việt và chỉ cài vào Program Files.** Bản cũ nằm ở nơi khác thì chạy bộ cài mới là app được chuyển vào Program Files, giữ nguyên dữ liệu và cài đặt; Cài đặt → Thông tin có nhắc khi app đang nằm ngoài Program Files.
 - **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
 
 ### Sửa lỗi
@@ -45,6 +46,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Đề xuất dọn dẹp của trợ lý AI không tích sẵn mục cần cân nhắc.** Các mục như Thùng rác có lời nhắc kèm lý do để bạn tự quyết.
 - **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại; popup bản mới có thêm nút "Huỷ tải".
 - **Cập nhật không thành thì app vẫn mở.** Khi bạn chọn Không ở câu hỏi của Windows hoặc bộ cài không chạy được, app giữ nguyên cửa sổ và báo lý do thay vì biến mất. App còn mở ở một tài khoản Windows khác thì app nói rõ trước khi tải.
+- **Ô xoá dữ liệu khi gỡ app xoá đúng dữ liệu của app.** Tích ô này trong bộ gỡ thì cấu hình AI, cuộc trò chuyện, lịch sử và log của app được xoá hết thay vì còn nằm lại; chương trình MCP luôn được xoá khi gỡ. Các mục khởi động đang tắt mà app cất giữ thì không bị xoá, bộ gỡ có báo.
 
 ### Bảo mật
 

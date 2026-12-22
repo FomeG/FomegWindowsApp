@@ -448,6 +448,7 @@
       {:else if tab === 'about'}
         <h2 class="opt-group">{t('settings.about.app')}</h2>
         <OptionRow glyph="info" title="Vietnamese's Ultimate W App" desc={t('settings.about.app_desc')}>
+          {#snippet below()}{#if updater.info?.enabled && !store.settings.exe_protected}<span class="small warn-text"><Glyph name="warning" size={11} /> {t('settings.about.outside')}</span>{/if}{/snippet}
           <span class="mono small muted">{APP_VERSION}</span>
         </OptionRow>
         {#if updater.info?.enabled}

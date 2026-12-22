@@ -251,6 +251,7 @@ export default {
   // Thông tin
   'settings.about.app': 'Ứng dụng',
   'settings.about.app_desc': 'Quản lý khởi động, dịch vụ, tiến trình, ổ đĩa, ứng dụng và dọn dẹp.',
+  'settings.about.outside': 'App đang nằm ngoài Program Files nên chương trình khác có thể thay tệp của app. Tải bộ cài mới nhất rồi chạy: app được chuyển vào Program Files, dữ liệu và cài đặt giữ nguyên.',
   'settings.about.update': 'Tự kiểm tra bản mới',
   'settings.about.update_desc': 'Kiểm tra 10 giây sau khi mở app, rồi mỗi 6 giờ khi cửa sổ đang mở. Chỉ báo, không tự cài: bạn chọn Cập nhật, Để sau hoặc Bỏ qua bản này.',
   'settings.about.data': 'Thư mục dữ liệu',

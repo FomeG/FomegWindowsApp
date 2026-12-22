@@ -10,6 +10,7 @@
     "windows": {
       "nsis": {
         "installMode": "perMachine",
+        "languages": ["English", "Vietnamese"],
         "installerHooks": "./windows/hooks.nsh"
       }
     }

@@ -28,6 +28,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Easier default sources for the Startup page.** In Settings → Pages, tick the sources you want to see when the page opens (with the presets "Like Task Manager" and "All sources") instead of the old switch; the Startup page's "Reset to default" button returns to this choice.
 - **Performance history uses less RAM.** The last 15 minutes still keep every sample; older data is merged into one point per 5 seconds that keeps the highest value, so short spikes still show on the charts.
 - **The app asks before actions that are easy to trigger by mistake.** "Restart" on the Processes page always asks first and works only when the group has a single running instance; changing the mode of, starting or stopping 2 or more services, disabling 2 or more startup items and deleting a saved API key also ask first and list the names. Switching a single startup item still takes effect right away.
+- **The installer speaks Vietnamese and only installs into Program Files.** If an older copy is somewhere else, running the new installer moves the app into Program Files and keeps its data and settings; Settings → About reminds you while the app is outside Program Files.
 - **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
 
 ### Fixed
@@ -45,6 +46,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The AI assistant's cleanup proposals no longer pre-tick items that need a second thought.** Items such as the Recycle Bin come with a note and the reason, so you decide.
 - **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again; the new version popup also has a "Cancel download" button.
 - **The app stays open when an update doesn't go through.** If you answer No to Windows' question or the installer can't run, the app keeps its window and says why instead of disappearing. If the app is also open in another Windows account, it says so before downloading.
+- **The uninstaller's delete data box deletes the app's real data.** With the box ticked, the AI settings, conversations, history and log of the app are removed instead of being left behind; the MCP program is always removed on uninstall. Turned-off startup entries kept by the app are not deleted, and the uninstaller says so.
 
 ### Security
 
