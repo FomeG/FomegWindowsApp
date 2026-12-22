@@ -13,11 +13,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use ureq::http::{HeaderValue, Response, Uri};
 use ureq::typestate::WithBody;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{LocalFree, HLOCAL};
-use windows::Win32::Security::Cryptography::{
-    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-};
 
 const DEFAULT_MODEL: &str = "claude-opus-5-5";
 const DEFAULT_EFFORT: &str = "medium";
@@ -524,56 +519,7 @@ pub fn list_models(provider: &str) -> Result<Vec<String>, String> {
 }
 
 fn dpapi(bytes: &mut [u8], protect: bool) -> Result<Vec<u8>, String> {
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(bytes.len()).map_err(|_| tr!("ai.err.key_too_long"))?,
-        pbData: bytes.as_mut_ptr(),
-    };
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    // Windows chỉ đọc vùng input và cấp phát vùng output bằng LocalAlloc.
-    let result = unsafe {
-        if protect {
-            CryptProtectData(
-                &input,
-                PCWSTR::null(),
-                None,
-                None,
-                None,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
-            )
-        } else {
-            CryptUnprotectData(
-                &input,
-                None,
-                None,
-                None,
-                None,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
-            )
-        }
-    };
-    let mut data = Vec::new();
-    if !output.pbData.is_null() {
-        // Vùng nhớ do DPAPI cấp phát vẫn hợp lệ cho đến khi gọi LocalFree.
-        unsafe {
-            if result.is_ok() {
-                let output_bytes =
-                    std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
-                data.extend_from_slice(output_bytes);
-                output_bytes.fill(0);
-            }
-            let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
-        }
-    }
-    result.map_err(|_| {
-        if protect {
-            tr!("ai.err.dpapi_protect")
-        } else {
-            tr!("ai.err.dpapi_unprotect")
-        }
-    })?;
-    Ok(data)
+    super::util::dpapi(bytes, protect).map_err(|_| if protect { tr!("ai.err.dpapi_protect") } else { tr!("ai.err.dpapi_unprotect") })
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

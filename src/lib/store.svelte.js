@@ -177,6 +177,16 @@ class Store {
     const todo = items.filter((it) => !this.pending.has(it.id) && it.on !== on);
     const results = new Map(items.filter((it) => it.on === on).map((it) => [it.id, '']));
     if (!todo.length) return results;
+    // bản sao do phiên bản cũ của app cất ở phần registry của tài khoản, chương trình khác sửa được: cho xem đúng lệnh sẽ ghi lại
+    const old = on ? todo.filter((it) => it.user_backup) : [];
+    if (old.length) {
+      const yes = await this.confirm({
+        title: t('startup.confirm.restore_title'),
+        message: [t('startup.confirm.restore', { count: old.length }), ...old.map((it) => `${it.name}\n${it.command}`)].join('\n\n'),
+        okLabel: t('startup.confirm.restore_ok'),
+      });
+      if (!yes) return results;
+    }
     const originals = new Map(todo.map((it) => [it.id, it]));
     // optimistic
     this.#replace('startup', new Map(todo.map((it) => [it.id, { ...it, on }])));

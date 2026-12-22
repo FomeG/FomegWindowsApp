@@ -27,6 +27,7 @@ pub fn run() {
         move_dir(&base.join(OLD_WEBVIEW), &base.join(NEW_WEBVIEW), false);
     }
     registry();
+    super::env_vars::encrypt_old_history();
 }
 
 /// Đổi tên thư mục; không được (tệp đang mở, vd. MCP cũ đang chạy) thì chép từng tệp cấp 1. `data` = thư mục dữ liệu
@@ -67,8 +68,7 @@ fn move_dir(old: &Path, new: &Path, data: bool) {
 fn registry() {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let Ok(old) = hkcu.open_subkey_with_flags(format!(r"{OLD_REG}\Disabled"), KEY_READ) else { return };
-    let Some(new_path) = super::registry::BACKUP_KEY.strip_prefix(r"HKCU\") else { return };
-    let Ok((new, _)) = hkcu.create_subkey(new_path) else { return };
+    let Ok((new, _)) = hkcu.create_subkey(super::registry::BACKUP_SUB) else { return };
     let mut ok = true;
     let (values, skipped) = util::reg_values_full(&old);
     ok &= skipped == 0; // có giá trị không đọc được thì giữ lại khoá cũ

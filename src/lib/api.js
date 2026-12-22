@@ -160,8 +160,11 @@ export const envList = () => call('env_list');
 /** Đặt (`value` chuỗi) hoặc xoá (`value` null) biến. `base` = giá trị gốc đang hiện (null = chưa có). Trả { change, conflict }: conflict =
  *  { current } khi giá trị trong Windows đã khác base (chưa ghi gì); cả hai null = không đổi gì. */
 export const envSet = (scope, name, value, base) => call('env_set', { scope, name, value, base });
-/** Hoàn tác thay đổi `id` của lịch sử; trả như envSet (conflict: biến đã đổi tiếp sau thay đổi đó). */
-export const envRestore = (id) => call('env_restore', { id });
+/** Hoàn tác thay đổi `id` của lịch sử; trả như envSet (conflict: biến đã đổi tiếp sau thay đổi đó). `old` = giá trị sẽ được đặt lại
+ *  mà trang đang hiện (null = xoá biến); lịch sử không còn khớp -> lỗi. */
+export const envRestore = (id, old) => call('env_restore', { id, old });
+/** Xoá lịch sử hoàn tác. */
+export const envHistoryClear = () => call('env_history_clear');
 
 // ---------- Ứng dụng đã cài (docs/contract-v2.md "Apps") ----------
 /** { apps: [App], took_ms, store_error } */

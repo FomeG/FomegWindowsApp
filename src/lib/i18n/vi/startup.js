@@ -88,6 +88,9 @@ export default {
   'startup.svc.confirm.was_off': '{n} dịch vụ trong số này đang tắt hẳn và sẽ được bật lại.',
   'startup.confirm.disable_title': 'Tắt mục khởi động',
   'startup.confirm.disable': 'Tắt {n} mục? Chúng sẽ không tự chạy cùng Windows nữa.',
+  'startup.confirm.restore_title': 'Bật lại mục của cả máy',
+  'startup.confirm.restore': 'Phiên bản cũ của app cất mục này ở nơi chương trình khác sửa được. Khi bật, lệnh dưới đây sẽ chạy lúc đăng nhập cho mọi tài khoản. Chỉ bật nếu bạn nhận ra lệnh.',
+  'startup.confirm.restore_ok': 'Bật lại',
   'startup.confirm.more': 'và {n} mục khác',
   'startup.svc.confirm.disable': 'Tắt hẳn {count} dịch vụ? Dịch vụ bị tắt hẳn sẽ không chạy kể cả khi app cần. Nếu không chắc, hãy dùng "Thủ công".',
 

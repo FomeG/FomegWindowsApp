@@ -110,7 +110,7 @@ write-tested before it is saved to `<data_dir>\log_dir.txt`; an existing `log.tx
 `Item` is documented on the struct in `core/mod.rs` (`kind`, `key1`–`key3`). A service appears twice: `Svc` in `services` and a `Service` copy in `startup`.
 
 - `scan()` → `{ startup: Item[], services: Item[], took_ms, timings: [[name, ms]], warnings: string[] }`
-- `toggle_items({ items, on })` → `[{ id, ok, item?, error? }]` — `item` = the entry read again after the change.
+- `toggle_items({ items, on })` → `[{ id, ok, item?, error? }]` — `item` = the entry read again after the change. RunOnce / Policy entries (`RegMove`) are refused when their command is no longer the one in `item`, when the original key is not one of the four known keys, or when another command already has that name. `item.user_backup`: a machine-wide entry an older version stored in HKCU; the page shows the command and asks before enabling it.
 - `service_set_mode({ names, mode })` → `[{ name, ok, error?, service? }]` — `mode` ∈ auto|delayed|demand|disabled. `service` is the state read again, also on failure.
 - `service_control({ names, action })` → same rows — `action` ∈ start|stop; waits for each service, all in parallel.
 - `open_location({ item })` — selects its file in Explorer, or shows where the entry is stored when the file is gone (Registry Editor, Task Scheduler, Services, Startup folder).
@@ -423,15 +423,16 @@ block in `SYSTEM` (`core/ai.rs`).
 | --- | --- | --- |
 | `env_list` | – | `{ vars: [Var], can_system: bool, took_ms, history: [Change], errors: { user, system, history } }` (history oldest first). `errors.*` = translated text when that scope or the undo history could not be read, else `null`; the rest is still returned |
 | `env_set` | `scope: "user"\|"system"`, `name`, `value: string \| null` (null = delete), `base: string \| null` (the raw value the page shows, null = no such variable) | `Outcome` |
-| `env_restore` | `id` | `Outcome` – puts back `old` of change `id` (recorded with `undo_of`), only while the variable still has that change’s `new` |
+| `env_restore` | `id`, `old: string \| null` (the value the page shows for that change, null = delete the variable) | `Outcome` – puts back `old` of change `id` (recorded with `undo_of`), only while the variable still has that change’s `new`; an error when the stored `old` is not the one shown |
+| `env_history_clear` | – | deletes the undo history |
 
 `Var = { name, scope, value (raw, %VAR% unexpanded), expand (REG_EXPAND_SZ), expanded, list, entries: [Entry], secret, protected, issues }`,
 `Entry = { raw, expanded, exists: bool | null (null = not a local path), dup, other (user entry already in the system variable) }`,
 `Change = { id, at (ms), scope, name, old: Val | null, new: Val | null, undo_of? }`, `Val = { value, expand }`.
 `Outcome = { change: Change | null, conflict: { current: Val | null } | null }`; both null = nothing changed. **`conflict` = nothing was written**
 because the value in the registry is no longer `base` (an installer added a Path entry while the page was open). The page then reloads and
-applies the unsaved edits to the new list (`rebase` in `env.svelte.js`); the user presses Save again. Undo of an older change asks first and, for
-lists, takes back only that change. The undo step is stored before the registry is written; if it can't be stored, or the current
+applies the unsaved edits to the new list (`rebase` in `env.svelte.js`); the user presses Save again. Undo of a system variable, or of an older change, shows what
+will change and asks first; for lists it takes back only that change. The undo step is stored before the registry is written; if it can't be stored, or the current
 value can't be read, nothing is written. The log gets scope + name, never the value.
 Errors (translated): bad scope / name, protected name deleted or saved empty, value > 32 766 chars, empty Path, missing history id, no admin
 for `system`. After every write the backend broadcasts `WM_SETTINGCHANGE "Environment"`. AI: tool `environment_variables`

@@ -54,6 +54,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Công cụ Windows và thư mục không còn mở qua liên kết tệp của tài khoản.** Dịch vụ (services.msc), Task Scheduler, thư mục Startup (trang Dịch vụ, Khởi động, Lối tắt ở Tổng quan) và "Mở thư mục cài đặt" ở trang Ứng dụng được mở thẳng từ thư mục Windows, nên chương trình đã sửa cách mở tệp `.msc` / thư mục của tài khoản không mượn được app để chạy với quyền Admin.
 - **Che mật khẩu và khoá kỹ hơn trước khi gửi cho trợ lý AI.** Biến môi trường và dòng lệnh được xét cả tên lẫn nội dung (địa chỉ có mật khẩu, chuỗi kết nối, các loại token thường gặp); nút "Hỏi AI" ở trang Tiến trình, Khởi động và Dịch vụ cũng che như vậy. Trợ lý chỉ thấy giá trị của những biến biết chắc là vô hại.
 - **Trợ lý AI và MCP không tự mở đường dẫn mạng.** Các công cụ đo thư mục chỉ nhận thư mục trên ổ của máy này.
+- **Bật lại mục khởi động và hoàn tác biến hệ thống an toàn hơn.** Mục RunOnce / Policy của cả máy khi tắt được cất ở nơi chỉ Admin sửa được, và bật lại không ghi đè mục khác trùng tên. Hoàn tác một biến hệ thống thì app cho xem sẽ thêm lại, bỏ hay thay gì rồi mới hỏi.
+- **Lịch sử biến môi trường được mã hoá.** Các giá trị cũ mà app giữ để hoàn tác không còn nằm ở dạng chữ thường trên đĩa; nút "Xoá lịch sử" ở ngăn tổng quan của trang Biến môi trường xoá hết chúng.
 - **Bộ cài bản mới được khoá từ lúc kiểm tra tới lúc chạy.** Chương trình khác không thay được tệp bộ cài sau khi app đã kiểm chữ ký.
 - **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
 

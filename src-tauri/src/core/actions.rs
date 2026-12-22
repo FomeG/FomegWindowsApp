@@ -2,7 +2,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
-use super::registry::{self, BACKUP_KEY};
+use super::registry;
 use super::scan::refresh_service;
 use super::util::log_line;
 use crate::tr;
@@ -17,14 +17,14 @@ pub fn toggle(mut it: Item, on: bool) -> Result<Item, String> {
         "Run" | "Folder" => registry::set_approved(&it.key1, &it.key2, on)?,
         "RegMove" => {
             if on {
-                let name = if it.key3.is_empty() { format!("{}|{}", it.key1, it.key2) } else { it.key3.clone() };
-                registry::move_value(BACKUP_KEY, &name, &it.key1, &it.key2)?;
+                registry::restore(&it)?;
                 it.key3.clear();
+                it.user_backup = false;
             } else {
-                let name = format!("{}|{}", it.key1, it.key2);
-                registry::move_value(&it.key1, &it.key2, BACKUP_KEY, &name)?;
-                it.key3 = name;
+                it.key3 = registry::stash(&it)?;
             }
+            // giá trị bị dời đi thì log giữ lại lệnh (đã che bí mật) để còn dựng lại được bằng tay
+            log_line(&format!("[RegMove] {}: {}", it.key2, super::secrets::redact(&it.command)));
         }
         "Task" => tasks::set_enabled(&it.key1, &it.key2, on)?,
         "Service" | "Svc" => {

@@ -197,6 +197,7 @@ function mk(o) {
     key1: o.key1 ?? '',
     key2: o.key2 ?? '',
     key3: o.key3 ?? '',
+    user_backup: !!o.user_backup,
     on: !!o.on,
     publisher: o.publisher ?? '',
     is_ms: !!o.is_ms,
@@ -377,7 +378,7 @@ function buildStartup(services) {
   for (const [name, key, src, cmd, pub, on] of regmoves) {
     out.push(mk({
       kind: 'RegMove', name, source: src, command: cmd, file_path: cmd.split(' ')[0].replace(/"/g, ''), key1: key, key2: name,
-      key3: `${key}|${name}`, on: !!on, publisher: pub, is_ms: pub === 'Microsoft Corporation',
+      key3: `${key}|${name}`, user_backup: !on && key.startsWith('HKLM'), on: !!on, publisher: pub, is_ms: pub === 'Microsoft Corporation',
       pid: name === 'HiddenMiner?' ? nextPid() : 0, _mb: name === 'HiddenMiner?' ? 880 : 0,
     }));
   }
@@ -593,6 +594,7 @@ export function createMockBackend() {
           if (s) setSvcMode(s, on ? 'auto' : 'demand');
         } else {
           it.on = on;
+          it.user_backup = false;
           if (!on) it.pid = 0;
         }
         return { id: x.id, ok: true, item: strip(it) };
@@ -944,9 +946,10 @@ export function createMockBackend() {
   handlers.env_set = async ({ scope, name, value, base }) => { await sleep(60); return envApply(scope, name, value, base ?? null); };
   // thử trong trình duyệt: mô phỏng trình cài đặt vừa thêm một mục vào Path trong lúc trang đang mở
   if (typeof window !== 'undefined') window.__envOutside = (add = String.raw`C:\Program Files\Vừa cài\bin`) => { const p = envVars.user.find(([n]) => /^path$/i.test(n)); p[1] += `;${add}`; };
-  handlers.env_restore = async ({ id }) => {
+  handlers.env_history_clear = async () => { await sleep(40); envHistory = []; };
+  handlers.env_restore = async ({ id, old }) => {
     await sleep(60);
-    const c = envHistory.find((x) => x.id === id);
+    const c = envHistory.find((x) => x.id === id && (x.old?.value ?? null) === (old ?? null));
     if (!c) throw envErr('Không tìm thấy thay đổi này trong lịch sử.', 'This change is not in the history.');
     return envApply(c.scope, c.name, c.old?.value ?? null, c.new?.value ?? null, id);
   };

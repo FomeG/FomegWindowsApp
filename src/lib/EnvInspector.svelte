@@ -366,7 +366,7 @@
       {/if}
 
       <section class="insp-card res">
-        <div class="res-head"><Glyph name="history" size={14} /><b>{t('env.ov.history')}</b></div>
+        <div class="res-head"><Glyph name="history" size={14} /><b>{t('env.ov.history')}</b>{#if env.history.length}<button type="button" class="btn xs env-clear" disabled={env.saving} onclick={() => env.clearHistory()} title={t('env.hist.clear_tip')}>{t('env.hist.clear')}</button>{/if}</div>
         {#each env.history.slice(0, 8) as c (c.id)}
           <div class="res-row env-hist">
             <button type="button" class="link-row ellipsis" onclick={() => openVar(c.scope, c.name)} title={t('env.ov.view')}>

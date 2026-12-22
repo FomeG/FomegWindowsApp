@@ -15,8 +15,8 @@ LangString fwaDirRefused 1033 "The app can only be installed inside Program File
 LangString fwaDirRefused 1066 "Chỉ cài được app vào trong Program Files."
 LangString fwaNotDeleted 1033 "Could not delete everything in:"
 LangString fwaNotDeleted 1066 "Chưa xoá hết được trong:"
-LangString fwaKeptDisabled 1033 "The registry key HKCU\Software\${FWA_ID}\Disabled was kept: it holds the startup entries you turned off in the app. Install the app again if you want to turn them back on."
-LangString fwaKeptDisabled 1066 "Khoá HKCU\Software\${FWA_ID}\Disabled được giữ lại: nó chứa các mục khởi động bạn đã tắt bằng app. Muốn bật lại chúng thì cài lại app."
+LangString fwaKeptDisabled 1033 "These registry keys were kept because they hold startup entries you turned off in the app:$R8$\r$\n$\r$\nInstall the app again if you want to turn them back on."
+LangString fwaKeptDisabled 1066 "Các khoá registry sau được giữ lại vì chứa mục khởi động bạn đã tắt bằng app:$R8$\r$\n$\r$\nMuốn bật lại chúng thì cài lại app."
 
 Var FwaOld
 Var FwaDeleteData
@@ -160,6 +160,16 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Xoá khoá registry của app; còn mục khởi động đang tắt (core/registry.rs) thì giữ và thêm vào danh sách $R8 để báo
+!macro FWA_DROP_KEY ROOT
+  EnumRegValue $R9 ${ROOT} "Software\${FWA_ID}\Disabled" 0
+  ${If} $R9 == ""
+    DeleteRegKey ${ROOT} "Software\${FWA_ID}"
+  ${Else}
+    StrCpy $R8 "$R8$\r$\n${ROOT}\Software\${FWA_ID}\Disabled"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   ; Mẫu xoá dữ liệu bằng RMDir /r: tắt phần đó, NSIS_HOOK_POSTUNINSTALL làm thay
   StrCpy $FwaDeleteData $DeleteAppDataCheckboxState
@@ -180,10 +190,10 @@ FunctionEnd
       !insertmacro FWA_RMTREE "$APPDATA\${BUNDLEID}"
       !insertmacro FWA_RMTREE "$LOCALAPPDATA\${BUNDLEID}"
       !insertmacro FWA_RMTREE "$LOCALAPPDATA\${FWA_ID}"
-      EnumRegValue $R9 HKCU "Software\${FWA_ID}\Disabled" 0
-      ${If} $R9 == ""
-        DeleteRegKey HKCU "Software\${FWA_ID}"
-      ${Else}
+      StrCpy $R8 ""
+      !insertmacro FWA_DROP_KEY HKCU
+      !insertmacro FWA_DROP_KEY HKLM
+      ${If} $R8 != ""
         MessageBox MB_OK|MB_ICONINFORMATION "$(fwaKeptDisabled)" /SD IDOK
       ${EndIf}
     ${EndIf}

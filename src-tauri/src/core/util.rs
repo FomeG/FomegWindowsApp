@@ -8,6 +8,7 @@ use crate::tr;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_INVALID_DRIVE, ERROR_NOT_READY, GENERIC_WRITE, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 use windows::Win32::Security::{GetTokenInformation, IsValidSid, TokenUser, PSID, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
@@ -349,6 +350,53 @@ pub fn read_json<T: serde::de::DeserializeOwned + Default>(p: &Path) -> std::io:
             Ok(T::default())
         }
     }
+}
+
+/// Mã hoá / giải mã bằng DPAPI của tài khoản đang chạy (tài khoản hoặc máy khác không mở được).
+pub fn dpapi(bytes: &mut [u8], protect: bool) -> windows::core::Result<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(bytes.len())?,
+        pbData: bytes.as_mut_ptr(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    // Windows chỉ đọc vùng input và cấp phát vùng output bằng LocalAlloc.
+    let result = unsafe {
+        if protect {
+            CryptProtectData(
+                &input,
+                PCWSTR::null(),
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                None,
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        }
+    };
+    let mut data = Vec::new();
+    if !output.pbData.is_null() {
+        // Vùng nhớ do DPAPI cấp phát vẫn hợp lệ cho đến khi gọi LocalFree.
+        unsafe {
+            if result.is_ok() {
+                let output_bytes =
+                    std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
+                data.extend_from_slice(output_bytes);
+                output_bytes.fill(0);
+            }
+            let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
+        }
+    }
+    result.map(|()| data)
 }
 
 /// Ghi trọn tệp: tệp tạm (tên có PID vì app và chương trình MCP cùng ghi thư mục này) -> đẩy xuống đĩa -> đổi tên. Lỗi giữa

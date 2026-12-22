@@ -39,6 +39,15 @@ startup.src.service:
 startup.err.bad_reg_key:
   vi: 'Khoá registry không hợp lệ: %{path}'
   en: 'Invalid registry key: %{path}'
+startup.err.unknown_key:
+  vi: 'Khoá gốc của mục này (%{path}) không phải RunOnce hay Policy Run nên app không ghi lại.'
+  en: 'The original key of this entry (%{path}) is not RunOnce or Policy Run, so the app does not write it back.'
+startup.err.changed:
+  vi: 'Lệnh của mục này đã đổi so với danh sách đang hiện. Hãy làm mới rồi xem lại.'
+  en: 'The command of this entry is no longer the one shown. Refresh the list and check it again.'
+startup.err.name_taken:
+  vi: 'Đã có một mục khác cùng tên trong %{key}, lệnh: %{command}. App không ghi đè; hãy xoá hoặc đổi tên một trong hai mục trong Registry Editor.'
+  en: 'Another entry with the same name is already in %{key}, command: %{command}. The app does not overwrite it; delete or rename one of the two in Registry Editor.'
 startup.err.kind_unsupported:
   vi: 'Loại mục này chưa hỗ trợ.'
   en: 'This item type is not supported yet.'

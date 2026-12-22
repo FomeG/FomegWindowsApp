@@ -1316,10 +1316,16 @@ pub async fn env_set(scope: String, name: String, value: Option<String>, base: O
     blocking(move || crate::core::env_vars::set(&scope, &name, value, base.as_deref())).await?
 }
 
-/// Hoàn tác thay đổi `id` của lịch sử.
+/// Xoá lịch sử hoàn tác (giữ giá trị cũ của các biến đã sửa).
 #[tauri::command]
-pub async fn env_restore(id: u64) -> Result<crate::core::env_vars::Outcome, String> {
-    blocking(move || crate::core::env_vars::restore(id)).await?
+pub async fn env_history_clear() -> Result<(), String> {
+    blocking(crate::core::env_vars::clear_history).await?
+}
+
+/// Hoàn tác thay đổi `id` của lịch sử. `old` = giá trị sẽ được đặt lại mà trang đang hiện (null = xoá biến).
+#[tauri::command]
+pub async fn env_restore(id: u64, old: Option<String>) -> Result<crate::core::env_vars::Outcome, String> {
+    blocking(move || crate::core::env_vars::restore(id, old.as_deref())).await?
 }
 
 // ---------------- Cổng (ports) ----------------

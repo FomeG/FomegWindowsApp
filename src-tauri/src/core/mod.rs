@@ -37,7 +37,8 @@ use serde::{Deserialize, Serialize};
 
 /// Một mục khởi động hoặc một dịch vụ. `kind` quyết định cách bật/tắt và cách khớp RAM:
 /// - `Run` / `Folder`: cờ StartupApproved (giống Task Manager). key1 = khoá StartupApproved, key2 = tên giá trị/file, key3 = khoá Run gốc / thư mục.
-/// - `RegMove`: RunOnce / Policy Run, tắt bằng cách cất giá trị sang khoá backup. key1 = khoá gốc, key2 = tên, key3 = tên trong khoá backup.
+/// - `RegMove`: RunOnce / Policy Run, tắt bằng cách cất giá trị sang khoá backup. key1 = khoá gốc, key2 = tên, key3 = tên trong khoá backup
+///   (cùng nhánh HKCU / HKLM với khoá gốc, trừ khi `user_backup`).
 /// - `Task`: Scheduled Task. key1 = thư mục task (có `\` cuối), key2 = tên task.
 /// - `Service` (tab Khởi động) / `Svc` (tab Dịch vụ): key1 = tên dịch vụ.
 /// - `Packaged`: App Store (MSIX) StartupTask. key1 = khoá registry chứa giá trị `State`.
@@ -53,6 +54,9 @@ pub struct Item {
     pub key1: String,
     pub key2: String,
     pub key3: String,
+    /// RegMove đang tắt: mục của cả máy mà bản sao nằm trong HKCU (bản cũ của app cất ở đó, chương trình khác sửa được) -> giao diện cho
+    /// xem lệnh rồi hỏi trước khi bật.
+    pub user_backup: bool,
     pub on: bool,
     pub publisher: String,
     pub is_ms: bool,

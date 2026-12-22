@@ -96,7 +96,7 @@ fn write_at(run: &str, approved: &str, name: &str, cmd: Option<&str>) -> Result<
         Some(cmd) => {
             let (root, sub) = registry::hive(run)?;
             root.create_subkey(sub).and_then(|(k, _)| k.set_value(name, &cmd)).map_err(|e| e.to_string())?;
-            registry::set_approved(approved, name, true)
+            registry::write_approved(approved, name, true)
         }
         None => {
             registry::delete_value(run, name)?;
@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(state(), "off");
         write_at(&run, &app, "x", Some(&command(EXE))).unwrap();
         assert_eq!(state(), "on");
-        registry::set_approved(&app, "x", false).unwrap();
+        registry::write_approved(&app, "x", false).unwrap();
         assert_eq!(state(), "disabled");
         write_at(&run, &app, "x", Some(&command(EXE))).unwrap();
         assert_eq!(state(), "on");

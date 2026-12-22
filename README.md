@@ -346,11 +346,11 @@ Số đo trên máy thử:
 | `%LOCALAPPDATA%\fomeg-windows-app\ai.json` | Cấu hình trợ lý AI; khoá API đã mã hoá bằng DPAPI |
 | `%LOCALAPPDATA%\fomeg-windows-app\chats\` | Tối đa 20 cuộc trò chuyện gần nhất với trợ lý AI, mã hoá bằng DPAPI (khi bật Giữ cuộc trò chuyện khi đóng app) |
 | `%LOCALAPPDATA%\fomeg-windows-app\pubcache.json` | Cache nhà phát hành, giúp mở app nhanh |
-| `%LOCALAPPDATA%\fomeg-windows-app\env_history.json` | 100 thay đổi biến môi trường gần nhất, để Hoàn tác |
+| `%LOCALAPPDATA%\fomeg-windows-app\env_history.dat` | 100 thay đổi biến môi trường gần nhất kèm giá trị cũ, để Hoàn tác; mã hoá bằng DPAPI, xoá được bằng nút "Xoá lịch sử" ở trang Biến môi trường |
 | `%LOCALAPPDATA%\fomeg-windows-app\apps_seen.json`, `apps_removed.json` | Ứng dụng đã thấy / đã gỡ, để tìm phần còn sót |
 | `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` | Máy chủ MCP do app tự giải nén |
 | `%LOCALAPPDATA%\com.fomeg.windows-app` | Dữ liệu WebView2: chủ đề, ngôn ngữ, tuỳ chọn giao diện |
-| `HKCU\Software\fomeg-windows-app\Disabled` | Mục RunOnce / Policy Run đã tắt được cất ở đây để bật lại được |
+| `HKCU\Software\fomeg-windows-app\Disabled` (mục của cả máy: `HKLM\…`) | Mục RunOnce / Policy Run đã tắt được cất ở đây để bật lại được |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, giá trị `fomeg-windows-app` | Chỉ có khi bật "Chạy app cùng Windows"; bị xoá khi tắt tuỳ chọn hoặc gỡ app |
 
 ## Câu hỏi thường gặp
@@ -370,7 +370,7 @@ Chỉ khi bạn dùng tới, và chỉ tới hai nơi:
 Máy chủ MCP không mở cổng mạng.
 
 **Tắt một mục khởi động rồi có bật lại được không?**
-Được, bật lại ngay trong app. Registry Run và thư mục Startup được tắt theo cách của Task Manager. Mục RunOnce / Policy được cất vào `HKCU\Software\fomeg-windows-app\Disabled`. Dịch vụ tắt ở trang Khởi động chỉ chuyển sang Thủ công. Mọi thay đổi đều có trong tệp log.
+Được, bật lại ngay trong app. Registry Run và thư mục Startup được tắt theo cách của Task Manager. Mục RunOnce / Policy được cất vào `HKCU\Software\fomeg-windows-app\Disabled` (mục của cả máy thì ở `HKLM`, chỉ Admin sửa được). Dịch vụ tắt ở trang Khởi động chỉ chuyển sang Thủ công. Mọi thay đổi đều có trong tệp log.
 
 **Tôi đang dùng bản cũ "Quản lý khởi động" (`quanlykhoidong.exe`).**
 Hãy cài `setup.exe` một lần. Ở lần mở đầu tiên, app tự chuyển dữ liệu cũ sang tên mới: cấu hình AI, cache, log, mục khởi động đã tắt, tuỳ chọn giao diện.
@@ -378,7 +378,7 @@ Hãy cài `setup.exe` một lần. Ở lần mở đầu tiên, app tự chuyể
 **Gỡ app thế nào?**
 Gỡ như mọi ứng dụng khác, trong Settings → Apps → Installed apps của Windows. Mục "Chạy app cùng Windows" và chương trình MCP luôn được xoá; ứng dụng AI nào đang nối tới máy chủ MCP thì bạn tự bỏ nó trong ứng dụng đó (với Claude Code: `claude mcp remove fomeg-windows-app`).
 
-Tích ô xoá dữ liệu ứng dụng trong bộ gỡ để xoá luôn mọi thứ ở mục [Dữ liệu app ghi ra](#dữ-liệu-app-ghi-ra) của tài khoản đang gỡ, trừ thư mục log bạn tự chọn. Nếu còn mục RunOnce / Policy đang tắt, khoá `HKCU\Software\fomeg-windows-app\Disabled` được giữ lại (bộ gỡ có báo), vì đó là bản duy nhất của các mục này: muốn dùng tiếp thì bật lại trong app trước khi gỡ.
+Tích ô xoá dữ liệu ứng dụng trong bộ gỡ để xoá luôn mọi thứ ở mục [Dữ liệu app ghi ra](#dữ-liệu-app-ghi-ra) của tài khoản đang gỡ, trừ thư mục log bạn tự chọn. Nếu còn mục RunOnce / Policy đang tắt, khoá `Software\fomeg-windows-app\Disabled` (HKCU và HKLM) được giữ lại (bộ gỡ có báo), vì đó là bản duy nhất của các mục này: muốn dùng tiếp thì bật lại trong app trước khi gỡ.
 
 ## Dành cho nhà phát triển
 

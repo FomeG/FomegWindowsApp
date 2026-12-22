@@ -213,21 +213,38 @@ class EnvStore {
     }
   }
 
-  /** Hoàn tác một thay đổi của lịch sử. Biến đã đổi tiếp sau đó -> hỏi: danh sách thì chỉ gỡ đúng thay đổi này (giữ các mục thêm
-   *  sau), biến thường thì hỏi trước khi thay giá trị hiện tại. */
+  /** Chữ cho hộp hỏi: hoàn tác sẽ đổi những gì. Danh sách thì ghi đủ các mục thêm lại / bỏ đi, không cắt bớt. */
+  #undoText(v, now, value) {
+    const [from, to] = [listOf(now), listOf(value)];
+    if (v?.list && now != null && value != null) {
+      const minus = (a, b) => { const k = new Set(b.map(entryKey)); return a.filter((x) => !k.has(entryKey(x))); };
+      const [added, removed] = [minus(to, from), minus(from, to)];
+      const part = (key, l) => (l.length ? [`${t(key)}\n${l.join('\n')}`] : []);
+      return [...part('env.undo.adds', added), ...part('env.undo.removes', removed)].join('\n\n') || t('env.undo.reorder');
+    }
+    const show = (x) => (x == null ? t('env.undo.none') : !v || v.secret ? '••••••••' : x);
+    return t('env.undo.replace', { now: show(now), old: show(value) });
+  }
+
+  /** Hoàn tác một thay đổi của lịch sử. Biến hệ thống: luôn cho xem rồi hỏi. Biến đã đổi tiếp sau đó -> cũng hỏi: danh sách thì chỉ
+   *  gỡ đúng thay đổi này (giữ các mục thêm sau), biến thường thì thay giá trị hiện tại. */
   async restore(c) {
     this.saving = true;
     try {
-      const r = await api.envRestore(c.id);
+      const v = this.find(c.scope, c.name);
+      const old = c.old?.value ?? null;
+      if (c.scope === 'system' && (v?.value ?? null) === (c.new?.value ?? null)) {
+        const yes = await store.confirm({ title: t('env.undo.system', { name: c.name }), message: this.#undoText(v, v?.value ?? null, old), okLabel: t('env.ov.undo') });
+        if (!yes) return;
+      }
+      const r = await api.envRestore(c.id, old);
       if (r.conflict) {
         const cur = r.conflict.current;
-        const v = this.find(c.scope, c.name);
         const merge = c.old && c.new && cur && v?.list;
-        const value = merge ? rebase(listOf(c.new.value), listOf(c.old.value), listOf(cur.value)).join(';') : c.old?.value ?? null;
-        const show = (x) => (x == null ? t('env.undo.none') : !v || v.secret ? '••••••••' : x.length > 160 ? `${x.slice(0, 160)}…` : x);
+        const value = merge ? rebase(listOf(c.new.value), listOf(c.old.value), listOf(cur.value)).join(';') : old;
         const yes = await store.confirm({
           title: t('env.undo.title', { name: c.name }),
-          message: merge ? t('env.undo.merge') : t('env.undo.replace', { now: show(cur?.value), old: show(value) }),
+          message: [merge ? t('env.undo.merge') : '', this.#undoText(v, cur?.value ?? null, value)].filter(Boolean).join('\n\n'),
           okLabel: t('env.ov.undo'),
           danger: !merge,
         });
@@ -242,6 +259,17 @@ class EnvStore {
       this.saving = false;
       await this.load();
     }
+  }
+
+  async clearHistory() {
+    if (!(await store.confirm({ title: t('env.hist.clear'), message: t('env.hist.clear_ask'), okLabel: t('env.hist.clear'), danger: true }))) return;
+    try {
+      await api.envHistoryClear();
+      toasts.success(t('env.hist.cleared'), []);
+    } catch (e) {
+      toasts.error(t('env.hist.clear_failed'), [errText(e)]);
+    }
+    await this.load();
   }
 }
 

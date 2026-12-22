@@ -6,7 +6,7 @@
 //   không (GetFileAttributesW, một lần gọi; đường dẫn mạng \\máy\… không đụng tới để không treo), trùng trong cùng biến,
 //   hay đã có ở biến cùng tên của hệ thống (Path hiệu lực = hệ thống rồi người dùng, nên mục đó ở người dùng là thừa).
 // - Ghi: kiểm tra tên / độ dài, không cho xoá biến Windows cần (Path, ComSpec, windir…) và không cho để trống Path;
-//   giá trị cũ vào lịch sử (`env_history.json`, 100 lần gần nhất) TRƯỚC khi ghi registry, để hoàn tác; rồi báo Windows
+//   giá trị cũ vào lịch sử (`env_history.dat`, mã hoá DPAPI, 100 lần gần nhất) TRƯỚC khi ghi registry, để hoàn tác; rồi báo Windows
 //   (WM_SETTINGCHANGE "Environment") để Explorer và các chương trình mở SAU đó thấy giá trị mới (chương trình đang chạy thì không).
 // - Chỉ ghi khi giá trị trong registry vẫn là giá trị người dùng đang nhìn thấy (`base`): trình cài đặt có thể vừa thêm mục
 //   vào Path. Đã khác -> không ghi, trả về giá trị hiện tại (Outcome::conflict) để giao diện gộp hoặc hỏi lại.
@@ -16,6 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,7 @@ use winreg::enums::{RegType, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KE
 use winreg::{RegKey, RegValue};
 
 use super::secrets;
-use super::util::reg_absent;
+use super::util::{self, reg_absent};
 use crate::tr;
 
 #[link(name = "kernel32")]
@@ -326,19 +327,73 @@ pub fn list() -> ListOut {
 
 // ---------------- ghi ----------------
 
-fn history_path() -> Option<std::path::PathBuf> {
-    super::util::data_dir().map(|d| d.join("env_history.json"))
+/// Lịch sử giữ cả giá trị cũ của biến bí mật nên được mã hoá DPAPI. `.json` = bản cũ của app, ghi chữ thường.
+const HISTORY: &str = "env_history.dat";
+const OLD_HISTORY: &str = "env_history.json";
+
+fn history_dir() -> Result<PathBuf, String> {
+    util::data_dir().ok_or_else(|| tr!("env.err.history", error = "LOCALAPPDATA"))
 }
 
 fn history() -> Result<Vec<Change>, String> {
-    let p = history_path().ok_or_else(|| tr!("env.err.history", error = "LOCALAPPDATA"))?;
-    super::util::read_json(&p).map_err(|e| tr!("env.err.history", error = e.to_string()))
+    read_history(&history_dir()?).map_err(|e| tr!("env.err.history", error = e.to_string()))
 }
 
 fn save_history(h: &[Change]) -> Result<(), String> {
-    let p = history_path().ok_or_else(|| tr!("env.err.history", error = "LOCALAPPDATA"))?;
-    let b = serde_json::to_vec(h).map_err(|e| e.to_string())?;
-    super::util::write_atomic(&p, &b).map_err(|e| tr!("env.err.history", error = e.to_string()))
+    write_history(&history_dir()?, h).map_err(|e| tr!("env.err.history", error = e))
+}
+
+fn read_history(dir: &Path) -> std::io::Result<Vec<Change>> {
+    let p = dir.join(HISTORY);
+    let mut b = match std::fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if util::absent(&e) => return util::read_json(&dir.join(OLD_HISTORY)),
+        Err(e) => return Err(e),
+    };
+    if let Some(h) = util::dpapi(&mut b, false).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        return Ok(h);
+    }
+    // hỏng, hoặc của tài khoản khác: không giải mã được nữa. Giữ lại bản .bad và bắt đầu lịch sử mới, đừng chặn việc sửa biến.
+    util::log_line(&format!("Không giải mã được lịch sử biến môi trường, giữ lại bản .bad: {}", p.display()));
+    std::fs::rename(&p, dir.join("env_history.dat.bad"))?;
+    Ok(Vec::new())
+}
+
+fn write_history(dir: &Path, h: &[Change]) -> Result<(), String> {
+    let mut plain = serde_json::to_vec(h).map_err(|e| e.to_string())?;
+    let blob = util::dpapi(&mut plain, true);
+    plain.fill(0);
+    util::write_atomic(&dir.join(HISTORY), &blob.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    remove_all(dir, &[OLD_HISTORY]).map_err(|e| e.to_string())
+}
+
+fn remove_all(dir: &Path, names: &[&str]) -> std::io::Result<()> {
+    for n in names {
+        match std::fs::remove_file(dir.join(n)) {
+            Err(e) if !util::absent(&e) => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Lúc mở app: mã hoá lịch sử do bản cũ ghi. Không được thì thôi, lần ghi sau làm lại.
+pub fn encrypt_old_history() {
+    let _g = WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Ok(dir) = history_dir() else { return };
+    if dir.join(OLD_HISTORY).is_file() {
+        if let Err(e) = read_history(&dir).map_err(|e| e.to_string()).and_then(|h| write_history(&dir, &h)) {
+            util::log_line(&format!("Chưa mã hoá được lịch sử biến môi trường: {e}"));
+        }
+    }
+}
+
+/// Xoá lịch sử (và mọi giá trị cũ trong đó). Các thay đổi trước đây không hoàn tác được nữa.
+pub fn clear_history() -> Result<(), String> {
+    let _g = WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    remove_all(&history_dir()?, &[HISTORY, OLD_HISTORY, "env_history.dat.bad", "env_history.json.bad"]).map_err(|e| tr!("env.err.history", error = e.to_string()))?;
+    util::log_line("[Biến môi trường] đã xoá lịch sử hoàn tác");
+    Ok(())
 }
 
 static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -448,9 +503,10 @@ pub fn set(scope: &str, name: &str, value: Option<String>, base: Option<&str>) -
 }
 
 /// Hoàn tác thay đổi `id`: đặt lại giá trị trước đó (cũng được ghi vào lịch sử nên hoàn tác tiếp được). Biến đã đổi tiếp sau
-/// thay đổi này -> conflict, không ghi.
-pub fn restore(id: u64) -> Result<Outcome, String> {
-    let c = history()?.into_iter().find(|c| c.id == id).ok_or_else(|| tr!("env.err.no_change"))?;
+/// thay đổi này -> conflict, không ghi. `old` = giá trị trang đang hiện cho thay đổi đó (None = chưa có biến): lịch sử là tệp của tài
+/// khoản, chương trình khác sửa được, nên chỉ ghi đúng thứ người dùng đã thấy.
+pub fn restore(id: u64, old: Option<&str>) -> Result<Outcome, String> {
+    let c = history()?.into_iter().find(|c| c.id == id && c.old.as_ref().map(|v| v.value.as_str()) == old).ok_or_else(|| tr!("env.err.no_change"))?;
     let base = c.new.map(|v| v.value);
     apply(&c.scope, &c.name, base.as_deref(), Some(id), |_| c.old)
 }
@@ -533,6 +589,28 @@ mod tests {
         let map: HashMap<String, String> = [("USERPROFILE".to_string(), r"C:\Users\A".to_string())].into();
         assert_eq!(expand(r"%UserProfile%\bin;%NOPE%;50%", &map), r"C:\Users\A\bin;%NOPE%;50%");
         assert_eq!(expand("%%x", &map), "%%x");
+    }
+
+    #[test]
+    fn history_is_encrypted_and_old_files_are_replaced() {
+        let dir = std::env::temp_dir().join(format!("fomeg-env-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let val = |s: &str| Some(Val { value: s.into(), expand: false });
+        let h = vec![Change { id: 7, at: 1, scope: "user".into(), name: "MY_TOKEN".into(), old: val("giá trị cũ hunter2"), new: None, undo_of: None }];
+        // tệp chữ thường của bản cũ: đọc được, và biến mất ở lần ghi đầu tiên
+        std::fs::write(dir.join(OLD_HISTORY), serde_json::to_vec(&h).unwrap()).unwrap();
+        let read = read_history(&dir).unwrap();
+        assert_eq!(read[0].old, h[0].old);
+        write_history(&dir, &read).unwrap();
+        assert!(!dir.join(OLD_HISTORY).exists());
+        let raw = std::fs::read(dir.join(HISTORY)).unwrap();
+        assert!(!raw.windows(7).any(|w| w == b"hunter2") && !raw.windows(8).any(|w| w == b"MY_TOKEN"));
+        assert_eq!(read_history(&dir).unwrap()[0].id, 7);
+        // hỏng: giữ bản .bad, bắt đầu lại, không báo lỗi
+        std::fs::write(dir.join(HISTORY), b"hong").unwrap();
+        assert!(read_history(&dir).unwrap().is_empty());
+        assert!(dir.join("env_history.dat.bad").exists() && !dir.join(HISTORY).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -627,14 +705,15 @@ mod tests {
         let c2 = set("user", &name, Some("plain".into()), Some(X)).unwrap().change.unwrap();
         // chương trình khác đổi biến trong lúc trang đang mở: không ghi đè, trả giá trị hiện tại
         write("user", &name, Some(&Val { value: "ngoài".into(), expand: false })).unwrap();
-        for out in [set("user", &name, Some("của mình".into()), Some("plain")), set("user", &name, None, Some("plain")), restore(c2.id)] {
+        for out in [set("user", &name, Some("của mình".into()), Some("plain")), set("user", &name, None, Some("plain")), restore(c2.id, Some("plain"))] {
             let out = out.unwrap();
             assert!(out.change.is_none());
             assert_eq!(out.conflict.unwrap().current.unwrap().value, "ngoài");
         }
         assert_eq!(read().unwrap().value, "ngoài");
         write("user", &name, Some(&Val { value: "plain".into(), expand: false })).unwrap();
-        assert_eq!(restore(c2.id).unwrap().change.unwrap().undo_of, Some(c2.id));
+        assert!(restore(c2.id, Some("thứ khác")).is_err(), "lịch sử không còn khớp với thứ đang hiện");
+        assert_eq!(restore(c2.id, Some("plain")).unwrap().change.unwrap().undo_of, Some(c2.id));
         assert_eq!(read().unwrap().value, X);
         set("user", &name, None, Some(X)).unwrap();
         assert!(read().is_none());

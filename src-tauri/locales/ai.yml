@@ -39,9 +39,6 @@ ai.err.no_model:
 ai.err.no_localappdata:
   vi: 'Không tìm thấy thư mục LOCALAPPDATA.'
   en: 'LOCALAPPDATA folder not found.'
-ai.err.key_too_long:
-  vi: 'API key quá dài.'
-  en: 'The API key is too long.'
 ai.err.dpapi_protect:
   vi: 'Windows không thể mã hóa API key.'
   en: 'Windows could not encrypt the API key.'
