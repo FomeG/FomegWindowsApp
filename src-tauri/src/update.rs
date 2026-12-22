@@ -15,6 +15,8 @@ use crate::tr;
 const REPO: Option<&str> = option_env!("FOMEG_UPDATE_REPO");
 const PUBKEY: Option<&str> = option_env!("FOMEG_UPDATE_PUBKEY");
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// Đang tải mà mạng đứng: báo lỗi sau chừng này thay vì treo mãi (không giới hạn tổng thời gian tải).
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// sự kiện tiến trình tải tối đa ~7 lần/giây
 const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 
@@ -78,7 +80,7 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result
     let updater = app
         .updater_builder()
         .endpoints(vec![endpoint])
-        .and_then(|b| b.timeout(CHECK_TIMEOUT).build())
+        .and_then(|b| b.timeout(CHECK_TIMEOUT).configure_client(|c| c.connect_timeout(CHECK_TIMEOUT).read_timeout(STALL_TIMEOUT)).build())
         .map_err(|e| tr!("update.err.check", err = e))?;
     let found = updater.check().await.map_err(|e| {
         util::log_line(&format!("Kiểm tra bản mới lỗi: {e}"));

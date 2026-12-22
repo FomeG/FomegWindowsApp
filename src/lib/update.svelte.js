@@ -28,12 +28,17 @@ class Updater {
   hidden = $state(false);
   /** phiên bản đã bấm "Bỏ qua bản này" (nhớ trong `update:skip`); là $state để popup mở lại được bằng open() */
   skipped = $state(loadPref('update:skip', ''));
+  /** người dùng tự mở popup -> focus nút Cập nhật; popup tự hiện thì không (đang gõ mà bấm Space là cập nhật ngay) */
+  byUser = false;
+  /** có bản mới, chờ lúc người dùng ngừng gõ rồi mới tự hiện popup */
+  waiting = $state(false);
+  #lastKey = 0;
   #timer = 0;
   #started = false;
 
   /** popup "Có bản cập nhật mới" (UpdateDialog) có hiện không */
   get show() {
-    return !!this.avail && (this.phase !== 'idle' || (!this.hidden && this.avail.version !== this.skipped));
+    return !!this.avail && !this.waiting && (this.phase !== 'idle' || (!this.hidden && this.avail.version !== this.skipped));
   }
 
   async init() {
@@ -53,7 +58,15 @@ class Updater {
         this.total = p.total;
       }
     }).catch(() => {});
+    addEventListener('keydown', () => (this.#lastKey = Date.now()), { capture: true, passive: true });
     this.#schedule(FIRST_MS);
+  }
+
+  /** Tự hiện popup khi đã 3 giây không gõ phím và không có hộp thoại nào khác đang mở. */
+  #whenIdle() {
+    if (!this.waiting) return;
+    if (Date.now() - this.#lastKey < 3000 || document.querySelector('.modal')) setTimeout(() => this.#whenIdle(), 1000);
+    else this.waiting = false;
   }
 
   /** Lần mở đầu tiên sau khi lên version mới: toast "Đã cập nhật lên vX" + 3 dòng đầu của CHANGELOG(.vi).md (đầy đủ ở Cài đặt → Có gì mới).
@@ -90,6 +103,14 @@ class Updater {
     this.error = '';
     try {
       const a = await api.updateCheck();
+      if (manual) {
+        this.byUser = true;
+        this.waiting = false;
+      } else if (a && !this.show && !this.waiting) {
+        this.byUser = false;
+        this.waiting = true;
+        this.#whenIdle();
+      }
       this.avail = a;
       this.lastCheck = Date.now();
       if (manual) {
@@ -126,6 +147,8 @@ class Updater {
   open() {
     if (!this.avail) return;
     if (this.avail.version === this.skipped) this.#setSkip('');
+    this.byUser = true;
+    this.waiting = false;
     this.hidden = false;
   }
 

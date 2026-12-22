@@ -255,7 +255,7 @@ Danh sách công cụ: `system_overview`, `hardware`, `metrics_history`, `list_p
 
 ## An toàn
 
-Mọi thay đổi trên máy đều phải qua một bước xác nhận: hộp hỏi lại, hoặc popup xem lại cho bạn tích từng mục. Ngoài ra app tự từ chối những việc dễ làm hỏng máy:
+Thay đổi khó đảo ngược hoặc đụng nhiều mục một lúc đều phải qua một bước xác nhận: hộp hỏi lại, hoặc popup xem lại cho bạn tích từng mục. Công tắc của từng mục khởi động và kiểu khởi động của từng dịch vụ thì đổi ngay, bấm lại là trở về như cũ. Ngoài ra app tự từ chối những việc dễ làm hỏng máy:
 
 - **Dịch vụ:** dịch vụ quan trọng của Windows không dừng được và không chuyển được sang Thủ công / Đã tắt.
 - **Tiến trình:**

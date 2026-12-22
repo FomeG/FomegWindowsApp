@@ -20,12 +20,12 @@
 
   let box = $state();
   let mainBtn = $state();
-  // focus nút chính khi mở; trả focus về chỗ cũ khi đóng
+  // người dùng tự mở: focus nút chính; tự hiện: focus cả hộp, Space / Enter đang gõ dở không bấm nhầm. Đóng: trả focus về chỗ cũ
   let prevFocus = null;
   $effect(() => {
     if (open && mainBtn) {
       prevFocus = document.activeElement;
-      mainBtn.focus();
+      (updater.byUser ? mainBtn : box).focus();
     } else if (!open && prevFocus) {
       const el = prevFocus;
       prevFocus = null;
@@ -41,7 +41,8 @@
       // giữ focus trong hộp thoại
       const nodes = [...box.querySelectorAll('button')];
       if (!nodes.length) return;
-      const i = nodes.indexOf(document.activeElement);
+      let i = nodes.indexOf(document.activeElement);
+      if (i < 0 && e.shiftKey) i = 0; // chưa focus gì: Shift+Tab -> nút cuối
       e.preventDefault();
       nodes[(i + (e.shiftKey ? -1 : 1) + nodes.length) % nodes.length]?.focus();
     }
@@ -52,7 +53,7 @@
 
 {#if open}
   <div class="modal-backdrop" role="presentation" onclick={() => idle && updater.later()}></div>
-  <div class="modal upd" bind:this={box} role="dialog" aria-modal="true" aria-labelledby="upd-title">
+  <div class="modal upd" bind:this={box} tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="upd-title">
     <div class="upd-head">
       <span class="upd-ico"><Glyph name="download" size={18} /></span>
       <div class="upd-titles">

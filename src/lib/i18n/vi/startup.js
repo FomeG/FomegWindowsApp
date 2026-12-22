@@ -79,6 +79,14 @@ export default {
   'startup.svc.toast.started': 'Đã chạy "{name}"',
   'startup.svc.toast.stopped': 'Đã dừng "{name}"',
   'startup.svc.confirm.title': 'Xác nhận',
+  'startup.svc.confirm.mode': 'Đổi {n} dịch vụ sang "{mode}"?',
+  'startup.svc.confirm.start': 'Chạy {n} dịch vụ này?',
+  'startup.svc.confirm.stop': 'Dừng {n} dịch vụ này? Chương trình đang dùng chúng có thể ngừng hoạt động.',
+  'startup.svc.confirm.more': 'và {n} dịch vụ khác',
+  'startup.svc.confirm.was_off': '{n} dịch vụ trong số này đang tắt hẳn và sẽ được bật lại.',
+  'startup.confirm.disable_title': 'Tắt mục khởi động',
+  'startup.confirm.disable': 'Tắt {n} mục? Chúng sẽ không tự chạy cùng Windows nữa.',
+  'startup.confirm.more': 'và {n} mục khác',
   'startup.svc.confirm.disable': 'Tắt hẳn {count} dịch vụ? Dịch vụ bị tắt hẳn sẽ không chạy kể cả khi app cần. Nếu không chắc, hãy dùng "Thủ công".',
 
   // ngăn chi tiết

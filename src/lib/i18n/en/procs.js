@@ -89,6 +89,11 @@ export default {
   'procs.menu.ai': 'Ask AI about this process',
 
   'procs.kill.tip': 'End task (Delete)',
+  'procs.restart.title': 'Restart the program',
+  'procs.restart.msg': '{name} (PID {pid}) will be ended and opened again. Unsaved data will be lost.',
+  'procs.restart.tip': 'End this program and open it again',
+  'procs.restart.many': '{n} separate',
+  'procs.restart.many_tip': 'This group has {n} separate instances. Expand it and pick the one to restart.',
   'procs.kill.ok': 'End task',
   'procs.kill.no_ask': "Don't ask again",
   'procs.kill.n_items': '{n} items',

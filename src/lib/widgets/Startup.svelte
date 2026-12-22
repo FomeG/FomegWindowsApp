@@ -1,5 +1,6 @@
 <script>
   // Mục khởi động bên thứ ba đang bật, tốn RAM nhất – tắt ngay bằng công tắc.
+  import { untrack } from 'svelte';
   import { store } from '../store.svelte.js';
   import { fmtMB, ramClass, KIND_LABELS } from '../format.js';
   import { t } from '../i18n.svelte.js';
@@ -7,11 +8,23 @@
   import Widget from './Widget.svelte';
 
   let { size = 'm' } = $props();
+  // Mục nào có mặt và thứ tự theo ảnh chụp RAM lúc quét, chỉ con số là sống; mục vừa tắt ở đây vẫn giữ chỗ tới lần quét sau.
+  // Hàng không bao giờ trượt dưới con trỏ: bấm lần hai không tắt nhầm chương trình bên dưới.
+  let kept = $state.raw(new Set());
+  $effect(() => {
+    store.snapVersion;
+    untrack(() => { if (kept.size) kept = new Set(); });
+  });
+  function toggle(it, v) {
+    kept = new Set(kept).add(it.id);
+    store.toggle([it], v);
+  }
   const heavy = $derived.by(() => {
+    store.snapVersion;
     const list = [];
     for (const it of store.startup) {
-      if (!it.on || it.is_ms) continue;
-      const mb = store.ram.get(it.id) ?? 0;
+      if ((!it.on && !kept.has(it.id)) || it.is_ms) continue;
+      const mb = store.ramSnap.get(it.id) ?? 0;
       if (mb >= 0.5) list.push({ it, mb });
     }
     list.sort((a, b) => b.mb - a.mb);
@@ -34,13 +47,14 @@
   {:else}
     <ul class="heavy">
       {#each heavy as { it, mb } (it.id)}
+        {@const now = store.ram.get(it.id) ?? 0}
         <li>
-          <Toggle on={it.on} pending={store.pending.has(it.id)} label={t('perf.dash.toggle', { name: it.name })} onchange={(v) => store.toggle([it], v)} />
+          <Toggle on={it.on} pending={store.pending.has(it.id)} label={t('perf.dash.toggle', { name: it.name })} onchange={(v) => toggle(it, v)} />
           <button type="button" class="heavy-name" onclick={() => store.reveal('startup', it.id)} title={t('perf.dash.details')}>
             <span class="ellipsis">{it.name}</span>
             <span class="muted small ellipsis">{it.publisher || KIND_LABELS[it.kind]}</span>
           </button>
-          <span class="bar-val {ramClass(mb)}">{fmtMB(mb)}</span>
+          <span class="bar-val {ramClass(now)}">{fmtMB(now)}</span>
         </li>
       {/each}
     </ul>

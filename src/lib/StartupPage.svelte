@@ -58,8 +58,32 @@
   const inKinds = $derived(allKinds ? base : base.filter((it) => kindSet.has(it.kind)));
   const onCount = $derived(inKinds.reduce((n, it) => n + (it.on ? 1 : 0), 0));
 
+  // Mục vừa bật / tắt bằng công tắc của hàng: giữ nguyên chỗ tới khi đổi tab / bộ lọc / sắp xếp hoặc quét lại, để hàng dưới
+  // không trồi lên ngay dưới con trỏ (bấm lần hai là tắt nhầm chương trình khác). id -> trạng thái lúc chưa bấm.
+  let kept = $state.raw(new Map());
+  $effect(() => {
+    ui.tab; ui.kinds; ui.q; ui.sort; ui.showMs; ui.onlyRunning; store.snapVersion;
+    untrack(() => { if (kept.size) kept = new Map(); });
+  });
+  const onOf = (it) => kept.get(it.id) ?? it.on;
+  function toggleRow(it, v) {
+    if (!kept.has(it.id)) kept = new Map(kept).set(it.id, it.on);
+    store.toggle([it], v);
+  }
+  async function disableSelected() {
+    const list = selectedItems.filter((it) => it.on);
+    if (list.length > 1) {
+      const SHOW = 8;
+      const rest = list.length - SHOW;
+      const names = list.slice(0, SHOW).map((it) => it.name).join(', ') + (rest > 0 ? ' ' + t('startup.confirm.more', { count: rest, n: rest }) : '');
+      const yes = await store.confirm({ title: t('startup.confirm.disable_title'), message: t('startup.confirm.disable', { count: list.length, n: list.length }) + '\n' + names, okLabel: t('startup.disable'), danger: true });
+      if (!yes) return;
+    }
+    store.toggle(list, false);
+  }
+
   const rows = $derived.by(() => {
-    const list = ui.tab === 'on' ? inKinds.filter((it) => it.on) : ui.tab === 'off' ? inKinds.filter((it) => !it.on) : inKinds.slice();
+    const list = ui.tab === 'on' ? inKinds.filter(onOf) : ui.tab === 'off' ? inKinds.filter((it) => !onOf(it)) : inKinds.slice();
     const { key, desc } = ui.sort;
     const dir = desc ? -1 : 1;
     let cmp;
@@ -68,7 +92,7 @@
       const snap = store.ramSnap;
       cmp = (a, b) => ((snap.get(a.id) || 0) - (snap.get(b.id) || 0)) * dir || collator.compare(a.name, b.name);
     } else if (key === 'on') {
-      cmp = (a, b) => (Number(a.on) - Number(b.on)) * dir || collator.compare(a.name, b.name);
+      cmp = (a, b) => (Number(onOf(a)) - Number(onOf(b))) * dir || collator.compare(a.name, b.name);
     } else if (key === 'scope') {
       cmp = (a, b) => collator.compare(SCOPE_LABELS[scopeOf(a)] || '', SCOPE_LABELS[scopeOf(b)] || '') * dir || collator.compare(a.name, b.name);
     } else {
@@ -168,7 +192,7 @@
     {#snippet cell(it, key)}
       {#if key === 'on'}
         <span class="status-cell">
-          <Toggle on={it.on} pending={store.pending.has(it.id)} label={t('startup.toggle_label', { name: it.name })} onchange={(v) => store.toggle([it], v)} />
+          <Toggle on={it.on} pending={store.pending.has(it.id)} label={t('startup.toggle_label', { name: it.name })} onchange={(v) => toggleRow(it, v)} />
           <span class="small" class:muted={!it.on}>{it.on ? t('startup.status.enabled') : t('startup.status.disabled')}</span>
         </span>
       {:else if key === 'name'}
@@ -217,7 +241,7 @@
 
     <BulkBar count={sel.size} onclear={() => sel.clear()}>
       <button type="button" class="btn success" onclick={() => store.toggle(selectedItems, true)}><Icon name="power" size={14} /> {t('startup.enable')}</button>
-      <button type="button" class="btn danger" onclick={() => store.toggle(selectedItems, false)}><Icon name="power" size={14} /> {t('startup.disable')}</button>
+      <button type="button" class="btn danger" onclick={disableSelected}><Icon name="power" size={14} /> {t('startup.disable')}</button>
     </BulkBar>
   {/snippet}
 

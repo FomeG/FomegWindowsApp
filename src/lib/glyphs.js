@@ -15,6 +15,7 @@ export const GLYPHS = {
   chat: 0xe8bd,
   delete: 0xe74d,
   refresh: 0xe72c,
+  restart: 0xe777,
   more: 0xe712,
   folder: 0xe838,
   play: 0xe768,

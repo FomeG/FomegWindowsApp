@@ -180,8 +180,11 @@ const clean = {
         // icon thật của ứng dụng (đã tải khi quét)
         exe: it?.icon || undefined,
         blocked,
-        // dọn nhanh: tích sẵn như trang Dọn dẹp chọn sẵn; đề xuất của trợ lý: tích hết mục dọn được
-        checked: !blocked && (!x.preset || !!it?.default_on),
+        // mục "Cân nhắc" (Thùng rác, tải về của Windows Update…): đề xuất của trợ lý không tích sẵn, nói rõ lý do của app
+        warn: !x.preset && it?.safety === 'caution',
+        sub: !x.preset && it?.safety === 'caution' ? `${t('cleanup.safety.caution')}: ${it.note || ''}` : '',
+        // dọn nhanh: tích sẵn như trang Dọn dẹp chọn sẵn; đề xuất của trợ lý: tích hết mục an toàn dọn được
+        checked: !blocked && (x.preset ? !!it?.default_on : it?.safety !== 'caution'),
         // dung lượng thật sự dọn được (trừ tệp mới khi "giữ tệp mới", tệp khoá lần trước): cùng số với trang Dọn dẹp
         it,
         size: it ? freeableFor(it, cleanup.keepRecent) : 0,
@@ -397,7 +400,7 @@ const services = {
       const rows = chosen.filter((r) => r.op === op);
       const svcs = rows.map((r) => store.servicesById.get(r.svc.id) || r.svc);
       const res = op === 'stop' || op === 'start'
-        ? await store.control(svcs, op, { quiet: true })
+        ? await store.control(svcs, op, { confirmed: true, quiet: true })
         : await store.setMode(svcs, op, { confirmed: true, quiet: true });
       for (const r of rows) {
         const e = res.get(r.svc.key1);
