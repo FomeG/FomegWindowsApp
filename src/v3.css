@@ -789,6 +789,7 @@ table.tools td:last-child { width: 1%; }
   .ftab.active, .nav-item.active { color: Highlight; }
   .ftab.active::after, .nav-item.active::before { forced-color-adjust: none; background: Highlight; }
   .ai-chat-row.on { outline: 1px solid Highlight; }
+  .mode option:hover:not(:disabled), .mode option:focus-visible { outline: 1px solid Highlight; outline-offset: -1px; }
 
   .res-bar, .bar-track, .cp-track, .du-chip, .du-pct { border: 1px solid CanvasText; }
   .res-bar span, .bar-fill, .cp-fill { forced-color-adjust: none; background: Highlight !important; }

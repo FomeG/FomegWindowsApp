@@ -234,6 +234,17 @@ button.th-btn:hover { color: var(--text); background: var(--panel-3); }
 .mode-boot, .mode-system { color: var(--muted); }
 .mode option { color: var(--text); background: var(--panel); }
 .mode option:disabled { color: var(--faint); }
+/* Danh sách do trang vẽ: Esc hay bấm ra ngoài là thôi. Danh sách của hệ thống trên Windows thì lúc đóng lại áp dụng luôn dòng đang tô. */
+@supports (appearance: base-select) {
+  .mode, .mode::picker(select) { appearance: base-select; }
+  .mode { min-height: 0; min-width: 0; align-items: center; gap: 4px; padding: 0 6px; line-height: 1; }
+  .mode::picker-icon { content: '\e70d'; font: 9px 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; color: var(--muted); align-self: center; }
+  .mode::picker(select) { min-width: anchor-size(width); margin-block: 3px; padding: 4px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--panel); box-shadow: var(--shadow); font-size: 12px; }
+  .mode option { min-height: 26px; padding: 0 10px 0 6px; gap: 6px; border-radius: 4px; white-space: nowrap; background: none; }
+  .mode option::checkmark { content: '\e73e'; font: 11px 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; color: var(--accent); }
+  .mode option:hover:not(:disabled) { background: var(--row-hover); }
+  .mode option:focus-visible { background: var(--accent-soft); outline: none; box-shadow: none; }
+}
 
 /* ===== State pill ===== */
 .pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; max-width: 100%; border-radius: 11px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font-size: 12px; white-space: nowrap; }

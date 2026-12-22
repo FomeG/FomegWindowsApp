@@ -22,6 +22,7 @@
 
   /** Ô đang đóng: mũi tên / chữ cái của trình duyệt đổi giá trị (và đổi dịch vụ) ngay -> chỉ mở danh sách ra. */
   function key(e) {
+    if (e.target !== el) return void e.stopPropagation(); // đang mở: danh sách tự lo phím của nó
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (!/^(Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/.test(e.key) && (e.key.length !== 1 || e.key === ' ')) return;
     e.preventDefault();
