@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     DefSubclassProc, FileOpenDialog, IContextMenu, IContextMenu2, IContextMenu3, IFileOpenDialog, IShellFolder,
     IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser, ShellWindows, CSIDL_DESKTOP,
-    SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH,
+    SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, CSIDL_DRIVES, FolderItem,
     RemoveWindowSubclass, SHBindToParent, SHFileOperationW, SHParseDisplayName, SetWindowSubclass, CMF_EXPLORE,
     CMF_EXTENDEDVERBS, CMF_NORMAL, CMINVOKECOMMANDINFOEX, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, GCS_VERBW,
     SHFILEOPSTRUCTW, SIGDN_FILESYSPATH,
@@ -204,12 +204,13 @@ fn build_menu(hwnd: HWND, path: &str, app_items: &[(&str, &str)], shift: bool) -
 /// app đã hỏi xác nhận trước nên không hỏi lại. Gọi trên luồng nền.
 /// Ok(true) = xong hết; Ok(false) = có mục bị huỷ / bỏ qua (Không / Bỏ qua / Huỷ trong hộp thoại của Windows, vd.
 /// "quá lớn cho Thùng rác, xoá vĩnh viễn?", hoặc Windows tự bỏ qua khi có FOF_NOCONFIRMATION); Err = lỗi đã dịch.
-pub fn delete(paths: &[String], permanent: bool) -> Result<bool, String> {
+/// `seen`: các mục lúc người dùng được hỏi (rỗng = không hỏi riêng); mục nào đã bị thay bằng mục khác thì không xoá.
+pub fn delete(paths: &[String], permanent: bool, seen: &Seen) -> Result<bool, String> {
     if !crate::is_elevated() {
         return delete_now(paths, permanent);
     }
     // quyền Admin xoá được cả ngoài phạm vi của tài khoản: giữ chặt thư mục chứa từng mục cho tới khi xoá xong
-    let held = hold_all(paths)?;
+    let held = hold_all(paths, seen)?;
     let real: Vec<String> = held.iter().map(|h| h.path.clone()).collect();
     delete_now(&real, permanent)
 }
@@ -221,21 +222,52 @@ struct Held {
     _parent: std::fs::File,
 }
 
-fn hold_all(paths: &[String]) -> Result<Vec<Held>, String> {
-    let paths: Vec<String> = paths
-        .iter()
-        .map(|p| {
-            let n = super::du::exact_abs(p).unwrap_or_else(|| p.clone());
-            super::du::long_name(n.strip_prefix(r"\\?\").unwrap_or(&n).trim_end_matches('\\'))
-        })
-        .collect();
+/// Số nhận dạng của từng mục trên đĩa, theo đường dẫn (chữ thường). Đổi nội dung thì giữ nguyên, mục khác thế chỗ thì khác.
+pub type Seen = std::collections::HashMap<String, (u64, [u8; 16])>;
+
+/// Ghi lại các mục ngay trước khi hỏi người dùng. Ổ không có số nhận dạng (FAT, ổ ảo) thì bỏ qua mục đó.
+pub fn see(paths: &[String]) -> Seen {
+    paths.iter().map(|p| full(p)).filter_map(|p| Some((p.to_lowercase(), identity(&p)?))).collect()
+}
+
+fn identity(path: &str) -> Option<(u64, [u8; 16])> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES,
+    };
+    let f = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(path)
+        .ok()?;
+    let mut i = FILE_ID_INFO::default();
+    unsafe { GetFileInformationByHandleEx(HANDLE(f.as_raw_handle()), FileIdInfo, (&raw mut i).cast(), std::mem::size_of::<FILE_ID_INFO>() as u32) }.ok()?;
+    Some((i.VolumeSerialNumber, i.FileId.Identifier))
+}
+
+/// Đường dẫn đầy đủ, tên dài, không `\\?\` và `\` cuối.
+fn full(p: &str) -> String {
+    let n = super::du::exact_abs(p).unwrap_or_else(|| p.to_owned());
+    super::du::long_name(n.strip_prefix(r"\\?\").unwrap_or(&n).trim_end_matches('\\'))
+}
+
+fn hold_all(paths: &[String], seen: &Seen) -> Result<Vec<Held>, String> {
+    let paths: Vec<String> = paths.iter().map(|p| full(p)).collect();
     let lower: Vec<String> = paths.iter().map(|p| p.to_lowercase()).collect();
     paths
         .iter()
         .zip(&lower)
         // mục nằm trong một mục khác cũng được chọn: mất theo nó, và giữ thư mục chứa nó thì mục kia không xoá được
         .filter(|(_, l)| !lower.iter().any(|o| l.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with('\\'))))
-        .map(|(p, _)| hold(p).ok_or_else(|| if gone(p) { tr!("shell.err.not_found") } else { tr!("shell.err.admin_link", p = p) }))
+        .map(|(p, l)| {
+            let h = hold(p).ok_or_else(|| if gone(p) { tr!("shell.err.not_found") } else { tr!("shell.err.admin_link", p = p) })?;
+            if seen.get(l).is_some_and(|id| identity(&h.path).as_ref() != Some(id)) {
+                return Err(tr!("shell.err.replaced", p = p));
+            }
+            Ok(h)
+        })
         .collect()
 }
 
@@ -376,6 +408,7 @@ fn explorer_arg(arg: &str) -> Option<String> {
     (!arg.is_empty() && !arg.contains(['"', '\0'])).then(|| if root { arg.to_owned() } else { format!("\"{}\"", arg.trim_end_matches('\\')) })
 }
 
+#[allow(clippy::disallowed_methods)]
 fn explorer(arg: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let exe = std::path::Path::new(&super::util::windir()).join("explorer.exe");
@@ -428,6 +461,7 @@ pub fn open_regedit() -> Result<(), String> {
 /// Chạy một công cụ của Windows (đường dẫn đầy đủ), thư mục làm việc = System32: không nạp gì từ thư mục hiện tại của app.
 /// App quyền Admin: mở thẳng, công cụ có luôn quyền đó. App quyền thường: mmc và regedit đòi quyền cao nhất của tài khoản, mở thẳng
 /// thì Windows từ chối (lỗi 740), nên nhờ ShellExecute để Windows hỏi UAC; người dùng chọn Không thì thôi, không phải lỗi.
+#[allow(clippy::disallowed_methods)]
 fn start_tool(exe: &Path, args: &str, name: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use windows::Win32::Foundation::ERROR_CANCELLED;
@@ -477,11 +511,44 @@ pub fn run_as_user(exe: &str, args: &str) -> windows::core::Result<()> {
 }
 
 fn run_from_desktop(exe: &str, args: &str, show: SHOW_WINDOW_CMD) -> windows::core::Result<()> {
+    use windows::core::BSTR;
+    use windows::Win32::System::Variant::VARIANT;
+    let _com = com()?;
+    let (explorer, none) = (desktop_shell()?, VARIANT::default());
+    unsafe { explorer.ShellExecute(&BSTR::from(exe), &VARIANT::from(args), &none, &none, &VARIANT::from(show.0)) }
+}
+
+/// Hộp Thuộc tính của một mục, do Explorer mở bằng quyền thường của người đang dùng máy.
+pub fn properties_from_desktop(path: &str) -> windows::core::Result<()> {
+    use windows::Win32::System::Variant::VARIANT;
+    let _com = com()?;
+    unsafe { desktop_item(&desktop_shell()?, path)?.InvokeVerb(&VARIANT::from("properties")) }
+}
+
+/// Mục `path` nhìn từ trong tiến trình Explorer.
+unsafe fn desktop_item(explorer: &IShellDispatch2, path: &str) -> windows::core::Result<FolderItem> {
     use windows::core::{Error, BSTR};
-    use windows::Win32::Foundation::E_FAIL;
+    use windows::Win32::Foundation::E_INVALIDARG;
+    use windows::Win32::System::Variant::VARIANT;
+    let p = Path::new(path);
+    let (dir, name) = match (p.parent(), p.file_name()) {
+        (Some(d), Some(n)) => (VARIANT::from(d.to_string_lossy().as_ref()), n.to_string_lossy().into_owned()),
+        _ => (VARIANT::from(CSIDL_DRIVES as i32), path.to_owned()), // gốc ổ: một mục của "PC này"
+    };
+    let folder = explorer.NameSpace(&dir)?;
+    if folder.as_raw().is_null() {
+        return Err(Error::from_hresult(E_INVALIDARG));
+    }
+    folder.ParseName(&BSTR::from(name))
+}
+
+fn com() -> windows::core::Result<super::icons::Com> {
+    super::icons::Com::initialize().ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))
+}
+
+fn desktop_shell() -> windows::core::Result<IShellDispatch2> {
     use windows::Win32::System::Com::{IDispatch, IServiceProvider, CLSCTX_LOCAL_SERVER};
     use windows::Win32::System::Variant::VARIANT;
-    let _com = super::icons::Com::initialize().ok_or_else(|| Error::from_hresult(E_FAIL))?;
     unsafe {
         let shells: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
         let (desktop, none) = (VARIANT::from(CSIDL_DESKTOP as i32), VARIANT::default());
@@ -489,12 +556,12 @@ fn run_from_desktop(exe: &str, args: &str, show: SHOW_WINDOW_CMD) -> windows::co
         let window = shells.FindWindowSW(&desktop, &none, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
         let browser: IShellBrowser = window.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
         let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
-        // đối tượng này nằm trong tiến trình Explorer, nên chương trình được mở bằng quyền của Explorer
-        let explorer: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
+
         if let Some(pid) = super::proc_actions::shell_pid() {
             let _ = AllowSetForegroundWindow(pid); // cửa sổ mới được lên trên cửa sổ của app
         }
-        explorer.ShellExecute(&BSTR::from(exe), &VARIANT::from(args), &none, &none, &VARIANT::from(show.0))
+        // đối tượng này nằm trong tiến trình Explorer, nên những gì nó mở có quyền của Explorer
+        background.cast::<IShellFolderViewDual>()?.Application()?.cast()
     }
 }
 
@@ -568,6 +635,19 @@ verbs: {verbs:?}");
         let _ = std::fs::remove_file(&out);
     }
 
+    /// Explorer thấy đúng mục được hỏi (không mở hộp Thuộc tính).
+    #[test]
+    fn machine_desktop_item_is_the_one_asked_for() {
+        let _com = com().unwrap();
+        let shell = desktop_shell().unwrap();
+        let win = super::super::util::windir();
+        for p in [format!(r"{win}\explorer.exe"), win.clone(), format!("{}\\", &win[..2])] {
+            let item = unsafe { desktop_item(&shell, &p) }.unwrap();
+            assert_eq!(unsafe { item.Path() }.unwrap().to_string().to_lowercase(), p.to_lowercase());
+        }
+        assert!(unsafe { desktop_item(&shell, &format!(r"{win}\khong-co.exe")) }.is_err());
+    }
+
     /// rundll32 không tham số: thoát ngay, không cửa sổ, không cần quyền Admin.
     #[test]
     fn machine_start_tool_runs_and_reports_missing_ones() {
@@ -605,9 +685,9 @@ verbs: {verbs:?}");
         std::fs::write(dir.join("a/b/x.txt"), b"x").unwrap();
         let p = dir.to_str().unwrap().to_owned();
         assert!(exists(&p));
-        assert!(delete(std::slice::from_ref(&p), true).unwrap());
+        assert!(delete(std::slice::from_ref(&p), true, &Seen::new()).unwrap());
         assert!(!exists(&p));
-        assert!(delete(std::slice::from_ref(&p), true).is_err(), "xoá đường dẫn không tồn tại phải báo lỗi");
+        assert!(delete(std::slice::from_ref(&p), true, &Seen::new()).is_err(), "xoá đường dẫn không tồn tại phải báo lỗi");
     }
 
     /// Phần chỉ chạy ở phiên quyền Admin (`hold_all`), gọi thẳng nên kiểm được ở quyền thường.
@@ -619,6 +699,18 @@ verbs: {verbs:?}");
         std::fs::write(real.join("a").join("b").join("x.txt"), b"x").unwrap();
         let s = |p: &Path| super::super::du::long_name(p.to_str().unwrap());
         let (a, b) = (s(&real.join("a")), s(&real.join("a").join("b")));
+
+        let hold_all = |v: &[String]| super::hold_all(v, &Seen::new());
+        // mục khác thế chỗ sau khi đã hỏi: không xoá
+        let seen = see(&[a.replace('\\', "/").to_uppercase()]);
+        assert_eq!(seen.len(), 1);
+        std::fs::write(real.join("a").join("moi.txt"), b"x").unwrap();
+        assert!(super::hold_all(std::slice::from_ref(&a), &seen).is_ok(), "thêm tệp bên trong thì vẫn là thư mục đó");
+        std::fs::rename(&a, base.join("cat")).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        assert_eq!(super::hold_all(std::slice::from_ref(&a), &seen).err(), Some(tr!("shell.err.replaced", p = a)));
+        std::fs::remove_dir(&a).unwrap();
+        std::fs::rename(base.join("cat"), &a).unwrap();
 
         let held = hold_all(&[b.clone(), a.clone()]).unwrap();
         assert_eq!(held.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), [a.as_str()], "mục con nằm trong mục cha đã chọn");
@@ -674,7 +766,7 @@ verbs: {verbs:?}");
             eprintln!("không tạo được junction (mklink /J) – chỉ kiểm tra xoá vĩnh viễn thường");
         }
         let victim_str = victim.to_str().unwrap().to_owned();
-        assert!(delete(std::slice::from_ref(&victim_str), true).unwrap());
+        assert!(delete(std::slice::from_ref(&victim_str), true, &Seen::new()).unwrap());
         assert!(!exists(&victim_str));
         assert!(outside.join("precious.txt").exists(), "không đi theo junction");
         let _ = std::fs::remove_dir_all(&base);

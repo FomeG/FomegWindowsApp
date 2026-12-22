@@ -16,6 +16,7 @@
   import * as api from './lib/api.js';
   import { t } from './lib/i18n.svelte.js';
   import { toasts } from './lib/toasts.svelte.js';
+  import { folderPick } from './lib/folderPick.svelte.js';
   import { errText } from './lib/format.js';
 
   /** trang mở đầu tiên khi app vừa được mở lại bằng quyền Admin (main.js); không có = Tổng quan */
@@ -72,6 +73,12 @@
     if (updater.show && updater.avail && !UpdateDialog) lazy('update', () => import('./lib/UpdateDialog.svelte'), (c) => (UpdateDialog = c));
   });
   // popup xem lại đề xuất (kèm reviewKinds.js): tải khi có đề xuất đầu tiên, rồi giữ lại
+  // hộp chọn thư mục của app, chỉ có ở cửa sổ quyền Admin
+  let FolderPicker = $state.raw(null);
+  $effect(() => {
+    if (folderPick.req && !FolderPicker) lazy('pick', () => import('./lib/FolderPicker.svelte'), (c) => (FolderPicker = c));
+  });
+
   let ActionReview = $state.raw(null);
   $effect(() => {
     if (ai.review && !ActionReview) lazy('review', () => import('./lib/ActionReview.svelte'), (c) => (ActionReview = c));
@@ -148,5 +155,6 @@
 {/if}
 <ConfirmModal />
 {#if ActionReview}<ActionReview />{/if}
+{#if FolderPicker && folderPick.req}<FolderPicker />{/if}
 {#if UpdateDialog}<UpdateDialog />{/if}
 <Toasts />

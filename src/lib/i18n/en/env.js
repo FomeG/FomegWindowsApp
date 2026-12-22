@@ -118,6 +118,7 @@ export default {
   'env.entry.add_ph': 'Add a folder, e.g. C:\\tools\\bin',
   'env.entry.add': 'Add',
   'env.entry.pick': 'Browse…',
+  'env.entry.pick_failed': 'Could not open the folder picker',
   'env.entry.pick_tip': 'Pick a folder to add to the list',
 
   'env.new.title': 'Add an environment variable',

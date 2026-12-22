@@ -22,11 +22,12 @@ class Admin {
   }
 
   async #ask() {
-    // app nằm ngoài Program Files: lần nào cũng nhắc, vì chương trình khác có thể đã thay tệp của app
-    const risky = !store.settings.exe_protected;
-    if (!risky && !prefs.askAdmin) return true;
+    // app nằm ngoài Program Files, hoặc WebView2 chỉ cài cho tài khoản này: lần nào cũng nhắc, vì chương trình khác có thể đã thay tệp
+    const { exe_protected, webview_shared } = store.settings;
+    const risks = [!exe_protected && t('shell.admin.ask_folder'), !webview_shared && t('shell.admin.ask_webview')].filter(Boolean);
+    if (!risks.length && !prefs.askAdmin) return true;
     const opts = { title: t('shell.admin.ask_title'), message: t('shell.admin.ask'), okLabel: t('shell.admin.relaunch') };
-    if (risky) return store.confirm({ ...opts, message: `${opts.message}\n\n${t('shell.admin.ask_folder')}` });
+    if (risks.length) return store.confirm({ ...opts, message: [opts.message, ...risks].join('\n\n') });
     const r = await store.confirm({ ...opts, checkLabel: t('shell.admin.no_ask') });
     if (r.ok && r.checked) prefs.set('askAdmin', false);
     return r.ok;

@@ -11,6 +11,7 @@ import { store } from './store.svelte.js';
 import { toasts } from './toasts.svelte.js';
 import { procs } from './procs.svelte.js';
 import { ai } from './ai.svelte.js';
+import { du } from './du.svelte.js';
 import { prefs, loadPref, savePref } from './prefs.svelte.js';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { errText, fmtBytes, fmtInt } from './format.js';
@@ -24,6 +25,9 @@ export const SCOPE_LABELS = labels({ machine: 'common.scope.machine', user: 'app
 const GONE = /kh.ng c.n t.n t.i|no longer exists/i;
 /** Dữ liệu app Store / WindowsApps: Windows tự quản, không "bỏ qua" theo tên app (không so tên nơi đã dịch). */
 export const isStoreArea = (f) => f.area === 'WindowsApps' || /\\AppData\\Local\\Packages\\/i.test(f.path || '');
+
+/** Trang Ổ cứng đang mở kết quả quét có các thư mục này: vẽ lại số mới. */
+const diskChanged = (folders) => du.changed(folders.map((f) => f.path)).catch(() => {});
 
 const DAY = 864e5;
 /** Số đo cũ hơn chừng này thì đo lại khi mở trang (số cũ vẫn hiện cho tới khi có số mới). */
@@ -205,9 +209,15 @@ class Apps {
     this.#stopMeasure();
   }
 
+  /** App Store trong danh sách là của tài khoản đang chạy app, không phải của người đang đăng nhập: không gỡ ở đây (backend cũng từ chối). */
+  notMine(a) {
+    return a.kind === 'store' && !!store.settings.other_user;
+  }
+
   /** Popup gỡ cài đặt (ActionReview, loại go_cai): liệt kê thư mục liên quan để chọn dọn sau khi gỡ. */
   uninstall(a) {
     if (!a) return;
+    if (this.notMine(a)) return void toasts.warn(t('apps.toast.cant_uninstall_here', { name: a.name }), [t('apps.insp.other_user_note')]);
     if (!a.can_uninstall) {
       toasts.error(t('apps.toast.cant_uninstall_here', { name: a.name }), [a.system ? t('apps.toast.system_app') : t('apps.toast.no_remove')]);
       return;
@@ -375,6 +385,7 @@ class Apps {
   async #cleanAfter(name, folders, permanent, more = []) {
     try {
       const res = await api.leftoversDelete(folders.map(pick), permanent);
+      diskChanged(folders);
       const gone = (x) => x.ok || GONE.test(x.error || '');
       const fail = res.filter((x) => !gone(x));
       const okPaths = new Set(res.filter(gone).map((x) => x.path.toLowerCase()));
@@ -484,7 +495,9 @@ class Apps {
     const errs = [];
     try {
       if (folders.length) {
-        for (const x of await api.leftoversDelete(folders.map(pick), permanent)) {
+        const res = await api.leftoversDelete(folders.map(pick), permanent);
+        diskChanged(folders);
+        for (const x of res) {
           if (x.ok || GONE.test(x.error || '')) done.add(x.path.toLowerCase());
           else errs.push(`${x.path}: ${x.error}`);
         }

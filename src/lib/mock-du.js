@@ -323,6 +323,14 @@ export function createDuMock(emit) {
     async du_open({ path, is_dir }) { console.info('[mock] du_open', path, is_dir); return null; },
     async du_menu() { throw 'Không có menu Windows trong trình duyệt'; },
     async du_pick_folder() { return null; },
+    async fs_dirs({ path }) {
+      await sleep(40);
+      const p = String(path).replace(/\\+$/, '');
+      if (/khong/i.test(p)) throw `Không mở được thư mục này (không có, hoặc không đủ quyền): ${p}`;
+      const root = /^[a-z]:$/i.test(p);
+      const dirs = root ? ['Games', 'Phim', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users', 'Windows'] : p.split('\\').length < 5 ? ['Ảnh cũ', 'Tài liệu', 'Thư mục 2', 'Thư mục 10', 'Dự án có tên rất dài để xem dòng bị cắt ở cuối trông như thế nào trong hộp chọn'] : [];
+      return { path: root ? p + '\\' : p, parent: root ? null : p.split('\\').length === 2 ? p.split('\\')[0] + '\\' : p.slice(0, p.lastIndexOf('\\')), dirs };
+    },
   };
   return mock;
 }

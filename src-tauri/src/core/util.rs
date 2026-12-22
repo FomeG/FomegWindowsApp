@@ -99,6 +99,24 @@ pub fn system_dir() -> PathBuf {
     DIR.clone()
 }
 
+/// Tên các khoá con; dừng ở lỗi đầu tiên. Thay cho winreg::enum_keys: khoá bị xoá trong lúc đọc thì hàm đó trả lỗi mãi, không bao giờ hết.
+pub fn reg_keys(k: &winreg::RegKey) -> Vec<String> {
+    reg_keys_full(k).0
+}
+
+/// Như trên, kèm lỗi làm danh sách dừng giữa chừng.
+#[allow(clippy::disallowed_methods)]
+pub fn reg_keys_full(k: &winreg::RegKey) -> (Vec<String>, Option<std::io::Error>) {
+    let mut out = Vec::new();
+    for name in k.enum_keys() {
+        match name {
+            Ok(n) => out.push(n),
+            Err(e) => return (out, Some(e)),
+        }
+    }
+    (out, None)
+}
+
 /// Mọi giá trị của một khoá registry. Thay cho winreg::enum_values: hàm đó dùng bộ đệm tên cố định 2.048 ký tự rồi
 /// báo Windows kích thước lớn hơn khi tên dài hơn (tên giá trị được phép tới 16.383 ký tự) -> ghi tràn stack.
 pub fn reg_values(k: &winreg::RegKey) -> Vec<(String, winreg::RegValue<'static>)> {
@@ -727,9 +745,8 @@ pub fn session_env() -> Option<HashMap<String, String>> {
 /// riêng nên không thấy các chữ này. Chỉ đọc registry, không chạm mạng.
 pub fn saved_network_drives() -> Vec<(char, String)> {
     let Ok(k) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey_with_flags("Network", winreg::enums::KEY_READ) else { return Vec::new() };
-    let mut v: Vec<(char, String)> = k
-        .enum_keys()
-        .filter_map(Result::ok)
+    let mut v: Vec<(char, String)> = reg_keys(&k)
+        .into_iter()
         .filter(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_alphabetic())
         .filter_map(|n| Some((n.chars().next()?.to_ascii_uppercase(), k.open_subkey_with_flags(&n, winreg::enums::KEY_READ).ok()?.get_value::<String, _>("RemotePath").ok()?)))
         .filter(|(_, r)| r.starts_with(r"\\"))

@@ -161,6 +161,7 @@ export default {
   'settings.mcp.server_desc': 'Cùng bộ công cụ và cùng loại dữ liệu như trợ lý (xem "Cho trợ lý tự tra cứu máy" và "Gửi dòng lệnh" ở Cài đặt → Trợ lý AI). Ứng dụng AI tự chạy nó khi cần. App đang mở thì dùng dữ liệu sống của app (lịch sử hiệu năng, kết quả quét); app đóng thì tự đo. Không mở cổng mạng, không hỏi UAC.',
   'settings.mcp.embedded': 'Có sẵn trong app',
   'settings.mcp.exists': 'Đã có',
+  'settings.mcp.not_live': 'App chưa mở được kênh cho máy chủ MCP nên agent chưa đọc được số liệu đang chạy của app. Thường là do một bản khác của app vừa đóng: app tự thử lại, mở lại trang này để xem. Lâu không hết thì thoát hẳn app rồi mở lại.',
   'settings.mcp.missing': 'Chưa có',
   'settings.mcp.path': 'Đường dẫn trên máy này',
   'settings.mcp.path_embedded': 'App tự giải nén và cập nhật tệp này mỗi lần mở. Người khác cài app sẽ có đường dẫn trong {dir} của họ; lệnh và cấu hình bên dưới luôn dùng đúng đường dẫn của máy đang mở app.',

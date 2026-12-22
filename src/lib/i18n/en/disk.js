@@ -68,7 +68,6 @@ export default {
   'disk.menu.del': 'Delete (to Recycle Bin)',
   'disk.menu.nuke': 'Delete permanently',
   'disk.menu.props': 'Properties',
-  'disk.prompt.path': 'Folder path (preview build):',
   'disk.stop': 'Stop scan',
   'disk.stop_measure': 'Stop measuring',
   'disk.rescan': 'Scan again',

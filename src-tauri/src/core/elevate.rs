@@ -44,6 +44,7 @@ pub fn start_page() -> Option<String> {
 }
 
 /// Mở bản có quyền Admin (hộp UAC). Ok(false) = người dùng chọn Không, Err = không mở được; cả hai thì bản này chạy tiếp.
+#[allow(clippy::disallowed_methods)]
 pub fn relaunch(page: &str) -> Result<bool, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = util::wide(&exe.to_string_lossy());
@@ -52,12 +53,14 @@ pub fn relaunch(page: &str) -> Result<bool, String> {
         args.push_str(&format!(" {PAGE_ARG}{p}"));
     }
     let args = util::wide(&args);
+    let dir = util::wide(&util::system_dir().to_string_lossy());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC,
         lpVerb: w!("runas"),
         lpFile: PCWSTR(exe.as_ptr()),
         lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
@@ -72,6 +75,7 @@ pub fn relaunch(page: &str) -> Result<bool, String> {
 }
 
 /// Mở lại app với đúng quyền đang có (webview đã hỏng, webview_guard.rs). Bên gọi thoát app khi được Ok.
+#[allow(clippy::disallowed_methods)]
 pub fn reopen() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     crate::tray::release();
@@ -169,6 +173,20 @@ pub fn exe_protected() -> bool {
     *OK
 }
 
+/// WebView2 cài cho cả máy (Windows 11 và Edge luôn có): tệp của nó chỉ Admin thay được. Chỉ có bản cài riêng cho tài khoản thì chương
+/// trình khác có thể đã thay tệp, mà cửa sổ quyền Admin lại nạp chúng: giao diện nhắc trước khi mở lại.
+pub fn webview_shared() -> bool {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY};
+    const KEY: &str = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    let k = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(KEY, KEY_READ | KEY_WOW64_32KEY);
+    k.and_then(|k| k.get_value::<String, _>("pv")).is_ok_and(|v| installed_version(&v))
+}
+
+/// `pv` là số phiên bản thật (gỡ rồi thì để trống hoặc 0.0.0.0).
+fn installed_version(v: &str) -> bool {
+    v.split('.').any(|p| p.trim().parse::<u32>().is_ok_and(|n| n > 0))
+}
+
 /// App đang chạy bằng tài khoản khác với chủ của Explorer (UAC nhập mật khẩu của một Admin khác). Không đọc được thì coi
 /// như cùng tài khoản (shell khác Explorer / chưa có Explorer).
 pub fn shell_user_differs() -> bool {
@@ -208,6 +226,11 @@ mod tests {
         assert_eq!(util::sid_account("S-1-5-21-1-2-3-4"), "S-1-5-21-1-2-3-4", "tài khoản đã xoá: còn mỗi SID");
         let me = util::current_user_sid().unwrap();
         assert_ne!(util::sid_account(&me), me);
+    }
+
+    #[test]
+    fn removed_webview_is_not_installed() {
+        assert!(installed_version("131.0.2903.112") && !installed_version("0.0.0.0") && !installed_version(""));
     }
 
     #[test]

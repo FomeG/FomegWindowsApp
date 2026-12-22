@@ -158,6 +158,7 @@ export default {
   'settings.mcp.server_desc': 'The same tools and the same kind of data as the assistant (see “Let the assistant look things up” and “Send command lines” in Settings → AI assistant). AI apps start it when needed. While the app is open it uses the app’s live data (performance history, scan results); otherwise it measures on its own. No network port, no UAC prompt.',
   'settings.mcp.embedded': 'Built into the app',
   'settings.mcp.exists': 'Present',
+  'settings.mcp.not_live': 'The app could not open its channel for the MCP server yet, so agents can’t read its live data. Usually another copy of the app has just closed: the app keeps trying, reopen this page to check. If it stays, quit the app completely and open it again.',
   'settings.mcp.missing': 'Missing',
   'settings.mcp.path': 'Path on this PC',
   'settings.mcp.path_embedded': 'The app extracts and updates this file every time it opens. Other people who install the app get a path in their own {dir}; the command and config below always use the path of the PC running the app.',

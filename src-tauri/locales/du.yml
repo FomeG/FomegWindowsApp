@@ -21,6 +21,9 @@ du.warn.program:
 du.warn.personal:
   vi: 'Nằm trong thư mục cá nhân: hãy xem kỹ trước khi xoá'
   en: 'Inside a personal folder: check it before deleting'
+du.err.open_folder:
+  vi: 'Không mở được thư mục này (không có, hoặc không đủ quyền): %{p}'
+  en: 'This folder can’t be opened (missing, or no access): %{p}'
 du.err.not_absolute:
   vi: 'Không phải đường dẫn đầy đủ'
   en: 'Not a full path'

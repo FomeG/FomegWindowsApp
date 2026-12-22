@@ -7,6 +7,7 @@
   import { store } from './store.svelte.js';
   import * as api from './api.js';
   import { isTauri } from './api.js';
+  import { folderPick } from './folderPick.svelte.js';
   import { toasts } from './toasts.svelte.js';
   import { ai } from './ai.svelte.js';
   import { fmtBytes, fmtInt, fmtPct, fmtSecs, copyText, declined, errText, rowDomId } from './format.js';
@@ -361,13 +362,8 @@
   }
 
   async function pickFolder() {
-    if (!isTauri) {
-      const p = prompt(t('disk.prompt.path'), 'C:\\Users');
-      if (p) du.start(p);
-      return;
-    }
     try {
-      const p = await api.duPickFolder();
+      const p = await folderPick.pick();
       if (p) du.start(p);
     } catch (e) {
       toasts.error(t('disk.toast.picker_failed'), [errText(e)]);

@@ -6,8 +6,10 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    ICoreWebView2, ICoreWebView2_13, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
 };
+use windows::core::Interface;
 use webview2_com::ProcessFailedEventHandler;
 
 use crate::core::{elevate, jobs, util::{lock, log_line}};
@@ -36,6 +38,9 @@ pub fn watch(app: &AppHandle) {
     let (a, started) = (app.clone(), Instant::now());
     let _ = w.with_webview(move |v| unsafe {
         let Ok(core) = v.controller().CoreWebView2() else { return };
+        if elevate::is_session() && !in_private(&core) {
+            log_line("[WebView2] Cửa sổ quyền Admin không chạy được ở chế độ riêng tư (WebView2 trên máy quá cũ?)");
+        }
         let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
             if let Some(args) = args {
@@ -47,6 +52,12 @@ pub fn watch(app: &AppHandle) {
         let mut token = 0i64;
         let _ = core.add_ProcessFailed(&handler, &mut token);
     });
+}
+
+unsafe fn in_private(core: &ICoreWebView2) -> bool {
+    let mut on = windows::core::BOOL::default();
+    let read = core.cast::<ICoreWebView2_13>().and_then(|c| c.Profile()).and_then(|p| p.IsInPrivateModeEnabled(&mut on));
+    read.is_ok() && on.as_bool()
 }
 
 fn on_failed(app: &AppHandle, kind: COREWEBVIEW2_PROCESS_FAILED_KIND, started: Instant) {

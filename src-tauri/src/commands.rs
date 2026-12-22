@@ -38,7 +38,7 @@ pub async fn cleanup_scan(app: AppHandle, state: St<'_>) -> Result<cleanup::Scan
 pub async fn cleanup_apply(app: AppHandle, state: St<'_>, id: u64, items: Vec<String>, keep_recent: bool, parts: Option<std::collections::HashMap<String, Vec<usize>>>) -> Result<cleanup::ApplyOut, String> {
     let state = state.inner().clone();
     blocking(move || {
-        let _job = jobs::start(jobs::Kind::Cleanup);
+        let _job = jobs::start_deleting(jobs::Kind::Cleanup)?;
         let st = state.clone();
         let win = app.clone();
         let parts = parts.unwrap_or_default();
@@ -141,7 +141,7 @@ pub async fn leftovers_scan() -> Result<crate::core::leftovers::ScanOut, String>
 pub async fn leftovers_delete(app: AppHandle, state: St<'_>, items: Vec<crate::core::leftovers::Pick>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
     let st = state.inner().clone();
     blocking(move || {
-        let _job = jobs::start(jobs::Kind::Delete);
+        let _job = jobs::start_deleting(jobs::Kind::Delete)?;
         let (mut out, mut todo) = (Vec::new(), Vec::new());
         for (p, no) in items.iter().zip(crate::core::leftovers::recheck(&items)) {
             match no {
@@ -152,10 +152,10 @@ pub async fn leftovers_delete(app: AppHandle, state: St<'_>, items: Vec<crate::c
                 None => todo.push(p.path.clone()),
             }
         }
-        out.extend(delete_paths(&app, &st, todo, permanent));
-        out
+        out.extend(delete_paths(&app, &st, todo, permanent)?);
+        Ok(out)
     })
-    .await
+    .await?
 }
 
 /// Gỡ gói chỉ còn ở tài khoản khác (cho mọi tài khoản). Trả [{ name, ok, error }].
@@ -479,6 +479,8 @@ pub struct Settings {
     admin_session: bool,
     /// exe nằm trong Program Files (chỉ Admin thay được); không thì giao diện nhắc trước khi mở lại bằng quyền Admin
     exe_protected: bool,
+    /// WebView2 cài cho cả máy; không thì cũng nhắc
+    webview_shared: bool,
     /// app chạy bằng tài khoản khác với người đang đăng nhập Windows (UAC nhập mật khẩu của Admin khác)
     other_user: Option<elevate::OtherUser>,
     log_path: String,
@@ -502,6 +504,7 @@ fn read_settings() -> Settings {
         is_admin: crate::is_elevated(),
         admin_session: elevate::is_session(),
         exe_protected: elevate::exe_protected(),
+        webview_shared: elevate::webview_shared(),
         other_user: elevate::other_user(),
         log_path: s(util::log_path()),
         log_dir: s(util::log_dir()),
@@ -539,6 +542,8 @@ pub struct McpInfo {
     exists: bool,
     /// exe nằm sẵn trong app (không phải build/copy riêng)
     embedded: bool,
+    /// kênh để máy chủ MCP hỏi dữ liệu sống của app đã mở
+    live: bool,
 }
 
 /// Bản release nhúng sẵn fomeg-windows-app-mcp.exe và tự giải ra %LOCALAPPDATA%\fomeg-windows-app (`embedded`); bản dev tìm cạnh exe.
@@ -558,7 +563,7 @@ fn mcp_state() -> McpInfo {
     }
     .unwrap_or_default();
     let _still = crate::core::mcp::install_lock();
-    McpInfo { exists: path.is_file(), embedded, path: path.to_string_lossy().into_owned() }
+    McpInfo { exists: path.is_file(), embedded, live: crate::core::agent_pipe::ready(), path: path.to_string_lossy().into_owned() }
 }
 
 /// Giải lại fomeg-windows-app-mcp.exe khi nó biến mất (phần mềm diệt virus xoá). Chỉ khi người dùng bấm: tự làm mỗi lần mở trang thì
@@ -1355,14 +1360,12 @@ pub async fn du_delete(app: AppHandle, state: St<'_>, paths: Vec<String>, perman
         if let Some(p) = paths.iter().find(|p| du::delete_blocked(p)) {
             return Err(if du::odd_name(p) { tr!("du.err.odd_name") } else { tr!("du.err.protected_path", p = p) });
         }
-        if permanent {
-            ask_delete(&st, &paths)?;
-        }
+        let _job = jobs::start_deleting(jobs::Kind::Delete)?;
+        let seen = if permanent { ask_delete(&st, &paths)? } else { shell::Seen::new() };
         // kích thước thật TRƯỚC khi xoá (sau đó không còn đọc được)
         let before: Vec<(String, Option<du::EntryInfo>)> = paths.iter().filter_map(|p| du::exact_abs(p)).map(|p| { let i = du::entry_info(&p); (p, i) }).collect();
-        let _job = jobs::start(jobs::Kind::Delete);
         log_delete_start(permanent, &paths);
-        let res = shell::delete(&paths, permanent);
+        let res = shell::delete(&paths, permanent, &seen);
         let inexact = du_sync_deleted(du_current(&st).as_deref(), &before, du::SYNC_BUDGET);
         if !permanent {
             du_refresh(&app, &st, recycle_bins(&paths));
@@ -1382,10 +1385,12 @@ pub async fn du_delete(app: AppHandle, state: St<'_>, paths: Vec<String>, perman
 }
 
 /// Phiên Admin: Windows hỏi trước khi xoá hẳn (core/ask.rs). Dung lượng của thư mục lấy từ lần quét đang mở, không đo thêm.
-fn ask_delete(st: &AppState, paths: &[String]) -> Result<(), String> {
+/// Trả các mục đúng như lúc hỏi, để lúc xoá biết chúng chưa bị thay bằng mục khác.
+fn ask_delete(st: &AppState, paths: &[String]) -> Result<shell::Seen, String> {
     if !elevate::is_session() {
-        return Ok(());
+        return Ok(shell::Seen::new());
     }
+    let seen = shell::see(paths);
     let scan = du_current(st);
     let clouds = du::cloud_roots();
     let items: Vec<(String, Option<u64>)> = paths
@@ -1396,7 +1401,8 @@ fn ask_delete(st: &AppState, paths: &[String]) -> Result<(), String> {
         })
         .collect();
     let notes: std::collections::BTreeSet<&str> = paths.iter().filter_map(|p| du::delete_warning(p, &clouds)).collect();
-    ask::delete(&items, &notes.into_iter().map(|k| tr!(k)).collect::<Vec<_>>())
+    ask::delete(&items, &notes.into_iter().map(|k| tr!(k)).collect::<Vec<_>>())?;
+    Ok(seen)
 }
 
 /// Sau một lần xoá (kể cả thất bại một phần): đưa cây quét về đúng với đĩa mà chỉ đụng nhánh bị ảnh hưởng, và bỏ các
@@ -1605,12 +1611,13 @@ pub struct DuDeleted {
 #[tauri::command(rename_all = "snake_case")]
 pub async fn du_delete_paths(app: AppHandle, state: St<'_>, paths: Vec<String>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
     let st = state.inner().clone();
-    blocking(move || delete_paths(&app, &st, paths, permanent)).await
+    blocking(move || delete_paths(&app, &st, paths, permanent)).await?
 }
 
 /// Một lần SHFileOperation cho cả nhóm; nhóm LỖI thì thử lại từng mục để biết mục nào hỏng; bị huỷ / bỏ qua (Ok(false))
 /// thì không thử lại (không hỏi lại từng mục). Mỗi mục đã thử được ghi log.
-fn delete_paths(app: &AppHandle, st: &Arc<AppState>, paths: Vec<String>, permanent: bool) -> Vec<DuDeleted> {
+fn delete_paths(app: &AppHandle, st: &Arc<AppState>, paths: Vec<String>, permanent: bool) -> Result<Vec<DuDeleted>, String> {
+    let _job = jobs::start_deleting(jobs::Kind::Delete)?;
     let mut out = Vec::with_capacity(paths.len());
     // (đường dẫn, kích thước thật lấy TRƯỚC khi xoá) của các mục được phép xoá
     let mut todo: Vec<(String, Option<du::EntryInfo>)> = Vec::new();
@@ -1636,22 +1643,25 @@ fn delete_paths(app: &AppHandle, st: &Arc<AppState>, paths: Vec<String>, permane
         }
     }
     let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
+    let mut seen = shell::Seen::new();
     if permanent && !all.is_empty() {
-        if let Err(e) = ask_delete(st, &all) {
-            out.extend(all.into_iter().map(|path| DuDeleted { path, ok: false, error: Some(e.clone()), inexact: false }));
-            return out;
+        match ask_delete(st, &all) {
+            Ok(s) => seen = s,
+            Err(e) => {
+                out.extend(all.into_iter().map(|path| DuDeleted { path, ok: false, error: Some(e.clone()), inexact: false }));
+                return Ok(out);
+            }
         }
     }
-    let _job = jobs::start(jobs::Kind::Delete);
     log_delete_start(permanent, &all);
-    let batch = shell::delete(&all, permanent);
+    let batch = shell::delete(&all, permanent, &seen);
     // đã bị huỷ / bỏ qua (Không / Huỷ ở hộp thoại của Windows) -> không thử lại, không hỏi lại từng mục
     let mut cancelled = matches!(batch, Ok(false));
     for (path, _) in &todo {
         let mut error = None;
         // cả nhóm LỖI -> thử lại riêng mục này để biết lỗi cụ thể (có thể xoá thêm được một phần)
         if batch.is_err() && !cancelled && !shell::gone(path) {
-            match shell::delete(std::slice::from_ref(path), permanent) {
+            match shell::delete(std::slice::from_ref(path), permanent, &seen) {
                 Err(e) => error = Some(e),
                 Ok(false) => cancelled = true,
                 Ok(true) => {}
@@ -1674,7 +1684,7 @@ fn delete_paths(app: &AppHandle, st: &Arc<AppState>, paths: Vec<String>, permane
     for d in out.iter_mut().filter(|d| inexact.iter().any(|p| p.eq_ignore_ascii_case(&d.path))) {
         d.inexact = true;
     }
-    out
+    Ok(out)
 }
 
 /// false = chắc chắn không còn (sau khi xoá, sau lệnh của menu Windows). Không đọc được thì coi là còn.
@@ -1748,6 +1758,12 @@ pub async fn du_menu(window: tauri::WebviewWindow, state: St<'_>, path: String, 
 pub async fn du_pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     let owner = main_hwnd(&window)?;
     blocking(move || shell::pick_folder(owner)).await?
+}
+
+/// Thư mục con của một thư mục, cho hộp chọn của app (cửa sổ quyền Admin không dùng hộp chọn của Windows).
+#[tauri::command]
+pub async fn fs_dirs(path: String) -> Result<du::Dirs, String> {
+    blocking(move || du::subfolders(&path)).await?
 }
 
 // ---------------- Biến môi trường ----------------

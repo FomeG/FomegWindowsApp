@@ -479,6 +479,7 @@ export function createMockBackend() {
     is_admin: !/[?&]noadmin\b/.test(location.search),
     admin_session: !/[?&]noadmin\b/.test(location.search),
     exe_protected: !/[?&]portable\b/.test(location.search),
+    webview_shared: !/[?&]mywebview\b/.test(location.search),
     other_user: /[?&]otheruser\b/.test(location.search) ? { running: 'QuanTri', signed_in: 'Lan' } : null,
     log_path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\log.txt',
     log_dir: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app',
@@ -714,7 +715,7 @@ export function createMockBackend() {
       return { ...autostart };
     },
     // ?mcpgone trong địa chỉ: tệp đã biến mất, bấm "Giải nén lại" là có lại
-    async mcp_info() { await sleep(30); return { path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\fomeg-windows-app-mcp.exe', exists: !mcpGone, embedded: true }; },
+    async mcp_info() { await sleep(30); return { path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\fomeg-windows-app-mcp.exe', exists: !mcpGone, embedded: true, live: !/[?&]nopipe\b/.test(location.search) }; },
     async mcp_install() { await sleep(400); mcpGone = false; return handlers.mcp_info(); },
     async set_log_dir({ dir }) {
       await sleep(80);

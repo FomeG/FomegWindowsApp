@@ -43,7 +43,7 @@ dev (push: không chạy gì)  ──►  PR dev → main  ──(PR: CI)──�
 1. Mở app. 10 giây sau app kiểm tra bản mới ở nền, rồi cứ 6 giờ một lần, **chỉ khi cửa sổ đang hiện** và người dùng bật "Tự kiểm tra bản mới" (mặc định bật).
 2. Có bản mới → popup `UpdateDialog` giữa cửa sổ: phiên bản đang dùng → bản mới, ghi chú của bản đó (theo ngôn ngữ đang chọn, vẽ bằng `markdown.js`), rồi [Bỏ qua bản này] [Để sau] [Cập nhật ngay].
    - **Để sau**: ẩn popup của bản đó tới lần mở app sau, nhiều nhất một ngày; có bản mới hơn thì báo ngay. **Bỏ qua bản này**: không báo bản đó nữa (`update:skip`); bản sau báo lại.
-   - **Cập nhật ngay**: chính là bước xác nhận (không hỏi lần nữa); popup chuyển thành thanh tiến trình "Đang tải 4.2 / 9.8 MB" → "Đang cài…". Cài xong bộ cài tự mở lại app bằng quyền thường (`RunAsUser` của Tauri). Cập nhật không đụng tới mục "Chạy app cùng Windows" (cùng đường dẫn trong Program Files); chỉ gỡ app thật mới xoá nó (`src-tauri/windows/hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`).
+   - **Cập nhật ngay**: chính là bước xác nhận (không hỏi lần nữa); popup chuyển thành thanh tiến trình "Đang tải 4.2 / 9.8 MB" → "Đang cài…". Cài xong bộ cài tự mở lại app bằng quyền thường (`RunAsUser` của Tauri). Cập nhật không đụng tới mục "Chạy app cùng Windows" (cùng đường dẫn trong Program Files); chỉ gỡ app thật mới xoá nó (`src-tauri/windows/hooks.nsh`, `NSIS_HOOK_POSTUNINSTALL`).
 3. App đóng; bộ cài chạy chế độ passive (`/P /UPDATE /R`: chỉ có thanh tiến trình) rồi tự mở lại app. Windows hỏi UAC một lần cho bộ cài; chọn Không thì app vẫn chạy và báo chưa cài được. Đang tải thì có nút **Huỷ tải**. Tệp bộ cài bị khoá (không ai ghi / xoá / đổi tên được) từ lúc so với dữ liệu đã kiểm chữ ký tới khi nó chạy (`core/installer.rs`).
 4. **Cài đặt → Thông tin**: công tắc "Tự kiểm tra bản mới", dòng "Kiểm tra bản mới" (trạng thái + nút **Kiểm tra ngay**, kiểm tra tay vẫn báo bản đã Bỏ qua, có nút Cập nhật khi có bản mới). Bản tự build: công tắc bị khoá, ghi "Bản tự build, không tự cập nhật".
 
@@ -128,5 +128,5 @@ CI build rồi tạo Release `v0.3.1`. Người dùng thấy thông báo ở l�
 
 1. Làm mục 5, rồi phát hành `0.3.1` theo mục 6. Kiểm tra Release có `…_x64-setup.exe`, `.sig`, `latest.json`.
 2. Cài `0.3.1` bằng setup.exe. Mở Cài đặt → Thông tin: phải thấy công tắc "Tự kiểm tra bản mới" (không bị khoá) và "Đã là bản mới nhất" sau khi bấm Kiểm tra ngay.
-3. Phát hành `0.3.2`. Mở `0.3.1`: dải thông báo hiện → thử **Để sau** (mở lại app thì báo lại), **Bỏ qua bản này**, **Kiểm tra ngay** (vẫn báo), **Cập nhật** (tải, cài, mở lại, đúng `0.3.2` ở thanh trạng thái).
+3. Phát hành `0.3.2`. Mở `0.3.1`: popup hiện → thử **Để sau** (mở lại app thì báo lại), **Bỏ qua bản này**, **Kiểm tra ngay** (vẫn báo), **Cập nhật** (tải, cài, mở lại, đúng `0.3.2` ở thanh trạng thái).
 4. Tắt mạng rồi Kiểm tra ngay: phải có thông báo lỗi dễ hiểu, app không treo.

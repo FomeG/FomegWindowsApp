@@ -31,6 +31,8 @@ pub fn harden_env() {
         std::env::set_var(name, value);
     }
     load_dlls_from_system32();
+    // thư mục đang đứng là nơi người dùng mở app (vd. Downloads): chương trình app mở sẽ tìm tệp ở đó
+    let _ = std::env::set_current_dir(util::system_dir());
 }
 
 /// Thiết lập WebView2 mặc định cho cửa sổ của app. Loader hỏi từng biến này trước, có biến (kể cả rỗng) thì dùng luôn chứ không đọc

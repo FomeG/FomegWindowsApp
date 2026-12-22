@@ -8,6 +8,7 @@
   import { ai, PROVIDERS, MAX_SAVED_CHATS } from './ai.svelte.js';
   import { sys, historyLen, historyPoints, historyPointBytes } from './sys.svelte.js';
   import * as api from './api.js';
+  import { folderPick } from './folderPick.svelte.js';
   import { toasts } from './toasts.svelte.js';
   import { APP_VERSION } from './version.js';
   import { fmtGB, fmtBytes, fmtInt, copyText, errText, diskType, KIND_LABELS, KIND_ORDER } from './format.js';
@@ -99,7 +100,7 @@
   async function pickLogDir() {
     let dir = null;
     try {
-      dir = await api.duPickFolder();
+      dir = await folderPick.pick();
     } catch (e) {
       toasts.error(t('settings.logs.err'), [errText(e)]);
     }
@@ -391,6 +392,7 @@
             {/snippet}
             <button type="button" class="btn sm" onclick={() => copy(mcp.path, t('settings.what.path'))}><Glyph name="copy" size={12} /> {t('settings.copy')}</button>
           </OptionRow>
+          {#if !mcp.live}<p class="note warn"><Glyph name="warning" size={13} /> {t('settings.mcp.not_live')}</p>{/if}
           {#if mcp.embedded && !mcp.exists}
             <div class="note warn" role="alert">
               <span><Glyph name="warning" size={13} /> {t('settings.mcp.gone')}{#if extractError} {extractError}{/if}</span>

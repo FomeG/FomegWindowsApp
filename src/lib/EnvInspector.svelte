@@ -8,7 +8,9 @@
   import { env, SCOPE_LABELS, badEntry, isLiteral, entryKey, splitEntries, varId } from './env.svelte.js';
   import { ai } from './ai.svelte.js';
   import * as api from './api.js';
-  import { fmtInt, copyText } from './format.js';
+  import { folderPick } from './folderPick.svelte.js';
+  import { toasts } from './toasts.svelte.js';
+  import { fmtInt, copyText, errText } from './format.js';
   import { t, i18n } from './i18n.svelte.js';
   import InspectorShell from './InspectorShell.svelte';
   import NavIcon from './NavIcon.svelte';
@@ -135,9 +137,11 @@
   }
   async function pickFolder() {
     try {
-      const p = await api.duPickFolder();
+      const p = await folderPick.pick();
       if (p) addEntry(p);
-    } catch {}
+    } catch (e) {
+      toasts.error(t('env.entry.pick_failed'), [errText(e)]);
+    }
   }
   function removeBad() {
     const keep = new Set(rows.filter((r) => !badEntry(r)).map((r) => r.id));

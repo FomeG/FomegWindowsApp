@@ -982,6 +982,7 @@ impl LaunchCommand {
         Ok(Self { image, command, dir, env })
     }
 
+    #[allow(clippy::disallowed_methods)]
     fn create(
         &self,
         startup: *const STARTUPINFOW,
@@ -1052,6 +1053,7 @@ impl LaunchCommand {
         result.map_err(fail)
     }
 
+    #[allow(clippy::disallowed_methods)]
     fn with_token(
         &self,
         shell: u32,
@@ -1349,6 +1351,7 @@ fn checked_path(path: &str) -> Result<&Path, String> {
     Ok(path)
 }
 
+#[allow(clippy::disallowed_methods)]
 pub fn open_location(path: &str) -> Result<(), String> {
     checked_path(path)?;
     let explorer = windows_directory(GetWindowsDirectoryW)?.join("explorer.exe");
@@ -1360,8 +1363,13 @@ pub fn open_location(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::disallowed_methods)]
 pub fn properties(path: &str) -> Result<(), String> {
     checked_path(path)?;
+    // quyền Admin: lệnh "properties" tra trong phần đăng ký của tài khoản và nạp tiện ích của chương trình khác, nên để Explorer mở
+    if crate::is_elevated() {
+        return super::shell::properties_from_desktop(path).map_err(|err| action_error("procs.act.properties", &err));
+    }
     let file: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
     // Shell có thể dùng COM; giữ nguyên apartment nếu luồng đã khởi tạo kiểu khác.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };

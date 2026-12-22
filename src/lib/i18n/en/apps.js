@@ -165,6 +165,7 @@ export default {
   'apps.insp.store_note': 'Microsoft Store app: Windows removes the package and its data in AppData\\Local\\Packages.',
   'apps.insp.win32_note': "Uninstall runs the app's own uninstaller (like Windows Settings), always with normal rights; if it needs admin rights, Windows asks. Data the app created in AppData usually isn't deleted.",
   'apps.insp.broken_note': 'The uninstaller of this app is no longer on this PC, usually because its folder was deleted by hand. You can remove this line from the list.',
+  'apps.insp.other_user_note': 'The app is running under another administrator account, and this Store app belongs to that account. To uninstall your own Store apps, open the app with normal rights.',
   'apps.insp.setup_note': 'The setup file the publisher keeps for uninstalling was deleted (often by a cleanup tool), so this cannot be uninstalled yet. Download this exact version from the publisher again, run it and choose uninstall or repair. Do not delete this line: the packages inside are still installed.',
   'apps.insp.broken_hint': 'Folders the app left behind, if any, are listed under Related folders.',
   'apps.insp.blocked_note': "This app can't be uninstalled from here (the installer blocks it).",

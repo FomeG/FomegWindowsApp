@@ -112,12 +112,15 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Quét được ổ mạng ngay từ thẻ của nó.** Bấm vào ổ mạng ở trang Ổ cứng để quét, kể cả khi app chạy quyền Admin; ổ không trả lời thì có nút "Huỷ".
 - **Thư mục chứa tệp dùng chung không còn trông như trống.** Khi quét cả ổ, thư mục như `Windows\Fonts` có nhãn "dùng chung tệp" ghi số tệp và dung lượng đã tính ở thư mục khác.
 - **Không xoá nhầm mục nằm cạnh khi tên có dấu chấm hoặc khoảng trắng ở cuối.** Windows hiểu tên như vậy thành một mục khác, nên trang Ổ cứng vẫn hiện và đo mục đó nhưng không xoá, và nói rõ lý do.
+- **Thư mục hệ thống ở ổ khác cũng không xoá nhầm được.** Hồ sơ tài khoản đã chuyển sang thư mục khác và bản Windows cài trên ổ khác nay được bảo vệ như trên ổ C.
+- **Xoá và dọn dẹp không còn chạy chồng lên nhau.** Đang dọn mà bấm xoá (hoặc ngược lại) thì app cho biết việc kia chưa xong, thay vì làm cả hai cùng lúc và tính sai dung lượng giải phóng.
 - **Hộp xác nhận kể tên những gì sẽ bị tác động.** Dọn dẹp, Còn sót lại, Dịch vụ và Khởi động liệt kê các mục đã chọn kèm dung lượng, và ghi rõ mục nào đang bị bộ lọc hoặc ô tìm ẩn. Dòng đếm của trang Dọn dẹp và tab Còn sót lại có nút "Hiện" để xem chúng.
 - **Dọn được cả khi kết quả quét đã cũ.** Để trang Dọn dẹp mở quá lâu rồi bấm Dọn, app quét lại trước rồi mới hỏi, thay vì hỏi xong mới báo lỗi; các thư mục bạn đã chọn lẻ vẫn được giữ.
 - **Mục dọn dẹp không còn kẹt ở "đang đo…".** Trang Dọn dẹp và popup dọn dẹp nhận số liệu ngay khi đo xong; tổng còn thiếu thì ghi dấu "≥".
 - **Thư mục tạm đã chuyển đi nơi khác được dọn.** Nếu biến `TEMP` của bạn trỏ tới chỗ như `D:\Temp`, trang Dọn dẹp tính cả thư mục đó. Thư mục là liên kết thì hiện lý do không dọn được ngay từ đầu.
 - **Sắp xếp theo Nhóm ở trang Dọn dẹp xếp đúng từng nhóm.** Các mục Lập trình và Khác trước đây nằm lẫn vào nhau.
 - **Trang Ứng dụng chờ đúng lúc bạn gỡ xong trong Steam, Riot hay trình duyệt.** Trước đây app báo "vẫn còn trên máy" sau khoảng 5 giây rồi bỏ quên các thư mục bạn đã chọn dọn. Giờ app ghi rõ đang chờ chương trình nào, cho bạn gỡ tiếp ứng dụng khác, và khi gỡ xong (trong 30 phút) thì hỏi có dọn các thư mục đó không.
+- **Gỡ được ứng dụng có lệnh gỡ viết khác thường.** Đường dẫn có khoảng trắng mà thiếu dấu ngoặc kép, hay thư mục có ".exe" trong tên, nay vẫn mở đúng trình gỡ.
 - **Biết lý do Windows Installer chưa gỡ được.** Thông báo nêu đúng nguyên nhân (bạn đã huỷ, máy đang cài ứng dụng khác, thiếu bộ cài gốc…) thay vì luôn đoán "có thể bạn đã bấm Huỷ", và nhắc khi cần khởi động lại máy.
 - **Gỡ app Store chắc chắn hơn.** Không còn báo đã gỡ khi app thật ra vẫn còn, và nút "Thôi chờ" giờ có tác dụng khi Windows gỡ quá lâu.
 - **App web và game không còn mượn dung lượng của trình duyệt hay Steam.** Tổng dung lượng ở trang Ứng dụng chỉ tính mỗi thư mục một lần; các app web trùng tên (ví dụ cài từ nhiều hồ sơ Chrome) giờ hiện đủ.
@@ -125,6 +128,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Dung lượng 0 B sai ở một số ứng dụng.** Trang Ứng dụng đọc được các đường dẫn viết khác thường trong registry, ghi "thư mục không còn" khi thư mục cài đã mất, và không bị treo vì ổ mạng mất kết nối.
 - **Làm mới khi đang đo không còn làm mất số đã đo.** Rời trang Ứng dụng là dừng đo hẳn, và số đo cũ hơn 10 phút được đo lại khi bạn mở lại trang.
 - **Tab "Còn sót lại" nhớ mục bạn đã bỏ tích sau mỗi lần quét.** Gỡ xong một ứng dụng trong lúc đang dọn cũng không còn làm mất thông báo kết quả.
+- **Tab "Còn sót lại" không nhận nhầm thư mục đang được dùng.** Thư mục chứa chương trình của một dịch vụ còn cài (phần mềm bảo mật, driver…) không bị coi là phần còn sót. Thư mục có phần không đọc được thì có ghi chú và không được tích sẵn.
 - **Nhắc lại các thư mục chưa dọn nếu máy khởi động lại giữa chừng.** Trình gỡ khởi động lại máy thì lần sau mở trang Ứng dụng, app nhắc và dẫn tới tab "Còn sót lại".
 - **Tốc độ CPU là tốc độ thật.** Trước đây trên nhiều máy số này đứng yên ở mức cơ bản; giờ thấy được cả lúc CPU tăng tốc (máy thử: 2,99 GHz thay vì 2,00 GHz). Tốc độ cơ bản ở trang Hiệu năng và Cài đặt → Thông tin cũng đúng số nhà sản xuất khai báo.
 - **Biểu đồ ngắt nét ở khoảng không đo.** Lúc máy ngủ, hoặc khi chọn không lấy mẫu lúc ẩn, biểu đồ để trống khoảng đó thay vì kẻ một đường thẳng như thể vẫn có số.
@@ -152,7 +156,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trợ lý không còn xếp nhầm kho cache lớn nhất vào "mục nhỏ hơn".** Khi trang Dọn dẹp chưa đo xong, câu trả lời nêu tên các mục chưa rõ dung lượng và giờ quét. Lần quét cũ hơn 30 phút thì trợ lý quét lại.
 - **Hỏi trợ lý về một cổng thì cả TCP lẫn UDP đều được kiểm tra.** Trước đây một cổng chỉ dùng UDP bị trả lời là không có chương trình nào dùng. Danh sách dịch vụ và mục khởi động dài giờ cũng được xem đủ thay vì bị cắt giữa chừng.
 - **Nhiều phiên agent cùng dùng được dữ liệu của app.** Tối đa 16 phiên thay vì 4. Khi hết chỗ, agent được báo là app đang bận thay vì "app chưa mở", và khi app mở lại (cập nhật, chạy bằng quyền Admin) agent tự nối lại.
-- **Cài đặt → Agent (MCP) báo đúng khi tệp máy chủ MCP bị mất.** Trước đây vẫn ghi "Có sẵn trong app". Giờ có cảnh báo và nút "Giải nén lại".
+- **Cài đặt → Agent (MCP) báo đúng khi tệp máy chủ MCP bị mất.** Trước đây vẫn ghi "Có sẵn trong app". Giờ có cảnh báo và nút "Giải nén lại". Trang này cũng báo khi agent chưa đọc được số liệu đang chạy của app.
 - **Theme sáng được nhớ đúng.** Trước đây mỗi lần mở app với theme sáng, Cài đặt → Giao diện vẫn đánh dấu Tối, bấm Tối không có tác dụng và biểu đồ dùng nét của theme tối.
 - **Shift+bấm chọn đúng dải hàng bạn thấy.** Sau khi sắp xếp, lọc, hoặc khi trang Dọn dẹp đang đo tiếp, dải chọn trước đây có thể gồm cả hàng khác.
 - **F5 và Ctrl+R làm mới mọi trang có nút làm mới.** Trước đây không có tác dụng ở Cổng, Ổ cứng, Dọn dẹp, và ở tab "Còn sót lại" thì đọc lại nhầm danh sách.
@@ -163,7 +167,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Enter và Delete trên tiêu đề cột không còn tác động tới hàng đang chọn.** Ở Tiến trình và Ổ cứng, Enter mở chi tiết thay vì sắp xếp, còn Delete mở câu hỏi kết thúc hoặc xoá.
 - **Cỡ và thời gian viết đúng kiểu số của ngôn ngữ.** Cỡ sát mức đơn vị kế tiếp không còn hiện thành "1.024 KB", và thời gian ở nút làm mới dùng dấu phẩy khi app ở tiếng Việt.
 - **Icon Bộ nhớ hiện đúng trên Windows 10.** Trước đây là một ô vuông rỗng.
-- **RAM khả dụng không còn ghi là "còn trống"** ở Hiệu năng và Tiến trình, vì đó là hai con số khác nhau.
+- **RAM khả dụng không còn ghi là "còn trống"** ở Hiệu năng và Tiến trình, vì đó là hai con số khác nhau. Ở bản tiếng Anh, tên trang Khởi động, Ổ cứng và Dọn dẹp nay khớp với thanh bên.
 - **Danh sách bị thiếu mà không nói.** Khi một phần dịch vụ, tác vụ theo lịch hay ứng dụng Microsoft Store không đọc được, trang Khởi động, Dịch vụ và Ứng dụng giờ báo là danh sách đang thiếu.
 - **Nhật ký ghi đủ hơn.** Mỗi mục dọn dẹp có một dòng riêng (xoá được bao nhiêu, mục nào lỗi), và các thao tác thất bại với mục khởi động, dịch vụ, tiến trình, ứng dụng, phần còn sót và biến môi trường cũng được ghi kèm lý do. Trước đây nhiều lỗi chỉ hiện trên màn hình rồi mất.
 - **Bảng không còn thanh cuộn ngang thừa.** Khi mọi cột đã vừa cửa sổ, các bảng vẫn có một thanh cuộn ngang chỉ nhích được vài điểm ảnh.
@@ -171,7 +175,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 ### Bảo mật
 
-- **Cửa sổ có quyền quản trị hỏi bằng hộp thoại của Windows trước việc không lấy lại được.** Xoá vĩnh viễn, đổi biến hệ thống, gỡ gói Store của mọi tài khoản và bật lại mục khởi động của cả máy từ bản sao cũ chỉ chạy sau khi bạn đồng ý ở hộp thoại ghi rõ từng mục.
+- **Cửa sổ có quyền quản trị hỏi bằng hộp thoại của Windows trước việc không lấy lại được.** Xoá vĩnh viễn, đổi biến hệ thống, gỡ gói Store của mọi tài khoản và bật lại mục khởi động của cả máy từ bản sao cũ chỉ chạy sau khi bạn đồng ý ở hộp thoại ghi rõ từng mục. Mục nào bị thay bằng mục khác trong lúc hỏi thì không bị xoá.
 - **Chỉ đổi mục khởi động và dịch vụ đúng như lần quét gần nhất.** Mục đã khác đi từ lúc quét thì app nhắc bấm Làm mới thay vì áp dụng theo thông tin cũ.
 - **App chạy quyền Admin không nhận các biến môi trường có thể bị lợi dụng.** Các biến `WEBVIEW2_*`, `COR_*`, `CORECLR_*`, `DOTNET_STARTUP_HOOKS` của tài khoản bị bỏ qua và `windir` / `SystemRoot` luôn là thư mục Windows thật, để chương trình khác không dùng các biến này khiến app chạy mã của nó với quyền Admin.
 - **Công cụ Windows và thư mục không còn mở qua liên kết tệp của tài khoản.** Dịch vụ (services.msc), Task Scheduler, thư mục Startup (trang Dịch vụ, Khởi động, Lối tắt ở Tổng quan) và "Mở thư mục cài đặt" ở trang Ứng dụng được mở thẳng từ thư mục Windows, nên chương trình đã sửa cách mở tệp `.msc` / thư mục của tài khoản không mượn được app để chạy với quyền Admin.
@@ -181,12 +185,13 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Nhãn Microsoft không còn dựa vào lời tự khai.** Mục khởi động và dịch vụ chỉ được coi là của Microsoft khi tệp nằm trong thư mục Windows hoặc có chữ ký số hợp lệ của Microsoft; mục mượn chương trình của Windows (rundll32, cmd…) để chạy thứ khác thì luôn hiện. Dòng đếm của trang Khởi động ghi số mục của Microsoft đang ẩn.
 - **Chương trình đặt tên giống tiến trình Windows kết thúc được.** Tên như lsass.exe chỉ được bảo vệ khi chạy từ thư mục hệ thống; chạy từ nơi khác thì ngăn chi tiết của trang Tiến trình có cảnh báo.
 - **Lịch sử biến môi trường được mã hoá.** Các giá trị cũ mà app giữ để hoàn tác không còn nằm ở dạng chữ thường trên đĩa; nút "Xoá lịch sử" ở ngăn tổng quan của trang Biến môi trường xoá hết chúng.
-- **Cửa sổ có quyền quản trị chạy ở chế độ riêng tư.** Nó không dùng dữ liệu trình duyệt lưu trong tài khoản của bạn. Ngôn ngữ, chủ đề, độ rộng cột và các tuỳ chọn khác vẫn được giữ; riêng câu hỏi trước khi kết thúc tiến trình luôn hiện lại.
+- **Cửa sổ có quyền quản trị chạy ở chế độ riêng tư.** Nó không dùng dữ liệu trình duyệt lưu trong tài khoản của bạn. Ngôn ngữ, chủ đề, độ rộng cột và các tuỳ chọn khác vẫn được giữ; riêng câu hỏi trước khi kết thúc tiến trình luôn hiện lại. Nếu WebView2 trên máy chỉ cài cho riêng tài khoản của bạn, app nhắc điều đó trước khi mở lại bằng quyền quản trị.
+- **Cửa sổ có quyền quản trị không nạp tiện ích của chương trình khác.** Chọn thư mục ở Ổ cứng, Biến môi trường và Cài đặt dùng danh sách riêng của app, gõ hoặc dán đường dẫn vào cũng được. "Thuộc tính" do Explorer của bạn mở.
 - **App ghi dữ liệu của mình bằng quyền thường.** Khi chạy với quyền quản trị, app vẫn ghi cấu hình, log, lịch sử và cuộc trò chuyện bằng quyền thường của tài khoản bạn. Vì vậy thư mục log ở Cài đặt → Nhật ký phải là nơi tài khoản của bạn ghi được mà không cần quyền quản trị.
 - **Có quyền quản trị thì chỉ xoá đúng thư mục thật.** Khi app chạy với quyền quản trị, một mục nằm sau liên kết thư mục hoặc ổ ánh xạ không bị xoá nữa; app nói rõ lý do và cách xoá từ cửa sổ quyền thường (trang Ổ cứng, popup xoá của trợ lý AI, gỡ cài đặt, tab Còn sót lại).
 - **Trình gỡ của ứng dụng luôn mở bằng quyền thường.** Khi app đang chạy với quyền quản trị, Gỡ cài đặt và Sửa đổi ở trang Ứng dụng không trao quyền đó cho trình gỡ nữa; trình gỡ nào cần thì Windows hỏi, giống Cài đặt của Windows. Steam hay trình khởi chạy game mở lên khi gỡ cũng không còn chạy bằng quyền quản trị.
 - **Bộ cài bản mới được khoá từ lúc kiểm tra tới lúc chạy.** Chương trình khác không thay được tệp bộ cài sau khi app đã kiểm chữ ký.
-- **Báo rõ khi app chạy bằng tài khoản khác.** Nếu ở câu hỏi quyền của Windows bạn nhập mật khẩu của một tài khoản quản trị khác, đầu mỗi trang có dòng ghi dữ liệu đang hiện là của tài khoản nào.
+- **Báo rõ khi app chạy bằng tài khoản khác.** Nếu ở câu hỏi quyền của Windows bạn nhập mật khẩu của một tài khoản quản trị khác, đầu mỗi trang có dòng ghi dữ liệu đang hiện là của tài khoản nào. Khi đó Dọn dẹp và Còn sót lại không tích sẵn thư mục của tài khoản kia, và app Store cài riêng cho tài khoản đó không gỡ được từ đây.
 - **Không gỡ nhầm app Store của tài khoản khác.** Tab Còn sót lại chỉ cho gỡ gói mà không còn tài khoản nào dùng; gói đang cài cho người khác thì ghi rõ tên họ và không tích được. Ô "chọn tất cả" chỉ tích thư mục, gói phải tích từng cái.
 - **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
 

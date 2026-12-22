@@ -501,8 +501,11 @@ impl Cleaner {
         let folders = Folders::get();
         let system_drive = folders.windows.as_deref().and_then(|path| path.get(..2)).filter(|prefix| prefix.ends_with(':')).map(str::to_ascii_uppercase);
         let mut items = discover(&folders, admin);
+        // tài khoản khác cấp quyền quản trị: %TEMP%, AppData… ở đây là của tài khoản đó, người đang dùng máy phải tự chọn
+        let theirs = if super::elevate::shell_user_differs() { folders.profile.as_deref() } else { None };
         for it in items.iter_mut() {
             it.pending = true;
+            it.default_on &= !theirs.is_some_and(|p| of_profile(it, p));
         }
         let (m, rx) = Measure::start(&items, now_ms() - RECENT_MS);
         let deadline = Instant::now() + Duration::from_millis(MEASURE_WAIT_MS);
@@ -1048,6 +1051,11 @@ fn extra_temp(f: &Folders, values: &[String]) -> Vec<String> {
 #[allow(clippy::too_many_arguments)]
 fn row(id: String, group: &'static str, name: String, note: String, paths: Vec<String>, safety: &'static str, on: bool, error: Option<String>) -> ItemOut {
     ItemOut { id, group, name, note, paths, bytes: 0, files: 0, recent_bytes: 0, recent_files: 0, newest: 0, safety, default_on: on, pending: false, error, kinds: Vec::new(), icon: String::new(), parts: Vec::new() }
+}
+
+/// Mục có thư mục nằm trong hồ sơ `profile`, hoặc là thư mục tạm của tài khoản (có thể đã dời đi nơi khác).
+fn of_profile(it: &ItemOut, profile: &str) -> bool {
+    it.id == "user_temp" || it.paths.iter().any(|p| super::leftovers::inside(p.strip_prefix(r"\\?\").unwrap_or(p), profile))
 }
 
 /// Thư mục có tệp log và chỉ có tệp log ở `LOG_DEPTH` cấp đầu (thư mục con cho phép: log chia theo ngày). Không đọc được

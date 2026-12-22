@@ -67,7 +67,7 @@
       <span>{fmtDay(app.installed)}</span>
     {/snippet}
     {#snippet actions()}
-      <button type="button" class="btn sm danger" onclick={() => apps.uninstall(app)} disabled={!app.can_uninstall || !!apps.removing || app.broken === 'setup'} title={app.broken === 'gone' ? t('apps.insp.broken_note') : app.broken ? t('apps.insp.setup_note') : app.can_uninstall ? t('apps.insp.uninstall_tip') : t('apps.insp.no_uninstall_tip')}>
+      <button type="button" class="btn sm danger" onclick={() => apps.uninstall(app)} disabled={!app.can_uninstall || !!apps.removing || app.broken === 'setup' || apps.notMine(app)} title={apps.notMine(app) ? t('apps.insp.other_user_note') : app.broken === 'gone' ? t('apps.insp.broken_note') : app.broken ? t('apps.insp.setup_note') : app.can_uninstall ? t('apps.insp.uninstall_tip') : t('apps.insp.no_uninstall_tip')}>
         {#if removing}<span class="spin sm" aria-hidden="true"></span> {t('apps.act.uninstalling')}{:else if app.broken === 'gone'}<Glyph name="delete" size={12} /> {t('apps.act.remove_entry')}{:else}<Glyph name="delete" size={12} /> {t('apps.act.uninstall')}{/if}
       </button>
       {#if app.can_modify}<button type="button" class="btn sm" onclick={() => apps.modify(app)}><Glyph name="edit" size={12} /> {t('apps.act.modify')}</button>{/if}

@@ -1805,7 +1805,7 @@ pub fn cloud_roots() -> Vec<String> {
     let mut v: Vec<String> = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].iter().filter_map(|k| std::env::var(k).ok()).collect();
     let all = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager", KEY_READ);
     if let Ok(all) = all {
-        for name in all.enum_keys().filter_map(Result::ok) {
+        for name in super::util::reg_keys(&all) {
             // mỗi giá trị: SID của tài khoản -> thư mục
             let Ok(k) = all.open_subkey_with_flags(format!(r"{name}\UserSyncRoots"), KEY_READ) else { continue };
             v.extend(super::util::reg_values(&k).iter().filter_map(|(_, x)| winreg::types::FromRegValue::from_reg_value(x).ok()));
@@ -1959,6 +1959,36 @@ pub struct Drive {
     pub remote: Option<String>,
 }
 
+/// Một thư mục và tên các thư mục con của nó, cho hộp chọn thư mục của app.
+#[derive(Serialize)]
+pub struct Dirs {
+    pub path: String,
+    /// null = gốc ổ (hoặc gốc chia sẻ mạng)
+    pub parent: Option<String>,
+    pub dirs: Vec<String>,
+}
+
+/// Bỏ thư mục ẩn, của hệ thống và liên kết (chọn đúng thư mục thật thì hơn).
+pub fn subfolders(path: &str) -> Result<Dirs, String> {
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    const DIR: u32 = 0x10;
+    const REPARSE: u32 = 0x400;
+    let p = normalize_abs(path).ok_or_else(|| tr!("du.err.not_absolute"))?;
+    // người dùng gõ được cả "D:\Phim\..": bỏ . và ..
+    let p = std::path::absolute(&p).ok().and_then(|q| normalize_abs(&q.to_string_lossy())).unwrap_or(p);
+    let (mut z, mut buf, mut dirs) = (long_path(&p), vec![0u64; BUF_U64], Vec::new());
+    z.push(0);
+    list_dir(&z, &mut buf, |e| {
+        if e.attrs & (DIR | HIDDEN | SYSTEM | REPARSE) == DIR {
+            dirs.push(String::from_utf16_lossy(e.name));
+        }
+    })
+    .map_err(|_| tr!("du.err.open_folder", p = p))?;
+    let parent = std::path::Path::new(&p).parent().map(|d| d.to_string_lossy().into_owned());
+    Ok(Dirs { path: p, parent, dirs })
+}
+
 /// Danh sách ổ. Mỗi ổ được hỏi trên một luồng riêng với hạn 1,5 s: ổ mạng mất kết nối / ổ quang
 /// đang quay có thể treo hàng chục giây, nhưng không bao giờ làm chậm danh sách.
 pub fn drives() -> Vec<Drive> {
@@ -2086,6 +2116,9 @@ const WINDOWS_CLEANABLE: &[&str] = &[
     "logs",
     "memory.dmp",
 ];
+/// Phần của một bản Windows khác, trong `X:\Windows` của ổ đó (máy cài hai Windows, ổ cũ gắn thêm). Chỉ các tên này: người dùng cũng
+/// hay tự đặt tên thư mục là "Windows".
+const OTHER_WINDOWS: &[&str] = &["system32", "syswow64", "winsxs", "servicing", "systemapps", "systemresources", "microsoft.net", "assembly", "installer"];
 /// Thư mục của Windows trong mọi hồ sơ: không xoá chính nó, vẫn xoá được thứ bên trong.
 const PROFILE_ROOTS: &[&str] = &[
     "appdata",
@@ -2104,6 +2137,9 @@ const DRIVE_FILES: &[&str] = &["pagefile.sys", "hiberfil.sys", "swapfile.sys", "
 /// (/, ., .., dấu chấm cuối, \\?\) lẫn tên thật trên đĩa (tên 8.3, liên kết ở thư mục cha). Không xét được thì chặn.
 /// Có hỏi ổ đĩa: gọi trên luồng nền.
 pub fn delete_blocked(path: &str) -> bool {
+    if path.contains('\0') {
+        return true; // Windows cắt tên ở ký tự này
+    }
     let Some(n) = exact_abs(path) else { return true };
     if odd_name(&n) {
         return true; // lệnh xoá của Windows sẽ hiểu thành mục khác
@@ -2175,8 +2211,39 @@ fn blocked_spelling(p: &str) -> bool {
     blocked_path(&l) || cloud_roots().contains(&l)
 }
 
+/// Hồ sơ của các tài khoản nằm ngoài `X:\Users` (vd. đã dời sang ổ khác), chữ thường. Đọc một lần.
+fn moved_profiles() -> &'static [String] {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    static DIRS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let mut v = vec![std::env::var("USERPROFILE").unwrap_or_default()];
+        if let Ok(k) = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList", KEY_READ) {
+            let people = super::util::reg_keys(&k).into_iter().filter(|s| s.starts_with("S-1-5-21-") || s.starts_with("S-1-12-1-"));
+            v.extend(people.filter_map(|s| k.open_subkey_with_flags(s, KEY_READ).ok()?.get_value::<String, _>("ProfileImagePath").ok()).map(|p| super::util::expand_env(&p)));
+        }
+        let mut v: Vec<String> = v.iter().filter_map(|p| normalize_abs(p)).map(|p| p.trim_end_matches('\\').to_lowercase()).filter(|p| p.len() > 3).collect();
+        v.retain(|p| p.get(3..).and_then(|r| r.strip_prefix(r"users\")).is_none_or(|r| r.contains('\\')));
+        v.sort_unstable();
+        v.dedup();
+        v
+    });
+    &DIRS
+}
+
 /// Phần chỉ so chuỗi của `blocked_spelling` (chữ thường, không `\` cuối): đủ rẻ để đánh dấu từng dòng của một danh sách.
 fn blocked_path(l: &str) -> bool {
+    blocked_with(l, moved_profiles())
+}
+
+/// Thư mục trong một hồ sơ tài khoản (phần sau tên tài khoản) mà app không xoá.
+fn profile_dir(sub: &[&str]) -> bool {
+    match sub {
+        [one] if PERSONAL.contains(one) || one.starts_with("onedrive") => true,
+        [cloud, one] if cloud.starts_with("onedrive") && PERSONAL.contains(one) => true,
+        _ => PROFILE_ROOTS.contains(&sub.join("\\").as_str()),
+    }
+}
+
+fn blocked_with(l: &str, moved: &[String]) -> bool {
     if l.len() <= 2 {
         return true; // gốc ổ
     }
@@ -2186,14 +2253,21 @@ fn blocked_path(l: &str) -> bool {
     if !sys.is_empty() && within(&sys) {
         return !WINDOWS_CLEANABLE.iter().any(|c| within(&format!("{sys}\\{c}")));
     }
+    for p in moved {
+        if let Some(sub) = l.strip_prefix(p.as_str()).and_then(|r| r.strip_prefix('\\')) {
+            return profile_dir(&sub.split('\\').collect::<Vec<_>>());
+        }
+        if p == l || p.strip_prefix(l).is_some_and(|r| r.starts_with('\\')) {
+            return true; // chính hồ sơ, hoặc thư mục chứa nó
+        }
+    }
     let Some(rest) = l.get(3..) else { return true };
     let parts: Vec<&str> = rest.split('\\').collect();
     match parts.as_slice() {
         [one] => DRIVE_FILES.contains(one) || matches!(*one, "users" | "windows" | "program files" | "program files (x86)" | "programdata"),
         ["users", _] => true,
-        ["users", _, one] if PERSONAL.contains(one) || one.starts_with("onedrive") => true,
-        ["users", _, cloud, one] if cloud.starts_with("onedrive") && PERSONAL.contains(one) => true,
-        ["users", _, sub @ ..] => PROFILE_ROOTS.contains(&sub.join("\\").as_str()),
+        ["users", _, sub @ ..] => profile_dir(sub),
+        ["windows", one, ..] => OTHER_WINDOWS.contains(one),
         ["program files" | "program files (x86)", "windowsapps" | "common files" | "modifiablewindowsapps", ..] => parts.len() == 2 || parts[1] == "windowsapps",
         ["programdata", "microsoft" | "package cache", ..] => parts.len() == 2 || parts[1] == "package cache",
         ["system volume information" | "recovery" | "boot" | "efi", ..] => true,
@@ -2204,6 +2278,19 @@ fn blocked_path(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_list_for_the_picker() {
+        let dir = tmp("pick");
+        std::fs::create_dir_all(dir.join("Ảnh")).unwrap();
+        std::fs::write(dir.join("x.txt"), b"").unwrap();
+        let r = subfolders(&format!("{}\\.\\", dir.display())).unwrap();
+        assert_eq!((r.path.as_str(), r.dirs.as_slice()), (dir.to_str().unwrap(), &["Ảnh".to_owned()][..]));
+        assert_eq!(r.parent.as_deref(), dir.parent().and_then(|p| p.to_str()));
+        assert!(subfolders("abc").is_err() && subfolders(dir.join("khong-co").to_str().unwrap()).is_err());
+        assert!(subfolders(&std::env::var("SystemRoot").unwrap()[..3]).unwrap().parent.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn delete_guard() {
@@ -2219,6 +2306,7 @@ mod tests {
             format!("{sd}\\Program Files"), format!("{sd}\\PROGRA~1"), format!("{sd}\\PROGRA~2"), format!("{sd}\\Program Files\\Common Files"), format!("{sd}\\Program Files\\WindowsApps\\Any_1.0_x64__8wekyb3d8bbwe"),
             format!("{sd}\\ProgramData"), format!("{sd}\\ProgramData\\Microsoft"), format!("{sd}\\ProgramData\\Package Cache\\x"), format!("{sd}\\pagefile.sys"), format!("{sd}\\bootmgr"), "relative".into(), String::new(),
             format!("{prof}\\OneDrive - Contoso"), format!("{prof}\\OneDrive\\Documents"), format!("{sd}\\Recovery\\WindowsRE"), format!("{prof}\\Downloads\\*"), r"D:\Windows".into(),
+            r"D:\Windows\System32".into(), r"D:\Windows\WinSxS\x".into(), "D:\\Games\0x".into(),
         ] {
             assert!(delete_blocked(&p), "phải chặn: {p}");
         }
@@ -2226,7 +2314,7 @@ mod tests {
             format!("{prof}\\Documents\\old"), format!("{prof}\\Downloads\\x.iso"), format!("{prof}\\AppData\\Local\\Temp"), format!("{prof}\\AppData\\Roaming\\discord"), format!("{prof}\\.cache"),
             format!("{sys}\\Temp"), format!("{sys}\\Temp\\x.tmp"), format!("{sys}\\SoftwareDistribution\\Download"), format!("{sys}\\Minidump"), format!("{sys}\\LiveKernelReports"),
             format!("{sys}\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache"), format!("{sd}\\Windows.old"), format!("{prof}\\OneDrive\\Documents\\x"),
-            format!("{sd}\\Program Files\\7-Zip"), format!("{sd}\\ProgramData\\SomeApp"), r"D:\Windows.old.bak".into(), r"D:\Phần mềm\cũ".into(), r"D:\Games".into(), r"\\server\share\old".into(),
+            format!("{sd}\\Program Files\\7-Zip"), format!("{sd}\\ProgramData\\SomeApp"), r"D:\Windows.old.bak".into(), r"D:\Phần mềm\cũ".into(), r"D:\Games".into(), r"D:\Windows\ISO".into(), r"\\server\share\old".into(),
         ] {
             assert!(!delete_blocked(&p), "không được chặn: {p}");
         }
@@ -2239,6 +2327,18 @@ mod tests {
             std::fs::remove_dir(&link).unwrap();
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_moved_profile_is_guarded_like_one_in_users() {
+        let moved = [r"d:\home\lan".to_string()];
+        for p in [r"d:\home\lan", r"d:\home", r"d:\home\lan\documents", r"d:\home\lan\appdata\local", r"d:\home\lan\onedrive - x"] {
+            assert!(blocked_with(p, &moved) && !blocked_with(p, &[]), "{p}");
+        }
+        for p in [r"d:\home\lan\documents\cũ", r"d:\home\lan\appdata\local\temp", r"d:\home\minh", r"d:\homes", r"d:\home\lan2"] {
+            assert!(!blocked_with(p, &moved), "{p}");
+        }
+        assert!(moved_profiles().iter().all(|p| !p.contains(r":\users\") || p.matches('\\').count() > 2));
     }
 
     #[test]

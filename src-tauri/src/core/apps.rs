@@ -348,7 +348,7 @@ fn declared_locations() -> Vec<String> {
     let mut out = Vec::new();
     for (_, hive, flags, ..) in ROOTS {
         let Some(root) = open_root(hive, flags) else { continue };
-        for key in root.enum_keys().flatten() {
+        for key in util::reg_keys(&root) {
             let Ok(k) = root.open_subkey_with_flags(&key, KEY_READ) else { continue };
             let p = clean_location(&s(&k, "InstallLocation")).0;
             if !p.is_empty() && !super::leftovers::shared_spelling(&p) {
@@ -476,11 +476,11 @@ fn win32_apps() -> (Vec<App>, Vec<String>) {
                 continue;
             }
         };
-        for key in root.enum_keys() {
-            let Ok(key) = key else {
-                unread.push(format!("w|{code}|"));
-                break;
-            };
+        let (keys, failed) = util::reg_keys_full(&root);
+        if failed.is_some() {
+            unread.push(format!("w|{code}|"));
+        }
+        for key in keys {
             if root.open_subkey_with_flags(&key, KEY_READ).is_err_and(|e| !key_gone(&e)) {
                 unread.push(format!("w|{code}|{key}"));
                 continue;
@@ -684,26 +684,32 @@ fn store_left(full: &str) -> Result<bool, String> {
 
 // ---------------- dung lượng thật ----------------
 
-/// thư mục (viết thường) -> (bytes, số tệp, lúc đo)
-type SizeCache = HashMap<String, (u64, u64, i64, Instant)>;
-static SIZES: LazyLock<Mutex<SizeCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+struct Size {
+    bytes: u64,
+    files: u64,
+    newest: i64,
+    hidden: bool,
+    at: Instant,
+}
+/// theo thư mục (viết thường)
+static SIZES: LazyLock<Mutex<HashMap<String, Size>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Kết quả đo còn mới của thư mục (bytes, số tệp).
 pub fn cached_size(path: &str) -> Option<(u64, u64)> {
     let m = lock(&SIZES);
-    m.get(&path.to_lowercase()).filter(|v| v.3.elapsed() < SIZE_TTL).map(|v| (v.0, v.1))
+    m.get(&path.to_lowercase()).filter(|v| v.at.elapsed() < SIZE_TTL).map(|v| (v.bytes, v.files))
 }
 
 /// Kết quả đo còn mới, đủ cả tệp mới nhất (dùng chung cho thư mục liên quan / phần còn sót).
 pub(crate) fn cached_walk(path: &str) -> Option<Walked> {
     let m = lock(&SIZES);
-    m.get(&path.to_lowercase()).filter(|v| v.3.elapsed() < SIZE_TTL).map(|v| Walked { bytes: v.0, files: v.1, newest: v.2, done: true, listed: true })
+    m.get(&path.to_lowercase()).filter(|v| v.at.elapsed() < SIZE_TTL).map(|v| Walked { bytes: v.bytes, files: v.files, newest: v.newest, done: true, listed: true, hidden: v.hidden })
 }
 
 /// Ghi nhớ một lần đo XONG (đo dở thì không nhớ).
 pub(crate) fn remember_walk(path: &str, w: &Walked) {
     if w.done {
-        lock(&SIZES).insert(path.to_lowercase(), (w.bytes, w.files, w.newest, Instant::now()));
+        lock(&SIZES).insert(path.to_lowercase(), Size { bytes: w.bytes, files: w.files, newest: w.newest, hidden: w.hidden, at: Instant::now() });
     }
 }
 
@@ -721,7 +727,6 @@ pub fn forget_sizes(paths: &[String]) {
     }
 }
 
-/// Đo một thư mục (không theo junction/symlink). Trả (bytes, tệp, đo hết chưa).
 /// Kết quả đo một thư mục.
 pub(crate) struct Walked {
     pub bytes: u64,
@@ -732,18 +737,21 @@ pub(crate) struct Walked {
     pub done: bool,
     /// liệt kê được chính thư mục gốc; false = chưa đo được gì (không có quyền, đường dẫn lạ), 0 byte không phải là số đo
     pub listed: bool,
+    /// có thư mục con không đọc được (không có quyền): số liệu và lần sửa mới nhất chưa tính phần đó
+    pub hidden: bool,
 }
 
+/// Đo một thư mục (không theo junction/symlink).
 pub(crate) fn walk(root: &str, until: Instant, stop: &AtomicBool, buf: &mut [u64]) -> Walked {
     const DIR: u32 = 0x10;
     const REPARSE: u32 = 0x400;
     let (mut bytes, mut files, mut newest) = (0u64, 0u64, 0i64);
     let mut stack = vec![du::long_path(root)];
-    let mut n = 0u32;
+    let (mut n, mut hidden) = (0u32, false);
     while let Some(dir) = stack.pop() {
         n += 1;
         if n.is_multiple_of(64) && (Instant::now() > until || stop.load(Ordering::Relaxed)) {
-            return Walked { bytes, files, newest, done: false, listed: true };
+            return Walked { bytes, files, newest, done: false, listed: true, hidden };
         }
         let mut z = dir.clone();
         z.push(0);
@@ -763,10 +771,11 @@ pub(crate) fn walk(root: &str, until: Instant, stop: &AtomicBool, buf: &mut [u64
             }
         });
         if n == 1 && read.is_err() {
-            return Walked { bytes, files, newest, done: false, listed: false };
+            return Walked { bytes, files, newest, done: false, listed: false, hidden: true };
         }
+        hidden |= read.is_err();
     }
-    Walked { bytes, files, newest, done: true, listed: true }
+    Walked { bytes, files, newest, done: true, listed: true, hidden }
 }
 
 /// Thư mục đo được: có thật, không phải gốc ổ / thư mục hệ thống / thư mục chung của nhiều app.
@@ -885,7 +894,8 @@ pub fn uninstall(id: &str, done: impl Fn(UninstallOut) + Send + 'static) -> Resu
         STOP_WAIT.store(false, Ordering::Relaxed);
     }
     let t0 = Instant::now();
-    let started = start_removal(id).and_then(|(name, job)| {
+    // sập ở đây cũng phải trả lượt gỡ
+    let started = caught(|| start_removal(id)).unwrap_or_else(|| Err(tr!("errors.internal"))).and_then(|(name, job)| {
         set_running(Some((id.to_owned(), name.clone())));
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         let turn = NEXT.fetch_add(1, Ordering::Relaxed) as u64;
@@ -920,14 +930,19 @@ pub fn uninstall(id: &str, done: impl Fn(UninstallOut) + Send + 'static) -> Resu
         std::thread::Builder::new().spawn(run).map_err(|e| e.to_string())?;
         Ok(name)
     });
-    if started.is_err() {
+    if let Err(e) = &started {
         set_running(None);
+        util::log_line(&format!("[Ứng dụng] Không gỡ được {id}: {e}"));
     }
     started
 }
 
 fn start_removal(id: &str) -> Result<(String, Removal), String> {
     if let Some(full) = id.strip_prefix("s|") {
+        // danh sách app Store là của tài khoản đang chạy app, không phải của người đang ngồi trước máy
+        if super::elevate::shell_user_differs() {
+            return Err(tr!("apps.err.other_user"));
+        }
         return Ok((list_store_name(full), Removal::Store(full.to_owned())));
     }
     let app = find_win32(id).ok_or_else(|| tr!("apps.err.gone_maybe_removed"))?;
@@ -1339,7 +1354,8 @@ impl Drop for Tracked {
 // SAFETY: HANDLE chỉ là số; dùng trên một luồng tại một thời điểm.
 unsafe impl Send for Tracked {}
 
-/// "\"C:\a b\x.exe\" /S" -> ("C:\a b\x.exe", "/S"); "C:\a b\x.exe /S" -> theo ".exe".
+/// "\"C:\a b\x.exe\" /S" -> ("C:\a b\x.exe", "/S"). Không có ngoặc kép: cắt ở ".exe" đầu tiên mà phần trước nó là tệp có thật (thư mục có
+/// thể tên là "old.exe files"), không có tệp nào thì ở ".exe" đầu tiên.
 fn split_command(cmd: &str) -> (String, String) {
     let c = cmd.trim();
     if let Some(rest) = c.strip_prefix('"') {
@@ -1347,8 +1363,11 @@ fn split_command(cmd: &str) -> (String, String) {
             return (rest[..e].to_owned(), rest[e + 1..].trim().to_owned());
         }
     }
-    if let Some(i) = c.to_ascii_lowercase().find(".exe") {
-        return (c[..i + 4].to_owned(), c[i + 4..].trim().to_owned());
+    let ends: Vec<usize> = c.to_ascii_lowercase().match_indices(".exe").map(|(i, m)| i + m.len()).collect();
+    if let Some(&first) = ends.first() {
+        let real = |e: &&usize| std::path::Path::new(&c[..**e]).is_file();
+        let end = if ends.len() > 1 && util::on_local_drive(c) { ends.iter().find(real).copied().unwrap_or(first) } else { first };
+        return (c[..end].to_owned(), c[end..].trim().to_owned());
     }
     match c.split_once(' ') {
         Some((a, b)) => (a.to_owned(), b.trim().to_owned()),
@@ -1379,6 +1398,7 @@ fn with_system_path(cmd: &str) -> String {
 /// Chạy một dòng lệnh như Windows (CreateProcess), trong một job để theo dõi cả tiến trình con.
 /// App chạy quyền thường mà trình gỡ cần quyền Admin -> hỏi UAC (ShellExecute "runas"), theo dõi qua PID cha.
 /// App chạy quyền Admin -> `launch_as_user`.
+#[allow(clippy::disallowed_methods)]
 fn launch(cmd: &str, scope: &str) -> Result<Tracked, String> {
     use windows::core::{Error, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_ELEVATION_REQUIRED};
@@ -1398,10 +1418,17 @@ fn launch(cmd: &str, scope: &str) -> Result<Tracked, String> {
         }
         return launch_as_user(&cmd);
     }
-    let mut line = util::wide(&cmd);
+    // chỉ rõ tệp cần chạy: đường dẫn có khoảng trắng mà thiếu ngoặc kép thì Windows thử "C:\Program.exe" trước
+    let (exe, args) = split_command(&cmd);
+    let path = std::path::Path::new(&exe);
+    let known = path.is_absolute() && exe.to_ascii_lowercase().ends_with(".exe") && path.is_file();
+    let program = known.then(|| util::wide(&exe));
+    let mut line = util::wide(&if known { format!("\"{exe}\" {args}") } else { cmd.clone() });
+    let dir = util::wide(&util::system_dir().to_string_lossy());
     let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
     let mut pi = PROCESS_INFORMATION::default();
-    let created = unsafe { CreateProcessW(PCWSTR::null(), Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_SUSPENDED, None, PCWSTR::null(), &si, &mut pi) };
+    let program = program.as_ref().map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr()));
+    let created = unsafe { CreateProcessW(program, Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_SUSPENDED, None, PCWSTR(dir.as_ptr()), &si, &mut pi) };
     if let Err(e) = created {
         if e.code() == ERROR_ELEVATION_REQUIRED.to_hresult() {
             return launch_elevated(&cmd);
@@ -1455,6 +1482,7 @@ fn launch_as_user(cmd: &str) -> Result<Tracked, String> {
     Ok(Tracked { process: Default::default(), job: None, asked: Some((name, since)), family: Default::default() })
 }
 
+#[allow(clippy::disallowed_methods)]
 fn launch_elevated(cmd: &str) -> Result<Tracked, String> {
     use windows::core::{w, PCWSTR};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
@@ -1595,6 +1623,13 @@ mod tests {
         // İ dài thêm một byte khi viết thường: vị trí tìm được phải đúng trên chuỗi gốc
         assert_eq!(split_command(r"C:\İİ\u.exe"), (r"C:\İİ\u.exe".to_owned(), String::new()));
         assert_eq!(split_command(r"C:\İİ\u.exe /S"), (r"C:\İİ\u.exe".to_owned(), "/S".to_owned()));
+        let dir = std::env::temp_dir().join(format!("fomeg-split-{}.exe cu", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("u.exe");
+        std::fs::write(&exe, b"").unwrap();
+        let exe = exe.to_string_lossy().into_owned();
+        assert_eq!(split_command(&format!("{exe} /S")), (exe, "/S".to_owned()), "thư mục có .exe trong tên");
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(percent_decode("C:/%ệ/%C4%90/%"), "C:/%ệ/Đ/%");
     }
 

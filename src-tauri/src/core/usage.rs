@@ -87,7 +87,7 @@ fn read() -> Usage {
     for root in [r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings", r"SYSTEM\CurrentControlSet\Services\bam\UserSettings"] {
         let Ok(k) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(root, KEY_READ) else { continue };
         u.full = true;
-        for sid in k.enum_keys().flatten() {
+        for sid in super::util::reg_keys(&k) {
             let Ok(sk) = k.open_subkey_with_flags(&sid, KEY_READ) else { continue };
             for (name, val) in super::util::reg_values(&sk) {
                 if val.bytes.len() < 8 {
@@ -129,7 +129,7 @@ fn read() -> Usage {
     // UserAssist
     let kf = known_folders();
     if let Ok(ua) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist", KEY_READ) {
-        for g in ua.enum_keys().flatten() {
+        for g in super::util::reg_keys(&ua) {
             let Ok(c) = ua.open_subkey_with_flags(format!(r"{g}\Count"), KEY_READ) else { continue };
             for (name, val) in super::util::reg_values(&c) {
                 if val.bytes.len() < 68 {

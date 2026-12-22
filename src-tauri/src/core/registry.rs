@@ -2,7 +2,7 @@ use winreg::enums::{RegType, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KE
 use winreg::types::FromRegValue;
 use winreg::{RegKey, RegValue};
 
-use super::util::{exe_path, reg_err};
+use super::util::{exe_path, reg_err, reg_keys};
 use crate::tr;
 use super::Item;
 
@@ -142,9 +142,9 @@ pub fn scan(out: &mut Vec<Item>) -> usize {
 
 fn scan_packaged(out: &mut Vec<Item>) {
     let Ok(pk) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(PKG_BASE) else { return };
-    for pkg in pk.enum_keys().filter_map(|r| r.ok()) {
+    for pkg in reg_keys(&pk) {
         let Ok(pkk) = pk.open_subkey(&pkg) else { continue };
-        for task in pkk.enum_keys().filter_map(|r| r.ok()) {
+        for task in reg_keys(&pkk) {
             let Ok(tk) = pkk.open_subkey(&task) else { continue };
             let Ok(st) = tk.get_value::<u32, _>("State") else { continue };
             let short = pkg.split('_').next().unwrap_or(&pkg).to_string();

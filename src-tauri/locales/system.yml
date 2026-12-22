@@ -27,6 +27,9 @@ shell.err.not_found:
 shell.err.admin_link:
   vi: 'App đang chạy với quyền Quản trị nên không xoá qua liên kết thư mục hay ổ ánh xạ, và không xác nhận được vị trí thật của: %{p}. Hãy xoá từ cửa sổ quyền thường, hoặc mở đúng thư mục thật rồi xoá.'
   en: 'The app is running as administrator, so it does not delete through folder links or mapped drives, and could not confirm the real location of: %{p}. Delete it from a normal-rights window, or open the real folder and delete it there.'
+shell.err.replaced:
+  vi: 'Một mục khác đã thế chỗ mục này sau khi bạn đồng ý xoá, nên app không xoá: %{p}. Hãy xem lại rồi thử lại.'
+  en: 'Something else took the place of this item after you agreed to delete it, so it was not deleted: %{p}. Check it and try again.'
 shell.err.too_long:
   vi: 'Đường dẫn quá dài với lệnh xoá của Windows. Hãy đổi tên một thư mục cha cho ngắn lại, hoặc xoá thư mục cha.'
   en: 'The path is too long for Windows to delete. Give a parent folder a shorter name, or delete the parent folder.'

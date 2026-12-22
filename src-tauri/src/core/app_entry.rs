@@ -67,8 +67,11 @@ fn export(k: &RegKey, path: &str, depth: usize, out: &mut String) -> Result<(), 
         let name = if name.is_empty() { "@".to_owned() } else { format!("\"{}\"", escape(&name)) };
         let _ = write!(out, "{name}={}\r\n", value_text(v.vtype, &v.bytes));
     }
-    for sub in k.enum_keys() {
-        let sub = sub.map_err(|e| e.to_string())?;
+    let (subs, failed) = util::reg_keys_full(k);
+    if let Some(e) = failed {
+        return Err(e.to_string());
+    }
+    for sub in subs {
         let child = k.open_subkey_with_flags(&sub, KEY_READ).map_err(|e| e.to_string())?;
         export(&child, &format!(r"{path}\{sub}"), depth + 1, out)?;
     }

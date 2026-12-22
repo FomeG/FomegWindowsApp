@@ -111,7 +111,7 @@ Errors that only say the user chose Cancel in a question drawn by Windows (admin
 `on = true`: the window's close button hides the window to the system tray instead of exiting (only while the tray icon exists). The UI calls it at startup with `prefs.trayOnClose` and when the option changes; the backend default is off. Event `tray` → `{ hidden: bool }` whenever the window is hidden to / shown from the tray (also when a second start of the app shows the running one).
 
 ### Event `quit_asked` + command `quit_app()`
-Quit in the tray menu (or the close button when it exits the app) while work is running (`core/jobs.rs`: deleting files, cleanup, removing packages, changing services, waiting for an uninstaller) shows the window and sends `quit_asked` → `{ jobs: string, cut: bool, uninstall: bool }` (translated list; some work would stop halfway; an uninstaller is running) instead of exiting. The UI asks and calls `quit_app` to exit anyway. Quitting again within 30 s exits without asking. `update_install` and `relaunch_admin` return an error (`app.err.busy`) while such work runs.
+Quit in the tray menu (or the close button when it exits the app) while work is running (`core/jobs.rs`: deleting files, cleanup, removing packages, changing services, waiting for an uninstaller) shows the window and sends `quit_asked` → `{ jobs: string, cut: bool, uninstall: bool }` (translated list; some work would stop halfway; an uninstaller is running) instead of exiting. The UI asks and calls `quit_app` to exit anyway. Quitting again within 30 s exits without asking. `update_install` and `relaunch_admin` return an error (`app.err.busy`) while such work runs. Deleting and cleaning exclude each other the same way (`jobs::start_deleting`): `du_delete`, `du_delete_paths`, `leftovers_delete` and `cleanup_apply` reject with that error while another of them runs.
 
 ### Command `launch_info()` → `{ autostart, hidden, page, private, safe }`
 - `autostart`: Windows started the app at sign-in (`fomeg-windows-app.exe --autostart`, see Autostart).
@@ -126,7 +126,7 @@ Sync command (reads flags and the command line). `main.js` subscribes to `tray` 
 The UI calls it right before its first scan (and after "Mở app bình thường"). The backend puts the mark `starting` in the data folder again for 20 seconds, so a crash in that scan is noticed at the next start; it also clears `safe`.
 
 ### Command `get_settings()` → `Settings`
-`{ restart_apps, is_admin, admin_session, exe_protected, other_user, log_path, log_dir, log_dir_custom, data_dir }`. `is_admin`: the app has admin rights now. `admin_session`: it has them because the user agreed at the UAC prompt (closing the window then quits); false when `is_admin` comes from UAC being off or the built-in Administrator account. `exe_protected`: the exe is in Program Files, where only admins can replace it; when false the UI warns before restarting as administrator. `other_user`: null, or `{ running, signed_in }` (account names) when the app runs under another account than the one signed in to Windows (another admin's password was typed at the UAC prompt); per-user data is then that of `running` and the UI shows a banner on every page. `log_dir` is the folder holding `log.txt`
+`{ restart_apps, is_admin, admin_session, exe_protected, webview_shared, other_user, log_path, log_dir, log_dir_custom, data_dir }`. `is_admin`: the app has admin rights now. `admin_session`: it has them because the user agreed at the UAC prompt (closing the window then quits); false when `is_admin` comes from UAC being off or the built-in Administrator account. `exe_protected`: the exe is in Program Files, where only admins can replace it; when false the UI warns before restarting as administrator. `webview_shared`: WebView2 is installed for the whole PC; when false (only this account has its own copy) the UI warns there too. `other_user`: null, or `{ running, signed_in }` (account names) when the app runs under another account than the one signed in to Windows (another admin's password was typed at the UAC prompt); per-user data is then that of `running` and the UI shows a banner on every page. `log_dir` is the folder holding `log.txt`
 (the user's choice, else `data_dir` = `%LOCALAPPDATA%\fomeg-windows-app`).
 
 ### Commands `set_restart_apps({ on })`, `open_log()`
@@ -135,7 +135,7 @@ in the default text editor through Explorer, with normal rights (creates it when
 
 ### Command `set_log_dir({ dir })` → `Settings`
 `dir` = an absolute folder (from `du_pick_folder`), or `null` = back to the default. Refused: drive roots, UNC paths,
-`du::protected` folders, anything under Windows / Program Files (the app runs elevated). The folder is created and
+`du::protected` folders, anything under Windows / Program Files. The folder is created and
 write-tested (with the user's normal rights, also when the app is elevated) before it is saved to `<data_dir>\log_dir.txt`; an existing `log.txt` is moved over when the new folder has none.
 
 ## Startup items and services — `core/scan.rs`, `core/actions.rs`
@@ -180,7 +180,7 @@ Reads the value on a blocking thread. `Err` when it cannot be read (never treate
 Both are logged in `log.txt`. The UI re-reads `autostart_get` each time Settings → Windows opens, and rescans the startup list after a change. Settings shows the switch state as `–` while loading, a read failure with a Retry button, and a "Remove entry" button for `disabled` / `changed` when `can_off`.
 
 ### Uninstall
-The NSIS uninstaller deletes the value and its `StartupApproved` mark for the account that runs it (`src-tauri/windows/hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`, skipped when `$UpdateMode = 1`, i.e. during in-app updates). A manual reinstall that picks "Uninstall before installing" therefore turns the option off. Another account that had turned it on keeps a value that points to a missing file, which Windows skips.
+The NSIS uninstaller deletes the value and its `StartupApproved` mark for the account that runs it (`src-tauri/windows/hooks.nsh`, `NSIS_HOOK_POSTUNINSTALL`, skipped when `$UpdateMode = 1`, i.e. during in-app updates). A manual reinstall that picks "Uninstall before installing" keeps the option: the new installer runs the old uninstaller in place (`$EXEDIR = $INSTDIR`), and the value is then deleted only when the "delete app data" box is ticked. Another account that had turned it on keeps a value that points to a missing file, which Windows skips.
 
 ## Auto update (`src-tauri/src/update.rs`, see `docs/auto-update-plan.md`)
 
@@ -293,9 +293,9 @@ Each provider keeps its own settings; only one is active.
   a new `api_key` or `keep_key: true` (the user agreed in the UI). `http://` is accepted only for this PC and the local network. The key
   in the environment variable is used only with the provider's default address. `api_key: ""` deletes that provider's key. Keys are DPAPI-encrypted per provider in
   `%LOCALAPPDATA%\fomeg-windows-app\ai.json` (the old single-key format is migrated to the anthropic entry).
-  Invalid input (bad URL, unknown provider/effort) rejects with a Vietnamese error string.
+  Invalid input (bad URL, unknown provider/effort) rejects with a translated error.
 - `ai_list_models({ provider })` → `["model-a", "model-b", ...]` sorted; uses that provider's saved base URL + key
-  (`GET {base}/models`). Also used as "Kiểm tra kết nối": rejects with a Vietnamese error (401 → key sai, connection refused → ...).
+  (`GET {base}/models`). Also used as "Kiểm tra kết nối": rejects with a translated error (401 → key sai, connection refused → ...).
 - `ai_send({ chat_id, text, disk?, ports?, cleanup?, replaces? })` → `null` immediately; the reply streams as `ai` events. Uses the ACTIVE provider at send time.
   `replaces` ("Thử lại"): the text of the last question, when it got no finished answer (stopped, failed, refused). The backend forgets that turn
   first; when it does not remember one with this text, nothing is forgotten.
@@ -380,9 +380,9 @@ Shared by the in-app assistant (tool-use loop in `ai_send`) and `fomeg-windows-a
 `hardware`, `metrics_history` (app only, `minutes` 1–360, limited to what the app keeps), `list_processes`, `process_report`, `process_tree`, `startup_items`, `services`,
 `service_details`, `recent_changes` (the change history above with names and the state now), `ports`, `drives`, `disk_usage` (current Disk scan, app only), `largest_files` (from the current Disk scan, app only; optionally inside `path`), `scan_folder` (measures one folder now, ≤ 12 s, tree `depth` 1–3, and its 10 largest files), `folder_files`,
 `cleanup_report`, `installed_apps`, `app_folders` (folders of one app, measured, shared ones marked), `leftovers`, `environment_variables`, `app_info`.
-Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or starts anything.
+Results are plain text ≤ 6000 chars (`environment_variables` is sent in full, `UNCAPPED`). No tool writes, deletes, stops, ends or starts anything.
 `app_info` also reports the performance history length and whether the app starts with Windows (its entry in the Run key); `startup_items` marks that entry (`autostart::is_own`).
-- `mcp_info()` → `{ path, exists, embedded }`. Release builds embed `fomeg-windows-app-mcp.exe` and extract it to
+- `mcp_info()` → `{ path, exists, embedded, live }`. `live` = the pipe that serves the app's live data is open (see below); when false the page says so. Release builds embed `fomeg-windows-app-mcp.exe` and extract it to
   `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` on launch (`embedded: true`); dev builds look next to the app's exe.
   The Settings page shows `claude mcp add fomeg-windows-app -- "<path>"` and a JSON `mcpServers` entry. `embedded` without `exists` = the
   extracted file is gone (antivirus): the page says so and offers `mcp_install`.
@@ -418,10 +418,11 @@ fixed-size list of the largest files (`du_biggest`).
 | `du_exists` | `path` | bool (after a native-menu command). `false` only when the item is certainly gone; a path that can't be read counts as existing |
 | `du_open` | `path, is_dir` | folder → opens it in Explorer; file → Explorer with the file selected |
 | `du_menu` | `path, is_dir, shift` | error while the app is elevated (menu commands run with the app's rights and any program can add one), and the page opens its own menu. Otherwise the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Đo lại thư mục này" (not on the scan's root), "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed, also "Delete" / "Cut" on paths `delete_blocked` blocks). Error for names Windows would take for another item (`du::odd_name`). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"measure"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
-| `du_lookup` | `paths[]` (≤ 200), `exact?` (true = paths from the scan tree, kept letter for letter; default = text written by the AI, trimmed and unquoted) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn?, cloud? }]`; `cloud: true` = inside a synced cloud folder, so deleting it also deletes the online copy (the Disk page says so in its question); a network path (`\\server\share`) outside the current scan is `blocked` without being touched; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder, a cloud folder): the review popup shows it and does not pre-tick the row |
+| `du_lookup` | `paths[]` (≤ 200), `exact?` (true = paths from the scan tree, kept letter for letter; default = text written by the AI, trimmed and unquoted) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn?, cloud? }]`; `cloud: true` = inside a synced cloud folder, so deleting it also deletes the online copy (the Disk page says so in its question); a network path (`\\server\share`) outside the current scan is `blocked` without being touched; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = translated reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder, a cloud folder): the review popup shows it and does not pre-tick the row |
 | `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item only when the batch FAILED. After a cancel / skip (batch or retry), nothing more is retried and items still there get `du.err.cancelled`, so the user is not asked again for each folder. Refuses relative paths and those `delete_blocked` blocks. Every attempted item is logged (`[Xoá] vĩnh viễn\|vào Thùng rác <path>: xong\|<error>`). The current scan tree is synced (see "Tree sync") |
 | `du_sync_paths` | `paths[]` (first 20 used), `budget_s?` (1–600, default 8) | `{ inexact: string[] }`. Called after an operation outside the app that changed the disk (Windows context menu delete / cut / paste), and by "Đo lại thư mục này" with a longer budget (`du_cancel` stops it). Applies the same tree-sync rules as `du_delete` (no sizes taken beforehand, so the item kind is read from the disk, or from the tree if it is gone). Does not rescan the drive |
-| `du_pick_folder` | – | folder path from the Windows folder picker, or `null` (cancelled, or a picker is already open). It has its own thread, so events keep coming while it is open |
+| `du_pick_folder` | – | folder path from the Windows folder picker, or `null` (cancelled, or a picker is already open). It has its own thread, so events keep coming while it is open. Pages call `folderPick.pick()` instead, which uses this only in a window with normal rights: the Windows picker loads Explorer extensions of other programs into the app |
+| `fs_dirs` | `path` (absolute; `.` and `..` are resolved) | `{ path, parent: string\|null, dirs: string[] }`: names of the folders directly in it, without hidden, system and linked ones; error `du.err.open_folder` when it can't be read. Data of the app's own picker (`FolderPicker.svelte`), used in the elevated window |
 
 **Names and paths.** Paths that come from the scan tree are used letter for letter (`du::exact_abs`: `D:\a ` and `D:\a` are two folders);
 typed, AI-written and registry paths go through `du::normalize_abs` (trimmed, unquoted). The app shows items whose name ends in a dot or a
@@ -433,7 +434,9 @@ trailing dots, `\\?\`) and the real name on disk (8.3 names, links in a parent f
 files, share roots and admin shares (`X$`), names with `*` / `?`, everything inside Windows except `Temp`, `SoftwareDistribution\Download`, the Delivery
 Optimization cache, `Minidump`, `LiveKernelReports`, `Logs` and `MEMORY.DMP`; the containers Program Files, Common Files, ProgramData,
 ProgramData\Microsoft, Users, every profile and its AppData / Documents / Desktop… folders themselves (their contents stay deletable); WindowsApps
-and Package Cache with their contents; the OneDrive folder itself (`OneDrive*` environment variables); every `du::odd_name`. Everything
+and Package Cache with their contents; the OneDrive folder itself (`OneDrive*` environment variables); every `du::odd_name`; a path with a
+NUL character. The same rules hold for profiles that were moved to another folder or drive (`ProfileList`) and for the Windows, Program Files,
+ProgramData and Users folders of another Windows installation on any drive. Everything
 inside a synced folder (`du::cloud_roots`: OneDrive, Dropbox, iCloud…) is deletable with a warning. A path on the system drive whose real
 name can't be read is blocked.
 
@@ -443,7 +446,8 @@ name can't be read is blocked.
 Recycle Bin, Windows itself asks before permanently deleting an item that is too big for the bin or is on a drive without one.
 Yes deletes it permanently; No / Cancel keeps it. Junctions / symlinks inside a deleted folder are removed as links, never followed.
 In an elevated app the parent folders are held open until Windows is done, and a path that goes through a link or a mapped drive is
-refused with `shell.err.admin_link`.
+refused with `shell.err.admin_link`. A permanent delete confirmed in the Windows dialog remembers which item each path was when the question
+was drawn (`shell::see`: volume and file id); a path that now leads to another item is refused with `shell.err.replaced`.
 
 **Tree sync after delete (`du_delete`, `du_delete_paths`, `du_sync_paths`).** The backend updates the current scan tree itself, right after
 Windows finishes, so the UI only refreshes its view and never rescans. `du_delete` and `du_delete_paths` take each item's size
@@ -544,7 +548,8 @@ an option that does not apply to these rows (checked once loading is done). A hi
 `title` / `hint` / `view` / `summary` / `confirmLabel` / `run` / `after` only see the values of the options shown. `title` / `hint`
 may be functions of `(review, opts)`, so the text follows the ticked options. The popup shows
 per-item checkboxes (pre-checked unless blocked, or marked `warn`: worth a look, e.g. a "Cân nhắc" cleanup item or a value that would be overwritten), "Chọn tất cả", the kind's extra options, then runs only the checked ones
-and marks each row done / failed. The model never acts by itself, and the backend re-checks every target when acting.
+and marks each row done / failed. The model never acts by itself. The backend checks each target again as far as its command does (deletes: the
+delete guard; startup entries and services: `AppState::known` and `CRITICAL`; processes: PID + start time; cleanup: ids of the latest scan).
 To add a kind: register it in `aiActions.js` (title, button, parse), add a handler in `reviewKinds.js`, and teach the
 block in `SYSTEM` (`core/ai.rs`).
 
@@ -631,7 +636,11 @@ the user's choice. The backend first re-reads the app list and refuses a folder 
 name (the app was installed again while the popup was open, another app lives inside it), and refuses everything when a part of the
 list that was readable when the rows were shown is not readable now. The rest goes through `du_delete_paths`' code and guard.
 `sure` needs an exact name match inside AppData and no other owner; folders protected by the delete guard or owned by
-TrustedInstaller are `kind: 'info'`. The UI setting
+TrustedInstaller are `kind: 'info'`. Never `sure`: a folder with parts that could not be read (the reason says so), a folder in the profile of
+the account that gave admin rights when another user is signed in to Windows, and a match by name while the list of Store apps is unreadable.
+Registered services (their program or `ServiceDll` exists) and nameless Uninstall entries own the folder their file is in, so such a folder is
+not offered as left over and `leftovers_delete` refuses it. `apps_uninstall` of a Store app is refused in that other-user case
+(`apps.err.other_user`). The UI setting
 `ui:leftoverMode` (`'recycle'` default → `false`, `'permanent'` → `true`; Settings → Các trang → "Dọn thư mục liên quan sau khi
 gỡ") gives the first value of a per-run checkbox. Uninstalling from the Apps page opens the shared `ActionReview` popup with kind
 `go_cai`. Its option "Xoá vĩnh viễn (không qua Thùng rác)" is shown whenever a folder can be selected (Store apps included) and
@@ -640,7 +649,7 @@ the user confirmed. When `removed` is `late`, the page only offers the cleaning 
 (`leftovers_remove_packages`) are always removed by Windows. The backend never picks a mode on its own.
 
 The backend re-reads every entry by `id`; the UI never sends paths or commands to run. AI: the `installed_apps` tool
-(`name`, `sort: size|name|date`, `limit`, `include_system`, `measure`) – read-only, uninstalling is always the user's click.
+(`name`, `sort: size|name|date|last_used`, `limit`, `include_system`, `measure`) – read-only, uninstalling is always the user's click.
 
 ## Cleanup
 

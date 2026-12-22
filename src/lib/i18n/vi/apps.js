@@ -155,6 +155,7 @@ export default {
   'apps.insp.store_note': 'Ứng dụng Microsoft Store: Windows gỡ cả gói và dữ liệu của nó trong AppData\\Local\\Packages.',
   'apps.insp.win32_note': 'Gỡ cài đặt sẽ mở trình gỡ của chính ứng dụng (giống Cài đặt của Windows), luôn bằng quyền thường; trình gỡ cần quyền quản trị thì Windows hỏi. Dữ liệu ứng dụng tự tạo trong AppData thường không bị xoá theo.',
   'apps.insp.broken_note': 'Trình gỡ của ứng dụng này không còn trên máy: thường là thư mục của nó đã bị xoá tay. Bạn có thể bỏ dòng này khỏi danh sách.',
+  'apps.insp.other_user_note': 'App đang chạy bằng tài khoản quản trị khác, và app Store này là của tài khoản đó. Muốn gỡ app Store của bạn thì mở app bằng quyền thường.',
   'apps.insp.setup_note': 'Bản cài mà nhà phát hành lưu sẵn để gỡ đã bị xoá (thường do phần mềm dọn dẹp) nên chưa gỡ được. Tải lại đúng bản này từ nhà phát hành, chạy bộ cài rồi chọn gỡ hoặc sửa. Đừng xoá dòng này: các gói bên trong vẫn còn cài.',
   'apps.insp.broken_hint': 'Thư mục còn lại của ứng dụng (nếu có) xem ở mục Thư mục liên quan.',
   'apps.insp.blocked_note': 'Ứng dụng này không cho gỡ từ đây (trình cài đặt chặn gỡ).',

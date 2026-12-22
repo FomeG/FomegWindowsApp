@@ -153,7 +153,6 @@ export const duDrives = () => call('du_drives');
 /** -> Progress, hoặc null khi đã có lần bắt đầu mới hơn / đã đóng trong lúc mở thư mục */
 export const duStart = (root) => call('du_start', { root });
 export const duProgress = () => call('du_progress');
-/** -> [{ node, path, children, more }], hoặc null khi lần quét `scan` không còn */
 /** Tệp chiếm nhiều chỗ nhất trong lần quét: { files: [{ path, name, dir, size, alloc, mtime, locked? }], over? }, null = lần quét không còn. */
 export const duBiggest = (scan) => call('du_biggest', { scan });
 export const duChildren = (scan, ids, sort = 'size', desc = true, limit = 500) => call('du_children', { scan, ids, sort, desc, limit });
@@ -172,7 +171,10 @@ export const duDeletePaths = (paths, permanent) => call('du_delete_paths', { pat
 export const duExists = (path) => call('du_exists', { path });
 export const duOpen = (path, isDir) => call('du_open', { path, is_dir: isDir });
 export const duMenu = (path, isDir, shift) => call('du_menu', { path, is_dir: isDir, shift });
+/** Hộp chọn thư mục của Windows. Trang không gọi thẳng: dùng `folderPick.pick()` (folderPick.svelte.js). */
 export const duPickFolder = () => call('du_pick_folder');
+/** Thư mục con của một thư mục cho hộp chọn của app: { path, parent, dirs: [tên] } */
+export const fsDirs = (path) => call('fs_dirs', { path });
 // Dọn dẹp: quét trả kết quả sau ~2 s; mục đo xong sau đó đến qua sự kiện 'cleanup_item' { scan, item }.
 export const cleanupScan = () => call('cleanup_scan');
 /** Dọn các mục (theo mã) của lần quét `id`. */
@@ -227,5 +229,5 @@ export const portsList = (udp) => call('ports_list', { udp });
 /** Cổng không ai nghe có mở được không: 'free' | 'reserved' (Windows giữ chỗ) | 'held' (có chương trình gắn mà không nghe). */
 export const portProbe = (port) => call('port_probe', { port });
 export const openPort = (port) => call('open_port', { port });
-/** name ∈ services | tasks | startup_folder */
+/** name ∈ services | tasks | startup_folder | storage */
 export const openTool = (name) => call('open_tool', { name });

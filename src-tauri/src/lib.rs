@@ -1,5 +1,7 @@
 // Vietnamese's Ultimate W App (quản lý khởi động, dịch vụ, tiến trình, hiệu năng Windows) – backend Tauri.
 // Mọi việc nặng chạy trong spawn_blocking / luồng riêng để giao diện không bao giờ bị treo.
+// bài test gọi thẳng cmd, registry… cho gọn
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 pub mod core;
 
 // Chuỗi đa ngôn ngữ của backend (locales/*.yml, vi mặc định). Dùng qua macro `tr!` (core/i18n.rs).
@@ -235,6 +237,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::du_open,
             commands::du_menu,
             commands::du_pick_folder,
+            commands::fs_dirs,
             commands::env_list,
             commands::env_check,
             commands::env_set,

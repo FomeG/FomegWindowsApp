@@ -344,13 +344,37 @@ fn signal_other() -> bool {
 /// Không báo được thì vẫn chạy tiếp, để người dùng không bị "bấm mà không thấy gì".
 /// `autostart` (Windows tự mở lúc đăng nhập): đã có bản chạy thì thoát luôn, KHÔNG bật cửa sổ của nó lên.
 pub fn acquire(autostart: bool) -> bool {
-    if take_mutex() == Some(true) && (autostart || signal_other()) {
+    if take_mutex() == Some(true) && (autostart || (signal_other() && other_running())) {
         return false;
     }
     if let Some(h) = show_event() {
         SHOW_EVENT.store(h.0 as isize, Ordering::Relaxed);
     }
     true
+}
+
+/// Có thật một tiến trình khác của app ở phiên này. Tên mutex và event thì chương trình nào cũng tạo được: chỉ tin chúng thì app thoát mà
+/// không có cửa sổ nào hiện ra.
+fn other_running() -> bool {
+    use crate::core::util;
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let me = std::process::id();
+    let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase())).unwrap_or_default();
+    let session = |pid: u32| {
+        let mut s = 0u32;
+        unsafe { ProcessIdToSessionId(pid, &mut s) }.is_ok().then_some(s)
+    };
+    let mine = session(me);
+    let found = util::process_tree().iter().any(|(pid, _, name)| *pid != me && is_app(&name.to_lowercase(), &exe) && session(*pid).is_none_or(|s| Some(s) == mine));
+    if !found {
+        util::log_line("Có chương trình khác giữ tên của app nhưng không có bản app nào đang chạy: vẫn mở");
+    }
+    found
+}
+
+/// Tên tiến trình (chữ thường) là app này: trùng tên exe đang chạy, hoặc bản đổi tên như "fomeg-windows-app (1).exe". Không tính máy chủ MCP.
+fn is_app(name: &str, exe: &str) -> bool {
+    name == exe || (name.starts_with("fomeg-windows-app") && !name.starts_with("fomeg-windows-app-mcp"))
 }
 
 /// Event "hiện cửa sổ". Người dùng của phiên này được báo tín hiệu (0x2 = EVENT_MODIFY_STATE) dù app đang là phiên Admin: tín hiệu

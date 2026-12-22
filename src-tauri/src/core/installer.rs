@@ -64,6 +64,7 @@ pub fn run(bytes: &[u8]) -> Result<(), String> {
     r
 }
 
+#[allow(clippy::disallowed_methods)]
 fn start(path: &Path) -> Result<HANDLE, String> {
     // đang có quyền Admin: tạo tiến trình thẳng, không qua cách mở tệp của tài khoản
     if crate::is_elevated() {
@@ -120,15 +121,24 @@ fn clean_in(temp: &Path) {
     }
 }
 
+fn session(pid: u32) -> windows::core::Result<u32> {
+    let mut s = 0u32;
+    unsafe { ProcessIdToSessionId(pid, &mut s) }.map(|_| s)
+}
+
 /// App còn đang mở ở phiên đăng nhập khác (tài khoản khác trên máy): bộ cài không đóng được bản đó nên sẽ hỏng giữa chừng.
 pub fn open_in_other_session() -> bool {
-    let session = |pid: u32| {
-        let mut s = 0u32;
-        unsafe { ProcessIdToSessionId(pid, &mut s) }.is_ok().then_some(s)
-    };
-    let Some(me) = session(std::process::id()) else { return false };
+    let Ok(me) = session(std::process::id()) else { return false };
     let Some(exe) = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())) else { return false };
-    util::process_tree().iter().any(|(pid, _, name)| name.eq_ignore_ascii_case(&exe) && session(*pid).is_some_and(|s| s != me))
+    util::process_tree().iter().any(|(pid, _, name)| name.eq_ignore_ascii_case(&exe) && elsewhere(session(*pid), me))
+}
+
+/// Mỗi phiên chỉ có một bản app, nên tiến trình của app mà Windows không cho hỏi là của tài khoản khác. Lỗi khác: nó vừa thoát.
+fn elsewhere(asked: windows::core::Result<u32>, me: u32) -> bool {
+    match asked {
+        Ok(s) => s != me,
+        Err(e) => e.code() == windows::Win32::Foundation::ERROR_ACCESS_DENIED.to_hresult(),
+    }
 }
 
 #[cfg(test)]
@@ -165,6 +175,16 @@ mod tests {
         let e = wait_ready(h).unwrap_err();
         let _ = unsafe { CloseHandle(h) };
         assert!(e.contains("37"), "{e}");
+    }
+
+    #[test]
+    fn a_copy_windows_hides_belongs_to_another_account() {
+        use windows::core::Error;
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
+        assert!(elsewhere(Ok(2), 1) && !elsewhere(Ok(1), 1));
+        assert!(elsewhere(Err(Error::from_hresult(ERROR_ACCESS_DENIED.to_hresult())), 1));
+        assert!(!elsewhere(Err(Error::from_hresult(ERROR_INVALID_PARAMETER.to_hresult())), 1));
+        assert!(session(std::process::id()).is_ok());
     }
 
     #[test]

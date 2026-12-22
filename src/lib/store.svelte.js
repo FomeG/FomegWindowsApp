@@ -45,7 +45,7 @@ class Store {
   warnings = $state.raw([]);
 
   // cài đặt
-  settings = $state({ restart_apps: false, is_admin: true, admin_session: false, exe_protected: true, other_user: null, log_path: '', log_dir: '', log_dir_custom: false });
+  settings = $state({ restart_apps: false, is_admin: true, admin_session: false, exe_protected: true, webview_shared: true, other_user: null, log_path: '', log_dir: '', log_dir_custom: false });
   settingsLoaded = $state(false);
   restartPending = $state(false);
 

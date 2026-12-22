@@ -79,9 +79,15 @@ pub struct Found {
     pub newest: i64,
     /// đo chưa hết (quá hạn), số liệu là tối thiểu
     pub partial: bool,
+    /// có thư mục con không đọc được: chưa biết trong đó có gì
+    #[serde(skip)]
+    pub hidden: bool,
     /// lúc app chủ được ghi là đã gỡ (ms Unix; 0 = không rõ / không phải app đã gỡ)
     #[serde(skip)]
     pub removed_at: i64,
+    /// nhận ra chỉ nhờ trùng tên
+    #[serde(skip)]
+    pub by_name: bool,
 }
 
 #[derive(Serialize)]
@@ -126,6 +132,9 @@ pub struct Ident {
     /// trang web cài thành app qua trình duyệt: không có thư mục riêng, tên là tên trang web -> không tìm theo tên
     #[serde(default)]
     pub web: bool,
+    /// chỉ biết thư mục (dịch vụ, mục registry không tên): là chủ của thư mục đó, không nhận gì theo tên
+    #[serde(skip)]
+    pub place: bool,
 }
 
 impl Ident {
@@ -141,6 +150,7 @@ impl Ident {
             removed_at: 0,
             guessed: Some(a.location_guessed),
             web,
+            place: false,
         }
     }
 
@@ -179,7 +189,7 @@ fn publisher_key(p: &str) -> Option<String> {
 }
 
 fn keys(id: &Ident) -> Keys {
-    if id.web {
+    if id.web || id.place {
         return Keys { keys: Vec::new(), publisher: None };
     }
     // tên bỏ phần trong ngoặc ("(x64)", "(User)") và các từ có chữ số (phiên bản)
@@ -338,7 +348,8 @@ fn protect(v: &mut [Found]) {
 /// viện Steam): xoá `dir` sẽ xoá luôn app đó.
 fn installed_inside<'a>(owners: &'a Owners, dir: &str, except: &str) -> Option<&'a str> {
     let d = du::normalize_abs(dir)?;
-    owners.ids.iter().filter(|o| o.ident.id != except && o.ident.location.len() > 3).find(|o| inside(&o.ident.location, &d)).map(|o| o.ident.name.as_str())
+    // `place`: thường là thành phần của chính app này; lúc xoá mới xét (`recheck`)
+    owners.ids.iter().filter(|o| o.ident.id != except && !o.ident.place && o.ident.location.len() > 3).find(|o| inside(&o.ident.location, &d)).map(|o| o.ident.name.as_str())
 }
 
 /// Nhãn nơi "hồ sơ người dùng" (khoá yml); các nhãn khác là tên thư mục, không dịch.
@@ -413,21 +424,49 @@ fn installed_idents(list: &[App]) -> Vec<Ident> {
     let mut out: Vec<Ident> = list.iter().map(Ident::of).collect();
     for (_, hive, flags, ..) in apps::ROOTS {
         let Ok(root) = RegKey::predef(hive).open_subkey_with_flags(apps::UNINSTALL, KEY_READ | flags) else { continue };
-        for key in root.enum_keys().flatten() {
+        for key in util::reg_keys(&root) {
             let Ok(k) = root.open_subkey_with_flags(&key, KEY_READ) else { continue };
             let name: String = k.get_value("DisplayName").unwrap_or_default();
             let publisher: String = k.get_value("Publisher").unwrap_or_default();
-            // cùng tên với app trong danh sách = chính nó hoặc gói thành phần của nó; khác nhà phát hành thì là app khác
-            let same = |a: &App| a.name == name && (publisher.trim().is_empty() || publisher_key(&publisher) == publisher_key(&a.publisher));
-            if name.trim().is_empty() || list.iter().any(same) {
+            let location = k.get_value::<String, _>("InstallLocation").map(|s| apps::clean_location(&s).0).unwrap_or_default();
+            if name.trim().is_empty() {
+                // không có tên để nhận theo tên, nhưng thư mục nó khai vẫn có chủ
+                if !location.is_empty() {
+                    let name = Path::new(&location).file_name().map_or_else(|| key.clone(), |n| n.to_string_lossy().into_owned());
+                    out.push(Ident { name, location, place: true, ..Default::default() });
+                }
                 continue;
             }
-            out.push(Ident {
-                name,
-                publisher,
-                location: k.get_value::<String, _>("InstallLocation").map(|s| apps::clean_location(&s).0).unwrap_or_default(),
-                ..Default::default()
-            });
+            // cùng tên với app trong danh sách = chính nó hoặc gói thành phần của nó; khác nhà phát hành thì là app khác
+            let same = |a: &App| a.name == name && (publisher.trim().is_empty() || publisher_key(&publisher) == publisher_key(&a.publisher));
+            if list.iter().any(same) {
+                continue;
+            }
+            out.push(Ident { name, publisher, location, ..Default::default() });
+        }
+    }
+    out.extend(service_dirs());
+    out
+}
+
+/// Thư mục chứa chương trình của các dịch vụ còn đăng ký (kể cả thư viện chạy trong svchost): dịch vụ của driver, phần mềm bảo mật…
+/// thường không có mục nào trong danh sách ứng dụng. Chỉ lấy dịch vụ còn tệp và chưa bị đánh dấu xoá; bỏ thư mục chung và %SystemRoot%.
+fn service_dirs() -> Vec<Ident> {
+    let hklm = RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    let Ok(root) = hklm.open_subkey_with_flags(r"SYSTEM\CurrentControlSet\Services", KEY_READ) else { return Vec::new() };
+    let mut out = Vec::new();
+    for key in util::reg_keys(&root) {
+        let Ok(k) = root.open_subkey_with_flags(&key, KEY_READ) else { continue };
+        if k.get_value::<u32, _>("DeleteFlag").is_ok_and(|v| v != 0) {
+            continue;
+        }
+        let dll = || k.open_subkey_with_flags("Parameters", KEY_READ).ok()?.get_value::<String, _>("ServiceDll").ok();
+        let files = [k.get_value::<String, _>("ImagePath").ok().map(|c| util::exe_path(&c)), dll().map(|d| util::expand_env(&d))];
+        for f in files.into_iter().flatten() {
+            let Some(dir) = Path::new(&f).parent().and_then(|d| du::normalize_abs(&d.to_string_lossy())) else { continue };
+            if !shared_spelling(&dir) && util::on_local_drive(&f) && Path::new(&f).is_file() {
+                out.push(Ident { name: tr!("leftovers.owner.service", name = key), location: dir, place: true, ..Default::default() });
+            }
         }
     }
     out
@@ -465,9 +504,9 @@ impl Owners {
     }
 
     /// App đang cài (khác app có id `except`; None = không trừ ai) sở hữu thư mục này: thư mục nằm trong / chứa thư mục
-    /// cài của nó, hoặc khớp tên.
+    /// cài của nó, hoặc khớp tên. Đang xem một app thì không tính dịch vụ và mục không tên: thường là của chính app đó.
     fn owner(&self, path: &str, f: &str, except: Option<&str>) -> Option<&str> {
-        let all = || self.ids.iter().filter(|o| except.is_none_or(|x| o.ident.id != x));
+        let all = || self.ids.iter().filter(|o| except.is_none_or(|x| o.ident.id != x && !o.ident.place));
         all().find(|o| o.has_path(path)).or_else(|| all().find(|o| matches(f, &o.keys))).map(|o| o.ident.name.as_str())
     }
 }
@@ -507,6 +546,7 @@ fn find_for(id: &Ident, except: Option<&str>, k: &Keys, ents: &[Entry], owners: 
                 // chỉ tích sẵn khi TRÙNG HẲN một dấu nhận diện; gần giống ("ldplayer" / "ldplayer9") thì để người dùng quyết
                 sure: shared.is_none() && appdata && k.keys.contains(&e.norm),
                 shared,
+                by_name: true,
                 ..Default::default()
             });
         } else if k.publisher.as_deref() == Some(e.norm.as_str()) {
@@ -534,6 +574,7 @@ fn find_for(id: &Ident, except: Option<&str>, k: &Keys, ents: &[Entry], owners: 
                             reason: tr!("leftovers.reason.in_publisher_folder", publisher = id.publisher),
                             sure: shared.is_none() && appdata && k.keys.contains(&n),
                             shared,
+                            by_name: true,
                             ..Default::default()
                         });
                     }
@@ -594,7 +635,33 @@ fn measure(v: &mut [Found], budget: Duration, stop: &AtomicBool) {
         f.files = w.files;
         f.newest = w.newest;
         f.partial = !w.done;
+        f.hidden = w.hidden;
     }
+}
+
+/// Bỏ tích sẵn những thư mục chưa đủ căn cứ, sau khi đo. `unread_store`: không đọc được danh sách app Store nên trùng tên chưa nói lên
+/// điều gì (thư mục có thể là của app Store đang cài).
+fn untick(v: &mut [Found], theirs: Option<&str>, unread_store: bool) {
+    for f in v.iter_mut().filter(|f| f.kind == "folder") {
+        if f.hidden {
+            f.sure = false;
+            f.reason = tr!("leftovers.reason.hidden", reason = f.reason);
+        }
+        // hồ sơ của tài khoản cấp quyền quản trị, không phải của người đang dùng máy
+        if theirs.is_some_and(|p| inside(&f.path, p)) || (unread_store && f.by_name) {
+            f.sure = false;
+        }
+    }
+}
+
+/// Hồ sơ của tài khoản đang chạy app khi đó không phải tài khoản đang đăng nhập Windows.
+fn foreign_profile() -> Option<String> {
+    super::elevate::shell_user_differs().then(|| env("USERPROFILE")).filter(|p| !p.is_empty())
+}
+
+/// Không đọc được danh sách app Store.
+fn store_unread(unread: &[String]) -> bool {
+    unread.iter().any(|u| u.starts_with("s|"))
 }
 
 // ---------------- dữ liệu dùng chung (cache) ----------------
@@ -701,6 +768,7 @@ pub fn related(id: &str, stop: &AtomicBool) -> Result<Vec<Found>, String> {
         }
     }
     measure(&mut out, RELATED_BUDGET, stop);
+    untick(&mut out, foreign_profile().as_deref(), store_unread(&unread));
     Ok(out)
 }
 
@@ -786,8 +854,10 @@ fn update_history(old: Seen, mut removed: Vec<Ident>, now: Vec<Ident>, unread: &
 
 fn add_removed(h: &mut Vec<Ident>, gone: Vec<Ident>, t: i64) {
     for mut i in gone {
+        // đã ghi lúc gỡ qua app: giữ đúng ngày đó
+        let known = h.iter().find(|x| !i.id.is_empty() && x.id == i.id).map(|x| x.removed_at);
         h.retain(|x| x.name != i.name);
-        i.removed_at = t;
+        i.removed_at = known.filter(|&k| k > 0).unwrap_or(t);
         h.push(i);
     }
     let n = h.len();
@@ -813,10 +883,20 @@ pub fn note_removed(app: &App) {
         return;
     }
     let _g = lock(&HISTORY);
-    log_history(load::<Vec<Ident>>(removed_path()).and_then(|mut h| {
+    log_history((|| {
+        let mut h: Vec<Ident> = load(removed_path())?;
+        let id = i.id.clone();
+        // gỡ lần này là lần mới nhất
+        h.retain(|x| x.id != id);
         add_removed(&mut h, vec![i], chrono::Utc::now().timestamp_millis());
-        save(removed_path(), &h)
-    }));
+        save(removed_path(), &h)?;
+        // không còn là "đã thấy": lần đọc danh sách tới không ghi nó thành vừa gỡ thêm lần nữa
+        let mut seen: Seen = load(seen_path())?;
+        if seen.remove(&id).is_some() {
+            save(seen_path(), &seen)?;
+        }
+        Ok(())
+    })());
 }
 
 /// Quên một app đã gỡ (người dùng bấm "Bỏ qua").
@@ -931,7 +1011,7 @@ pub fn scan(stop: &AtomicBool) -> ScanOut {
     let t0 = Instant::now();
     let read = apps::list();
     note_seen(&read);
-    let (list, incomplete) = (read.apps, !complete(&read.unread));
+    let (list, incomplete, no_store) = (read.apps, !complete(&read.unread), store_unread(&read.unread));
     let cx = ctx(&list);
     let (owners, ents) = (&cx.owners, &cx.ents);
     let mut removed: Vec<Ident> = load(removed_path()).unwrap_or_default();
@@ -945,7 +1025,8 @@ pub fn scan(stop: &AtomicBool) -> ScanOut {
     let mut buf = vec![0u64; du::BUF_U64];
 
     // 1. thư mục của app đã gỡ (không còn app nào đang cài nhận)
-    for id in removed.iter().filter(|i| !i.web) {
+    // không đọc được danh sách app Store: app Store trong lịch sử có thể đang cài lại
+    for id in removed.iter().filter(|i| !i.web && !(no_store && i.store())) {
         let k = keys(id);
         let mut found = Vec::new();
         find_for(id, None, &k, ents, owners, &mut buf, &mut found);
@@ -1028,6 +1109,7 @@ pub fn scan(stop: &AtomicBool) -> ScanOut {
             f.sure = false;
         }
     }
+    untick(&mut out, foreign_profile().as_deref(), no_store);
     // bỏ mục rỗng (trừ gói / thông tin)
     out.retain(|f| f.kind != "folder" || f.bytes > 0 || f.files > 0);
     out.sort_by_key(|f| std::cmp::Reverse(f.bytes));
@@ -1379,6 +1461,49 @@ mod rules {
         // còn app khác của họ: không lấy cả thư mục (chỉ xem từng thư mục con)
         assert!(find(&a, None, std::slice::from_ref(&b), &e).is_empty());
         assert!(find(&a, Some(&a.id), &[a.clone(), b], &e).is_empty());
+    }
+
+    #[test]
+    fn services_and_unnamed_entries_own_only_their_folder() {
+        let svc = Ident { name: "dịch vụ Foo".into(), location: r"D:\Tools\Foo\bin".into(), place: true, ..Default::default() };
+        let a = app("w|m64|A", "Foo", "", r"D:\Tools\Foo");
+        let o = Owners::new(vec![svc.clone()]);
+        // không nhận gì theo tên
+        assert_eq!(o.owner(&format!(r"{R}\bin"), "bin", None), None);
+        assert_eq!(o.owner(r"D:\Tools\Foo", "foo", None), Some("dịch vụ Foo"));
+        // đang xem app: dịch vụ của chính nó không biến thư mục cài thành "dùng chung"; lúc xoá thì dịch vụ còn đó sẽ chặn
+        assert_eq!(o.owner(r"D:\Tools\Foo", "foo", Some(&a.id)), None);
+        assert_eq!(installed_inside(&o, r"D:\Tools\Foo", &a.id), None);
+        let pick = Pick { path: r"D:\Tools\Foo".into(), owner: "Foo".into(), shared: None };
+        assert_eq!(used_now(&pick, &o), Some("dịch vụ Foo"));
+        for i in service_dirs() {
+            assert!(i.place && !shared_spelling(&i.location) && Path::new(&i.location).is_dir(), "{}", i.location);
+        }
+    }
+
+    #[test]
+    fn rows_without_enough_proof_are_not_ticked() {
+        let row = |path: &str, by_name, hidden| Found { path: path.into(), kind: "folder", sure: true, reason: "x".into(), by_name, hidden, ..Default::default() };
+        let ticked = |theirs: Option<&str>, no_store| {
+            let mut v = vec![row(r"C:\Users\Boss\AppData\Roaming\Foo", true, false), row(r"D:\Foo", false, false), row(r"D:\Bar", false, true)];
+            untick(&mut v, theirs, no_store);
+            assert!(v[2].reason.len() > 1, "nói rõ có phần không đọc được");
+            v.iter().map(|f| f.sure).collect::<Vec<_>>()
+        };
+        assert_eq!(ticked(None, false), [true, true, false]);
+        assert_eq!(ticked(Some(r"C:\Users\Boss"), false), [false, true, false]);
+        assert_eq!(ticked(None, true), [false, true, false]);
+    }
+
+    #[test]
+    fn removal_date_is_kept() {
+        let mut h = Vec::new();
+        let a = app("w|m64|A", "Tool A", "Contoso", "");
+        add_removed(&mut h, vec![a.clone()], 100);
+        add_removed(&mut h, vec![a.clone()], 900);
+        assert_eq!(h.iter().map(|i| i.removed_at).collect::<Vec<_>>(), [100], "lần đọc danh sách sau đó không đổi ngày gỡ");
+        add_removed(&mut h, vec![Ident { id: "w|m64|B".into(), ..a }], 900);
+        assert_eq!(h.iter().map(|i| i.removed_at).collect::<Vec<_>>(), [900], "bản khác cùng tên");
     }
 
     #[test]

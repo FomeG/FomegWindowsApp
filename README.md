@@ -135,9 +135,9 @@ Thanh bên có hai nhóm: **Giám sát** (Tổng quan, Tiến trình, Hiệu nă
 - Quét gốc một ổ NTFS:
   - App đọc thẳng bảng tệp (MFT), có thanh tiến độ.
   - Tệp có nhiều tên (hard link) chỉ tính một lần, nên tổng khớp với dung lượng đã dùng của ổ.
-- Ổ không phải NTFS, hoặc khi chỉ quét một thư mục, thì app liệt kê từng thư mục bằng nhiều luồng.
+- Ổ không phải NTFS, app không có quyền Admin, hoặc khi chỉ quét một thư mục (trừ thư mục rất lớn như `C:\Users`) thì app liệt kê từng thư mục bằng nhiều luồng.
 - Thẻ **Tệp lớn nhất** kể 200 tệp chiếm nhiều chỗ nhất trên đĩa, ở bất kỳ thư mục nào trong phần đã quét. Tệp của Windows (pagefile.sys, hiberfil.sys…) có nhãn riêng và không xoá được.
-- Chuột phải mở menu của app: mở trong Explorer, **Quét thư mục này**, **Hỏi trợ lý AI về thư mục này**, sao chép đường dẫn, xoá, thuộc tính. Muốn dùng menu đầy đủ của Windows thì mở mục đó trong Explorer.
+- Chuột phải mở menu của Windows, có thêm **Quét thư mục này**, **Đo lại thư mục này**, **Hỏi trợ lý AI về thư mục này** và **Sao chép đường dẫn**. Cửa sổ có quyền Admin dùng menu riêng của app, vì menu của Windows chạy lệnh của các chương trình khác.
 - Phím Delete xoá vào Thùng rác, Shift+Delete xoá vĩnh viễn. Cả hai đều hỏi lại trước khi xoá.
 - Xoá xong, dung lượng và dung lượng trống cập nhật ngay, không cần quét lại.
 - App không đi theo junction / symlink (tránh đếm trùng), không cho xoá gốc ổ hay thư mục hệ thống, và không đụng tới ổ mạng khi liệt kê ổ.
@@ -345,7 +345,7 @@ Số đo trên máy thử:
 
 | Ở đâu | Là gì |
 | --- | --- |
-| `%LOCALAPPDATA%\fomeg-windows-app\log.txt` | Log mọi thay đổi app đã làm trên máy, kèm lỗi. Đổi thư mục log ở Cài đặt → Nhật ký (khi đó `log_dir.txt` ghi thư mục bạn chọn) |
+| `%LOCALAPPDATA%\fomeg-windows-app\log.txt` | Log những thay đổi app đã làm trên máy, kèm lỗi. Đổi thư mục log ở Cài đặt → Nhật ký (khi đó `log_dir.txt` ghi thư mục bạn chọn) |
 | `%LOCALAPPDATA%\fomeg-windows-app\ai.json` | Cấu hình trợ lý AI; khoá API đã mã hoá bằng DPAPI |
 | `%LOCALAPPDATA%\fomeg-windows-app\chats\` | Tối đa 20 cuộc trò chuyện gần nhất với trợ lý AI, mã hoá bằng DPAPI (khi bật Giữ cuộc trò chuyện khi đóng app) |
 | `%LOCALAPPDATA%\fomeg-windows-app\pubcache.json` | Cache nhà phát hành, giúp mở app nhanh |

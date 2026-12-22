@@ -14,7 +14,7 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,13 @@ pub fn pipe_name() -> String {
 
 // ---------------------------------------------------------------------------
 // Server (trong app)
+
+static READY: AtomicBool = AtomicBool::new(false);
+
+/// Pipe đã mở: agent bên ngoài hỏi được dữ liệu sống của app.
+pub fn ready() -> bool {
+    READY.load(Ordering::Relaxed)
+}
 
 /// Mở pipe trên một luồng nền. `app` cung cấp dữ liệu chỉ app có cho Toolbox của mỗi client.
 pub fn spawn(name: String, app: Arc<dyn AppData + Send + Sync>) {
@@ -91,6 +98,7 @@ fn serve(name: &str, app: Arc<dyn AppData + Send + Sync>) -> Result<(), String> 
             continue;
         }
         first = false;
+        READY.store(true, Ordering::Relaxed);
         // chờ client; ERROR_PIPE_CONNECTED = client đã nối trước khi gọi
         let ok = unsafe { ConnectNamedPipe(h, None) }.is_ok() || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
         if !ok || active.load(Ordering::SeqCst) >= MAX_CLIENTS as usize {

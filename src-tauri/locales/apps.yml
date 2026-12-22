@@ -123,6 +123,12 @@ leftovers.reason.removed_on:
 leftovers.reason.changed_after:
   vi: '%{reason} · có tệp mới ngày %{date}, có thể chương trình khác còn dùng'
   en: '%{reason} · has files from %{date}, another program may still use it'
+leftovers.owner.service:
+  vi: 'dịch vụ %{name}'
+  en: 'the %{name} service'
+leftovers.reason.hidden:
+  vi: '%{reason} · có thư mục con app không đọc được nên chưa biết bên trong có gì'
+  en: '%{reason} · contains folders the app cannot read, so their contents are unknown'
 leftovers.reason.protected:
   vi: 'Thư mục của Windows hoặc dùng chung – không dọn'
   en: 'Folder of Windows or a shared one – not cleaned'

@@ -108,6 +108,7 @@ export default {
   'env.entry.add_ph': 'Thêm thư mục, vd. C:\\tools\\bin',
   'env.entry.add': 'Thêm',
   'env.entry.pick': 'Chọn…',
+  'env.entry.pick_failed': 'Không mở được hộp chọn thư mục',
   'env.entry.pick_tip': 'Chọn thư mục để thêm vào danh sách',
 
   'env.new.title': 'Thêm biến môi trường',

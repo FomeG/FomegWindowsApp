@@ -1,4 +1,12 @@
 disallowed-methods = [
   # winreg ghi tràn bộ đệm khi tên giá trị dài hơn 2.047 ký tự
   { path = "winreg::RegKey::enum_values", reason = "dùng core::util::reg_values / reg_values_full" },
+  # khoá bị xoá trong lúc đọc: winreg trả lỗi mãi, vòng lặp bỏ qua lỗi không bao giờ hết
+  { path = "winreg::RegKey::enum_keys", reason = "dùng core::util::reg_keys / reg_keys_full" },
+  # Mở chương trình: app có thể đang có quyền Admin. Chỉ các hàm mở có sẵn (shell, elevate, installer, proc_actions, apps) được gọi thẳng,
+  # luôn bằng đường dẫn đầy đủ; mở gì của người dùng thì qua `shell::run_as_user`.
+  { path = "std::process::Command::new", reason = "dùng core::shell (open_folder, open_url, open_tool, run_as_user)" },
+  { path = "windows::Win32::System::Threading::CreateProcessW", reason = "dùng core::shell", allow-invalid = true },
+  { path = "windows::Win32::System::Threading::CreateProcessWithTokenW", reason = "dùng core::shell", allow-invalid = true },
+  { path = "windows::Win32::UI::Shell::ShellExecuteExW", reason = "dùng core::shell", allow-invalid = true },
 ]

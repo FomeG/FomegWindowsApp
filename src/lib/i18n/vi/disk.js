@@ -66,7 +66,6 @@ export default {
   'disk.menu.del': 'Xoá (vào Thùng rác)',
   'disk.menu.nuke': 'Xoá vĩnh viễn',
   'disk.menu.props': 'Thuộc tính',
-  'disk.prompt.path': 'Đường dẫn thư mục (bản xem thử):',
   'disk.stop': 'Dừng quét',
   'disk.stop_measure': 'Dừng đo',
   'disk.rescan': 'Quét lại',
