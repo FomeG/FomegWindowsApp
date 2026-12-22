@@ -159,6 +159,8 @@ export default {
   'settings.mcp.path': 'Path on this PC',
   'settings.mcp.path_embedded': 'The app extracts and updates this file every time it opens. Other people who install the app get a path in their own {dir}; the command and config below always use the path of the PC running the app.',
   'settings.mcp.path_dev': 'This is a dev build: the path points into the build folder. Release builds use each user’s {path}.',
+  'settings.mcp.gone': 'This file is no longer on the PC, so AI apps can’t start it. An antivirus may have removed it; if it disappears again after extracting, check the history of that program.',
+  'settings.mcp.extract': 'Extract again',
   'settings.mcp.no_exe': 'fomeg-windows-app-mcp.exe is not next to the app. Build it with',
   'settings.mcp.no_exe_after': 'and put it in the app folder.',
   'settings.mcp.connect': 'Connect to an AI app',

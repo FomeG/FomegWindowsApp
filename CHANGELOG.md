@@ -40,6 +40,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **The Overview and Processes pages use less CPU while open.** Usage bars jump straight to the new value instead of sliding: drawing work drops from about 72 to 5 ms per second on the Overview and from 121 to 7 ms on Processes (measured on the test build in a browser). When you leave the Disk page during a scan, the app only follows the progress.
 - **The Users folder is scanned through the file table with administrator rights.** Scanning `C:\Users`, your own profile or a folder with very many files on the Disk page now also reads the file table directly, as for a whole drive, with a progress bar.
 - **Questions to Claude cost less.** The assistant turns on caching for the whole conversation: what was already sent in earlier questions and look-up steps is billed at the cache price, much lower than sending it again. The token count below an answer shows the total and how much came from the cache.
+- **AI apps know that the MCP tools are read-only.** The MCP server now says so for each tool, so apps that ask for permission based on it may ask less often.
 
 ### Fixed
 
@@ -136,6 +137,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **You can select and click inside an answer while it is being written.** Selected text used to be lost at once, because the answer was redrawn all the time. An answer that repeats itself endlessly no longer breaks the chat either.
 - **The assistant no longer files the largest caches under "smaller items".** While the Cleanup page is still measuring, the answer names the items whose size is not known yet and says when the scan was made. A scan older than 30 minutes is repeated first.
 - **Asking the assistant about a port checks both TCP and UDP.** A port used only over UDP used to be reported as not in use. Long lists of services and startup items can now be read to the end instead of being cut off.
+- **More agent sessions can use the app’s data at once.** Up to 16 sessions instead of 4. When all places are taken, the agent is told that the app is busy instead of "not open", and it reconnects by itself after the app restarts (update, running as administrator).
+- **Settings → Agents (MCP) tells you when the MCP server file is missing.** It used to say "Built into the app" anyway. Now there is a warning and an "Extract again" button.
 
 ### Security
 

@@ -49,8 +49,10 @@ export const setRestartApps = (on) => call('set_restart_apps', { on });
 export const openLog = () => call('open_log');
 /** Đổi thư mục lưu log (null = mặc định); trả Settings mới */
 export const setLogDir = (dir) => call('set_log_dir', { dir });
-/** MCP server chỉ đọc (fomeg-windows-app-mcp.exe cạnh exe của app): { path, exists }. */
+/** MCP server chỉ đọc (fomeg-windows-app-mcp.exe): { path, exists, embedded }. */
 export const mcpInfo = () => call('mcp_info');
+/** Giải lại exe nhúng trong app khi nó biến mất khỏi máy -> như mcpInfo. */
+export const mcpInstall = () => call('mcp_install');
 
 // ---------- v2: hiệu năng, tiến trình, AI (xem docs/contract-v2.md) ----------
 // Sự kiện: 'metrics' (mỗi tick), 'procs' (khi set_watch procs=true), 'ai' (luồng trả lời).

@@ -55,6 +55,19 @@
   const saved = loadPref('ui:settingsTab', 'look');
   let tab = $state(TAB_IDS.includes(saved) ? saved : 'look');
   let mcp = $state(null);
+  let extracting = $state(false);
+  let extractError = $state('');
+  /** Tệp MCP đã biến mất khỏi máy (phần mềm diệt virus…): giải lại bản nhúng trong app. */
+  async function extractMcp() {
+    extracting = true;
+    extractError = '';
+    try {
+      mcp = await api.mcpInstall();
+    } catch (e) {
+      extractError = errText(e);
+    }
+    extracting = false;
+  }
   let client = $state(MCP_CLIENTS.some((c) => c.id === loadPref('ui:mcpClient', '')) ? loadPref('ui:mcpClient', '') : MCP_CLIENTS[0].id);
   let askKill = $state(!loadPref('proc:noAskKill', false));
   const cl = $derived(MCP_CLIENTS.find((c) => c.id === client));
@@ -344,8 +357,7 @@
         <h2 class="opt-group">{t('settings.mcp.server')}</h2>
         <OptionRow glyph="robot" title={t('settings.mcp.server_title')} desc={t('settings.mcp.server_desc')}>
           {#if mcp}
-            {#if mcp.embedded}<span class="safety ok">{t('settings.mcp.embedded')}</span>
-            {:else if mcp.exists}<span class="safety ok">{t('settings.mcp.exists')}</span>
+            {#if mcp.exists}<span class="safety ok">{t(mcp.embedded ? 'settings.mcp.embedded' : 'settings.mcp.exists')}</span>
             {:else}<span class="safety warn">{t('settings.mcp.missing')}</span>{/if}
           {/if}
         </OptionRow>
@@ -356,7 +368,12 @@
             {/snippet}
             <button type="button" class="btn sm" onclick={() => copy(mcp.path, t('settings.what.path'))}><Glyph name="copy" size={12} /> {t('settings.copy')}</button>
           </OptionRow>
-          {#if !mcp.embedded && !mcp.exists}
+          {#if mcp.embedded && !mcp.exists}
+            <div class="note warn" role="alert">
+              <span><Glyph name="warning" size={13} /> {t('settings.mcp.gone')}{#if extractError} {extractError}{/if}</span>
+              <button type="button" class="btn sm" disabled={extracting} onclick={extractMcp}>{#if extracting}<span class="spin xs" aria-hidden="true"></span>{/if} {t('settings.mcp.extract')}</button>
+            </div>
+          {:else if !mcp.exists}
             <p class="note warn"><Glyph name="warning" size={13} /> {t('settings.mcp.no_exe')} <span class="mono">npm run build:mcp</span> {t('settings.mcp.no_exe_after')}</p>
           {/if}
 

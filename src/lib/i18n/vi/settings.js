@@ -162,6 +162,8 @@ export default {
   'settings.mcp.path': 'Đường dẫn trên máy này',
   'settings.mcp.path_embedded': 'App tự giải nén và cập nhật tệp này mỗi lần mở. Người khác cài app sẽ có đường dẫn trong {dir} của họ; lệnh và cấu hình bên dưới luôn dùng đúng đường dẫn của máy đang mở app.',
   'settings.mcp.path_dev': 'Đây là bản dev: đường dẫn trỏ vào thư mục build. Bản phát hành dùng {path} của từng người dùng.',
+  'settings.mcp.gone': 'Tệp này không còn trên máy nên ứng dụng AI không chạy được nó. Có thể phần mềm diệt virus đã xoá; nếu giải nén lại mà vẫn mất, hãy xem lịch sử của phần mềm đó.',
+  'settings.mcp.extract': 'Giải nén lại',
   'settings.mcp.no_exe': 'Chưa có fomeg-windows-app-mcp.exe cạnh ứng dụng. Build bằng',
   'settings.mcp.no_exe_after': 'rồi đặt cùng thư mục với app.',
   'settings.mcp.connect': 'Kết nối với ứng dụng AI',

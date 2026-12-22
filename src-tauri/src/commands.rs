@@ -423,17 +423,32 @@ pub struct McpInfo {
 // biến. Lệnh đụng ổ đĩa, chạy tiến trình, sắp xếp hay chép dữ liệu lớn phải `async` + `blocking`.
 #[tauri::command]
 pub async fn mcp_info() -> Result<McpInfo, String> {
+    blocking(mcp_state).await
+}
+
+fn mcp_state() -> McpInfo {
+    let embedded = crate::MCP_EXE.get().is_some_and(|b| !b.is_empty());
+    let path = if embedded {
+        crate::core::mcp::installed_path()
+    } else {
+        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("fomeg-windows-app-mcp.exe")))
+    }
+    .unwrap_or_default();
+    let _still = crate::core::mcp::install_lock();
+    McpInfo { exists: path.is_file(), embedded, path: path.to_string_lossy().into_owned() }
+}
+
+/// Giải lại fomeg-windows-app-mcp.exe khi nó biến mất (phần mềm diệt virus xoá). Chỉ khi người dùng bấm: tự làm mỗi lần mở trang thì
+/// giằng co mãi với phần mềm đó.
+#[tauri::command]
+pub async fn mcp_install() -> Result<McpInfo, String> {
     blocking(|| {
-        let embedded = crate::MCP_EXE.get().is_some_and(|b| !b.is_empty());
-        let path = if embedded {
-            crate::core::mcp::installed_path()
-        } else {
-            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("fomeg-windows-app-mcp.exe")))
+        if let Some(exe) = crate::MCP_EXE.get().filter(|b| !b.is_empty()) {
+            crate::core::mcp::install(exe).map_err(|e| tr!("app.err.mcp_extract", e = e))?;
         }
-        .unwrap_or_default();
-        McpInfo { exists: path.is_file(), embedded, path: path.to_string_lossy().into_owned() }
+        Ok(mcp_state())
     })
-    .await
+    .await?
 }
 
 #[tauri::command]

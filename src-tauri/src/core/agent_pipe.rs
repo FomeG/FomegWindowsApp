@@ -16,11 +16,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
@@ -31,19 +31,22 @@ use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryF
 use super::agent_tools::{AppData, Toolbox};
 use super::util::wide;
 
-/// Số client cùng lúc (mỗi client một luồng + một Toolbox riêng).
-const MAX_CLIENTS: u32 = 4;
+/// Số client cùng lúc (mỗi client một luồng + một Toolbox riêng). Mỗi phiên agent giữ một chỗ tới khi thoát, nhưng lúc rảnh chỉ
+/// tốn một luồng đang chờ: mẫu đo của monitor được dùng chung.
+const MAX_CLIENTS: u32 = 16;
 /// Trần một dòng yêu cầu.
 const MAX_LINE: u64 = 64 * 1024;
 /// Exe được tin là app (kiểm tra tiến trình chủ của pipe).
 const APP_EXE: &str = "fomeg-windows-app.exe";
+/// Mọi chỗ của pipe đang bận (hoặc app vừa nhận một client và chưa mở chỗ kế): client đợi tối đa chừng này.
+const BUSY_WAIT: Duration = Duration::from_secs(2);
 
-/// Tên pipe của phiên đăng nhập hiện tại.
+/// Tên pipe của phiên đăng nhập hiện tại (bản dev dùng tên riêng, như tray.rs: chạy cùng lúc với bản cài thì không giành pipe).
 pub fn pipe_name() -> String {
     let mut session = 0u32;
     // chỉ đọc số phiên của chính tiến trình này
     let _ = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) };
-    format!(r"\\.\pipe\fomeg-agent-{session}")
+    format!(r"\\.\pipe\fomeg-agent-{session}{}", if cfg!(debug_assertions) { "-dev" } else { "" })
 }
 
 // ---------------------------------------------------------------------------
@@ -65,6 +68,7 @@ fn serve(name: &str, app: Arc<dyn AppData + Send + Sync>) -> Result<(), String> 
     let wname = wide(name);
     let active = Arc::new(AtomicUsize::new(0));
     let mut first = true;
+    let mut pause = Duration::from_secs(1);
     loop {
         let mut mode = PIPE_ACCESS_DUPLEX;
         if first {
@@ -75,9 +79,15 @@ fn serve(name: &str, app: Arc<dyn AppData + Send + Sync>) -> Result<(), String> 
         if h.is_invalid() {
             let e = unsafe { GetLastError() };
             if first {
-                return Err(format!("CreateNamedPipe: {e:?}"));
+                // pipe còn của bản app vừa đóng (mở lại bằng quyền Admin…): thử lại, càng lúc càng thưa
+                if pause.as_secs() == 1 {
+                    super::util::log_line(&format!("[MCP] Chưa mở được pipe cho agent, sẽ thử lại: {e:?}"));
+                }
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_secs(60));
+            } else {
+                std::thread::sleep(Duration::from_millis(500)); // đủ MAX_CLIENTS: đợi một client đóng
             }
-            std::thread::sleep(Duration::from_millis(500)); // đủ MAX_CLIENTS: đợi một client đóng
             continue;
         }
         first = false;
@@ -113,6 +123,11 @@ fn client(file: File, app: &dyn AppData) -> std::io::Result<()> {
         line.clear();
         if (&mut input).take(MAX_LINE).read_line(&mut line)? == 0 {
             return Ok(());
+        }
+        // yêu cầu quá dài: phần còn lại của nó không được đọc thành yêu cầu kế tiếp
+        if line.len() as u64 >= MAX_LINE && !line.ends_with('\n') {
+            serde_json::to_writer(&mut out, &json!({ "ok": false, "text": "Yêu cầu quá dài." }))?;
+            return out.write_all(b"\n");
         }
         let req: Value = serde_json::from_str(line.trim()).unwrap_or(Value::Null);
         let reply = match req["op"].as_str() {
@@ -163,14 +178,32 @@ pub struct Remote {
     out: File,
 }
 
+/// Vì sao không nối được tới app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// app không mở (hoặc pipe không phải của app)
+    Closed,
+    /// app đang mở nhưng mọi chỗ đều có agent khác dùng
+    Busy,
+}
+
 impl Remote {
     /// Nối tới app nếu đang mở. `verify` = chỉ nhận pipe do fomeg-windows-app.exe mở.
-    pub fn connect(name: &str, verify: bool) -> Option<Self> {
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(name).ok()?;
+    pub fn connect(name: &str, verify: bool) -> Result<Self, Refused> {
+        let t0 = Instant::now();
+        let file = loop {
+            match std::fs::OpenOptions::new().read(true).write(true).open(name) {
+                Ok(file) => break file,
+                Err(e) if e.raw_os_error() != Some(ERROR_PIPE_BUSY.0 as i32) => return Err(Refused::Closed),
+                Err(_) if t0.elapsed() >= BUSY_WAIT => return Err(Refused::Busy),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
         if verify && !server_is_app(&file) {
-            return None;
+            return Err(Refused::Closed);
         }
-        Some(Self { input: BufReader::new(file.try_clone().ok()?), out: file })
+        let input = file.try_clone().map_err(|_| Refused::Closed)?;
+        Ok(Self { input: BufReader::new(input), out: file })
     }
 
     fn ask(&mut self, req: &Value) -> std::io::Result<(bool, String)> {
@@ -228,19 +261,48 @@ mod tests {
         }
     }
 
+    fn connect_soon(name: &str) -> Remote {
+        for _ in 0..50 {
+            if let Ok(r) = Remote::connect(name, false) {
+                return r;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("không nối được pipe");
+    }
+
+    /// Đủ chỗ cho nhiều phiên agent cùng lúc; hết chỗ thì biết là app bận chứ không phải app đóng; có chỗ trống lại nối được.
+    #[test]
+    fn machine_a_full_pipe_is_busy_not_closed() {
+        let name = format!(r"\\.\pipe\fomeg-agent-full-{}", std::process::id());
+        assert_eq!(Remote::connect(&name, false).err(), Some(Refused::Closed));
+        spawn(name.clone(), Arc::new(Fake));
+        let mut held: Vec<Remote> = (0..MAX_CLIENTS).map(|_| connect_soon(&name)).collect();
+        for r in &mut held {
+            assert_eq!(r.ping().unwrap(), "app giả");
+        }
+        assert_eq!(Remote::connect(&name, false).err(), Some(Refused::Busy));
+        held.pop();
+        assert_eq!(connect_soon(&name).ping().unwrap(), "app giả");
+    }
+
+    /// Yêu cầu dài quá trần: một câu báo lỗi rồi đóng, phần thừa không thành yêu cầu khác.
+    #[test]
+    fn machine_an_oversized_request_ends_the_connection() {
+        let name = format!(r"\\.\pipe\fomeg-agent-long-{}", std::process::id());
+        spawn(name.clone(), Arc::new(Fake));
+        let mut r = connect_soon(&name);
+        let long = "x".repeat(MAX_LINE as usize);
+        assert!(r.call(&long, &json!({})).map_or(true, |answer| answer.is_err_and(|e| e.contains("quá dài"))));
+        assert!(r.ping().is_err());
+        assert_eq!(connect_soon(&name).ping().unwrap(), "app giả");
+    }
+
     #[test]
     fn machine_mcp_reaches_the_open_app_through_the_pipe_read_only() {
         let name = format!(r"\\.\pipe\fomeg-agent-test-{}", std::process::id());
         spawn(name.clone(), Arc::new(Fake));
-        let mut remote = None;
-        for _ in 0..50 {
-            remote = Remote::connect(&name, false);
-            if remote.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let mut r = remote.expect("nối được pipe");
+        let mut r = connect_soon(&name);
         assert_eq!(r.ping().unwrap(), "app giả");
         // dữ liệu chỉ app có đi qua pipe
         assert_eq!(r.call("metrics_history", &json!({ "minutes": 5 })).unwrap(), Ok("lịch sử giả 5 phút".into()));
@@ -251,6 +313,6 @@ mod tests {
         }
         assert!(r.call("drives", &json!({})).unwrap().unwrap().contains(':'));
         // pipe của test không phải do fomeg-windows-app.exe mở -> client thật (verify) không nhận
-        assert!(Remote::connect(&name, true).is_none());
+        assert_eq!(Remote::connect(&name, true).err(), Some(Refused::Closed));
     }
 }

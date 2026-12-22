@@ -24,6 +24,9 @@ app.job.restart:
 app.job.uninstall:
   vi: 'chờ trình gỡ của %{name}'
   en: 'waiting for the uninstaller of %{name}'
+app.err.mcp_extract:
+  vi: 'Không giải nén được fomeg-windows-app-mcp.exe: %{e}'
+  en: 'Couldn''t extract fomeg-windows-app-mcp.exe: %{e}'
 app.err.no_log_dir:
   vi: 'Không tìm thấy thư mục log.'
   en: 'Log folder not found.'

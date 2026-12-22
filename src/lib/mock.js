@@ -584,6 +584,7 @@ export function createMockBackend() {
     if (st) { st.state = s.state; st.pid = s.pid; st.shared = s.shared; st.start_type = s.start_type; st.on = s.start_type === 'auto' || s.start_type === 'delayed'; }
   }
 
+  let mcpGone = /[?&]mcpgone\b/.test(location.search);
   const handlers = {
     async scan() {
       const t0 = performance.now();
@@ -684,7 +685,9 @@ export function createMockBackend() {
       autostart.target = on ? `"${autostart.exe}" --autostart` : '';
       return { ...autostart };
     },
-    async mcp_info() { await sleep(30); return { path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\fomeg-windows-app-mcp.exe', exists: true, embedded: true }; },
+    // ?mcpgone trong địa chỉ: tệp đã biến mất, bấm "Giải nén lại" là có lại
+    async mcp_info() { await sleep(30); return { path: 'C:\\Users\\ADMIN\\AppData\\Local\\fomeg-windows-app\\fomeg-windows-app-mcp.exe', exists: !mcpGone, embedded: true }; },
+    async mcp_install() { await sleep(400); mcpGone = false; return handlers.mcp_info(); },
     async set_log_dir({ dir }) {
       await sleep(80);
       const path = dir?.trim().replaceAll('/', '\\');

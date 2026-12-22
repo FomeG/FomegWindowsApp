@@ -365,9 +365,12 @@ Results are plain text ≤ 6000 chars. No tool writes, deletes, stops, ends or s
 `app_info` also reports the performance history length and whether the app starts with Windows (its entry in the Run key); `startup_items` marks that entry (`autostart::is_own`).
 - `mcp_info()` → `{ path, exists, embedded }`. Release builds embed `fomeg-windows-app-mcp.exe` and extract it to
   `%LOCALAPPDATA%\fomeg-windows-app\fomeg-windows-app-mcp.exe` on launch (`embedded: true`); dev builds look next to the app's exe.
-  The Settings page shows `claude mcp add fomeg-windows-app -- "<path>"` and a JSON `mcpServers` entry.
+  The Settings page shows `claude mcp add fomeg-windows-app -- "<path>"` and a JSON `mcpServers` entry. `embedded` without `exists` = the
+  extracted file is gone (antivirus): the page says so and offers `mcp_install`.
+- `mcp_install()` → same shape as `mcp_info`: extracts the embedded exe again; rejects with the reason. Only on the user's click.
 - Live app data for MCP (`core/agent_pipe.rs`): while the app runs it serves `\\.\pipe\fomeg-agent-<session>` (DACL =
-  current user + SYSTEM, Medium label, remote clients rejected, ≤ 4 clients). One JSON per line:
+  current user + SYSTEM, Medium label, remote clients rejected, ≤ 16 clients; debug builds add `-dev` to the name). One JSON per line, at
+  most 64 KiB (a longer one gets one error and the connection is closed):
   `{"op":"call","name","args"}` → `{"ok","text"}`, `{"op":"ping"}` → app info. Only Toolbox tools run there, except
   `scan_folder` and `folder_files` (`agent_pipe::LOCAL_ONLY`): the app may be elevated, so those read the disk with the agent's own rights.
   `fomeg-windows-app-mcp` forwards every other tool call through it when the pipe's server process is `fomeg-windows-app.exe`, else runs locally

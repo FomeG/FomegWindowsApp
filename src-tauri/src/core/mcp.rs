@@ -8,13 +8,13 @@
 // Cấu hình Claude Code:  claude mcp add fomeg-windows-app -- "C:\đường\dẫn\fomeg-windows-app-mcp.exe"
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::agent_pipe::{self, Remote, LOCAL_ONLY};
+use super::agent_pipe::{self, Refused, Remote, LOCAL_ONLY};
 use super::agent_tools::Toolbox;
 
 /// Sau khi không nối được app, đợi bấy lâu mới thử lại (app có thể vừa mở).
@@ -28,20 +28,39 @@ pub struct Server {
     /// Pipe tới app đang mở (None = chưa nối / app đóng). `pipe` = None thì không bao giờ nối (test).
     remote: Option<Remote>,
     pipe: Option<String>,
+    /// chỉ nhận pipe do exe của app mở (test: pipe giả)
+    verify: bool,
     tried: Option<Instant>,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        Self { tools: Toolbox::new(None), remote: None, pipe: Some(agent_pipe::pipe_name()), tried: None }
+        Self { tools: Toolbox::new(None), remote: None, pipe: Some(agent_pipe::pipe_name()), verify: true, tried: None }
     }
 }
 
 impl Server {
-    /// Trả lời một tin JSON-RPC; None với thông báo (notification) hoặc tin trả lời của client.
+    /// Trả lời một tin JSON-RPC, hoặc một lô tin (bản 2025-03-26 bắt buộc nhận lô, bản sau bỏ; nhận với mọi bản cũng vô hại).
+    /// None khi không có gì phải trả lời.
     pub fn handle(&mut self, msg: &Value) -> Option<Value> {
+        let Some(batch) = msg.as_array() else { return self.one(msg) };
+        if batch.is_empty() {
+            return Some(error(Value::Null, -32600, "invalid request: empty batch"));
+        }
+        let replies: Vec<Value> = batch
+            .iter()
+            .filter_map(|m| match m.get("id") {
+                Some(id) if m["method"] == "initialize" => Some(error(id.clone(), -32600, "invalid request: `initialize` can't be part of a batch")),
+                _ => self.one(m),
+            })
+            .collect();
+        (!replies.is_empty()).then_some(Value::Array(replies))
+    }
+
+    /// Trả lời một tin; None với thông báo (notification) hoặc tin trả lời của client.
+    fn one(&mut self, msg: &Value) -> Option<Value> {
         if !msg.is_object() {
-            return Some(error(Value::Null, -32600, "invalid request: expected one JSON-RPC object"));
+            return Some(error(Value::Null, -32600, "invalid request: expected a JSON-RPC object"));
         }
         let method = msg.get("method")?;
         let id = msg.get("id").cloned()?;
@@ -90,20 +109,36 @@ impl Server {
             return None;
         }
         if self.remote.is_none() {
-            let pipe = self.pipe.as_deref()?;
             if self.tried.is_some_and(|t| t.elapsed() < RETRY) {
                 return None;
             }
-            self.tried = Some(Instant::now());
-            self.remote = Remote::connect(pipe, true);
+            self.connect();
         }
+        if let Ok(r) = self.remote.as_mut()?.call(name, args) {
+            return Some(r);
+        }
+        // kết nối đứt: app vừa đóng, hoặc vừa mở lại (cập nhật, đổi sang quyền Admin). Nối lại và hỏi lại đúng một lần – tool chỉ đọc
+        // nên chạy hai lần không sao.
+        self.connect();
         match self.remote.as_mut()?.call(name, args) {
             Ok(r) => Some(r),
             Err(_) => {
-                self.remote = None; // app vừa đóng
+                self.remote = None;
                 None
             }
         }
+    }
+
+    fn connect(&mut self) {
+        self.tried = Some(Instant::now());
+        self.tools.app_busy = false;
+        self.remote = self.pipe.as_deref().and_then(|pipe| match Remote::connect(pipe, self.verify) {
+            Ok(remote) => Some(remote),
+            Err(refused) => {
+                self.tools.app_busy = refused == Refused::Busy;
+                None
+            }
+        });
     }
 }
 
@@ -112,12 +147,25 @@ pub fn installed_path() -> Option<PathBuf> {
     super::util::data_dir().map(|d| d.join("fomeg-windows-app-mcp.exe"))
 }
 
-/// Giải exe MCP nhúng trong app ra `installed_path()` nếu chưa có hoặc khác bản (app vừa cập nhật). Exe cũ đang chạy
-/// (agent đang mở) vẫn đổi tên được, nên đổi sang `.old` rồi ghi bản mới.
+static INSTALL: Mutex<()> = Mutex::new(());
+
+/// Giữ trong lúc giải exe (luồng lúc mở app, nút "Giải nén lại") hoặc hỏi nó có trên máy không: giữa hai lần đổi tên nó vắng mặt.
+pub fn install_lock() -> MutexGuard<'static, ()> {
+    INSTALL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Giải exe MCP nhúng trong app ra `installed_path()` nếu chưa có hoặc khác bản (app vừa cập nhật).
 pub fn install(bytes: &[u8]) -> Result<PathBuf, String> {
     let dest = installed_path().ok_or("Không có %LOCALAPPDATA%")?;
-    if std::fs::read(&dest).is_ok_and(|old| old == bytes) {
-        return Ok(dest);
+    install_at(&dest, bytes)?;
+    Ok(dest)
+}
+
+/// Exe cũ đang chạy (agent đang mở) vẫn đổi tên được, nên đổi sang `.old` rồi ghi bản mới.
+fn install_at(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    let _only = install_lock();
+    if std::fs::read(dest).is_ok_and(|old| old == bytes) {
+        return Ok(());
     }
     let dir = dest.parent().ok_or("đường dẫn lạ")?;
     super::user_rights::as_user(|| {
@@ -126,16 +174,22 @@ pub fn install(bytes: &[u8]) -> Result<PathBuf, String> {
         std::fs::write(&tmp, bytes)?;
         let old = dir.join("fomeg-windows-app-mcp.old");
         let _ = std::fs::remove_file(&old);
-        if dest.exists() {
-            std::fs::rename(&dest, &old)?;
+        let had = dest.exists();
+        if had {
+            std::fs::rename(dest, &old)?;
         }
-        std::fs::rename(&tmp, &dest)?;
+        if let Err(e) = std::fs::rename(&tmp, dest) {
+            if had {
+                let _ = std::fs::rename(&old, dest); // bản cũ còn hơn không có gì
+            }
+            return Err(e);
+        }
         let _ = std::fs::remove_file(&old); // còn chạy thì để lần sau xoá
         Ok(())
     })
     .map_err(|e| e.to_string())?;
     super::util::log_line("[MCP] Đã giải fomeg-windows-app-mcp.exe");
-    Ok(dest)
+    Ok(())
 }
 
 fn initialize(params: &Value) -> Value {
@@ -162,10 +216,10 @@ fn prompts() -> Value {
 
 fn prompt(params: &Value) -> Result<Value, (i64, String)> {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    let arg = |k: &str| params["arguments"][k].as_str().unwrap_or("").to_owned();
+    let arg = |k: &str| params["arguments"][k].as_str().map(str::trim).filter(|v| !v.is_empty()).ok_or_else(|| (-32602, format!("missing required argument: {k}")));
     let text = match name {
         "why_slow" => "Máy tôi đang chậm. Dùng system_overview, list_processes và startup_items để tìm nguyên nhân rồi gợi ý cách xử lý trong ứng dụng Vietnamese's Ultimate W App.".to_owned(),
-        "app_ram" => format!("Ứng dụng \"{}\" đang tốn bao nhiêu RAM tính cả các tiến trình con? Dùng list_processes (group) rồi process_tree.", arg("name")),
+        "app_ram" => format!("Ứng dụng \"{}\" đang tốn bao nhiêu RAM tính cả các tiến trình con? Dùng list_processes (group) rồi process_tree.", arg("name")?),
         "free_space" => "Ổ đĩa sắp đầy. Dùng drives và cleanup_report để gợi ý những gì dọn an toàn.".to_owned(),
         _ => return Err((-32602, format!("unknown prompt: {name}"))),
     };
@@ -187,16 +241,21 @@ fn reply<W: Write>(output: &Mutex<W>, r: &Value) -> std::io::Result<()> {
 
 /// Vòng lặp stdio: mỗi dòng một tin JSON-RPC, mỗi câu trả lời một dòng. Kết thúc khi stdin đóng.
 /// Đọc trên luồng riêng để trả lời `ping` ngay cả khi một tool đang chạy (client hỏi thăm lâu không thấy trả lời là ngắt kết nối).
-fn serve_with<W: Write + Send + 'static>(mut server: Server, input: impl BufRead + Send + 'static, output: Arc<Mutex<W>>) -> std::io::Result<()> {
+fn serve_with<W: Write + Send + 'static>(mut server: Server, mut input: impl BufRead + Send + 'static, output: Arc<Mutex<W>>) -> std::io::Result<()> {
     let (to, from) = mpsc::channel();
     let out = Arc::clone(&output);
     std::thread::spawn(move || {
-        for line in input.lines() {
-            let msg = match line {
-                Ok(line) if line.trim().is_empty() => continue,
-                Ok(line) => Ok(serde_json::from_str::<Value>(&line)),
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            // đọc byte chứ không đọc chữ: một dòng không phải UTF-8 là một tin hỏng, không phải hết chuyện
+            let msg = match input.read_until(b'\n', &mut line) {
+                Ok(0) => return,
+                Ok(_) if line.trim_ascii().is_empty() => continue,
+                Ok(_) => Ok(serde_json::from_slice::<Value>(&line)),
                 Err(e) => Err(e),
             };
+            let failed = msg.is_err();
             let ping = match &msg {
                 Ok(Ok(m)) if m["method"] == "ping" && m["jsonrpc"] == "2.0" => m.get("id"),
                 _ => None,
@@ -205,7 +264,7 @@ fn serve_with<W: Write + Send + 'static>(mut server: Server, input: impl BufRead
                 Some(id) => reply(&out, &json!({ "jsonrpc": "2.0", "id": id, "result": {} })).is_err(),
                 None => to.send(msg).is_err(),
             };
-            if gone {
+            if gone || failed {
                 return;
             }
         }
@@ -231,7 +290,7 @@ mod tests {
     use super::*;
 
     /// Các câu trả lời cho những dòng này (không nối app thật).
-    fn answers(input: String) -> Vec<Value> {
+    fn answers(input: impl AsRef<[u8]> + Send + 'static) -> Vec<Value> {
         let out = Arc::new(Mutex::new(Vec::new()));
         serve_with(Server { pipe: None, ..Server::default() }, std::io::Cursor::new(input), Arc::clone(&out)).unwrap();
         let out = out.lock().unwrap();
@@ -246,7 +305,7 @@ mod tests {
             json!({"jsonrpc":"2.0","id":2,"method":"ping"}),
             json!({"jsonrpc":"2.0","method":"ping"}),
         ];
-        let replies = answers(input.iter().map(|m| format!("{m}\n")).collect());
+        let replies = answers(input.iter().map(|m| format!("{m}\n")).collect::<String>());
         assert_eq!(replies.iter().map(|r| &r["id"]).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(replies[0], json!({"jsonrpc":"2.0","id":2,"result":{}}));
     }
@@ -279,5 +338,89 @@ mod tests {
         assert_eq!(replies[3]["result"]["isError"], true);
         assert_eq!(replies[4]["error"]["code"], -32602);
         assert_eq!(replies[5]["error"]["code"], -32601);
+        // client phải biết mọi tool chỉ đọc (không ghi gì = MCP coi là có thể phá dữ liệu)
+        for t in replies[1]["result"]["tools"].as_array().unwrap() {
+            assert!(t["annotations"]["readOnlyHint"] == true && t["annotations"]["openWorldHint"] == false, "{}", t["name"]);
+        }
+    }
+
+    /// Lô tin (giao thức 2025-03-26), dòng không phải UTF-8, prompt thiếu tham số.
+    #[test]
+    fn batches_and_bad_lines_get_an_answer_each() {
+        let mut input = Vec::new();
+        for m in [
+            json!([{"jsonrpc":"2.0","id":1,"method":"ping"}, {"jsonrpc":"2.0","method":"notifications/initialized"}, 7, {"jsonrpc":"2.0","id":2,"method":"initialize"}]),
+            json!([{"jsonrpc":"2.0","method":"notifications/initialized"}]),
+            json!([]),
+        ] {
+            input.extend(format!("{m}\n").into_bytes());
+        }
+        input.extend(b"\xff\xfe{\"jsonrpc\"\n  \r\n");
+        for args in [json!({}), json!({ "name": "chrome" })] {
+            input.extend(format!("{}\n", json!({"jsonrpc":"2.0","id":3,"method":"prompts/get","params":{"name":"app_ram","arguments":args}})).into_bytes());
+        }
+        let replies = answers(input);
+        assert_eq!(replies.len(), 5, "{replies:?}");
+        let batch = replies[0].as_array().unwrap();
+        assert_eq!(batch.len(), 3);
+        assert_eq!(batch[0], json!({"jsonrpc":"2.0","id":1,"result":{}}));
+        assert_eq!((&batch[1]["error"]["code"], &batch[1]["id"]), (&json!(-32600), &Value::Null));
+        assert_eq!((&batch[2]["error"]["code"], &batch[2]["id"]), (&json!(-32600), &json!(2)));
+        assert_eq!(replies[1]["error"]["code"], -32600);
+        assert_eq!(replies[2]["error"]["code"], -32700);
+        assert_eq!(replies[3]["error"]["code"], -32602);
+        assert!(replies[4]["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("chrome"));
+    }
+
+    /// App mở lại giữa hai lần hỏi: nối lại ngay và lấy dữ liệu của app, không tự đo rồi nói app chưa mở.
+    #[test]
+    fn machine_a_restarted_app_is_asked_again() {
+        struct App;
+        impl crate::core::agent_tools::AppData for App {
+            fn history(&self, _: u32) -> Option<String> {
+                Some("số của app".into())
+            }
+            fn disk_summary(&self, _: Option<&str>) -> Option<String> {
+                None
+            }
+            fn app_info(&self) -> String {
+                String::new()
+            }
+        }
+        let pipe = format!(r"\\.\pipe\fomeg-agent-restart-{}", std::process::id());
+        let mut server = Server { pipe: Some(pipe.clone()), verify: false, ..Server::default() };
+        let ask = |s: &mut Server| s.call(&json!({ "name": "metrics_history", "arguments": { "minutes": 5 } })).unwrap();
+        let closed = ask(&mut server);
+        assert!(closed["isError"] == true && closed["content"][0]["text"].as_str().unwrap().contains("chỉ có khi ứng dụng đang mở"));
+        server.tools.app_busy = true;
+        server.tried = Some(Instant::now());
+        assert!(ask(&mut server)["content"][0]["text"].as_str().unwrap().contains("đã đủ số agent"));
+        agent_pipe::spawn(pipe.clone(), Arc::new(App));
+        while Remote::connect(&pipe, false).is_err() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server.tried = None;
+        assert_eq!(ask(&mut server)["content"][0]["text"], "số của app");
+        // kết nối cũ đã chết (app cũ đóng): lời gọi kế vẫn tới được app mới dù vừa thử nối xong
+        server.remote = Some(Remote::connect(&pipe, false).unwrap());
+        server.remote.as_mut().unwrap().call(&"x".repeat(70_000), &json!({})).ok();
+        server.tried = Some(Instant::now());
+        assert_eq!(ask(&mut server)["content"][0]["text"], "số của app");
+    }
+
+    /// Giải exe: ghi lần đầu, thay bản khác, và khi không ghi được bản mới thì bản cũ còn nguyên.
+    #[test]
+    fn a_failed_extraction_keeps_the_old_exe() {
+        let dir = std::env::temp_dir().join(format!("fomeg-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("fomeg-windows-app-mcp.exe");
+        install_at(&dest, b"mot").unwrap();
+        install_at(&dest, b"hai").unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hai");
+        // một thư mục đứng ở chỗ tệp tạm: không ghi được bản mới
+        std::fs::create_dir(dir.join("fomeg-windows-app-mcp.new")).unwrap();
+        assert!(install_at(&dest, b"ba").is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hai");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

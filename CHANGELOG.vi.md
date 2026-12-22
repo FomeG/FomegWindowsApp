@@ -40,6 +40,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Trang Tổng quan và Tiến trình nhẹ máy hơn khi để mở.** Các thanh tỉ lệ nhảy thẳng tới số mới thay vì chạy từ từ: phần vẽ giảm từ khoảng 72 xuống 5 ms mỗi giây ở Tổng quan và từ 121 xuống 7 ms ở Tiến trình (đo trên bản thử trong trình duyệt). Rời trang Ổ cứng lúc đang quét thì app chỉ theo dõi tiến độ.
 - **Quét thư mục Users bằng bảng tệp khi có quyền quản trị.** Quét `C:\Users`, hồ sơ của bạn hoặc một thư mục rất nhiều tệp ở trang Ổ cứng cũng đọc thẳng bảng tệp như khi quét cả ổ, có thanh tiến độ.
 - **Hỏi Claude tốn ít tiền hơn.** Trợ lý bật bộ đệm cho cả cuộc trò chuyện: phần đã gửi ở câu trước và ở các bước tra cứu được tính theo giá bộ đệm, rẻ hơn nhiều so với gửi lại từ đầu. Số token dưới câu trả lời ghi tổng và phần đọc từ bộ đệm.
+- **Ứng dụng AI biết các công cụ MCP chỉ đọc.** Máy chủ MCP giờ ghi rõ điều đó cho từng công cụ, nên những ứng dụng hỏi xin phép theo thông tin này có thể bớt hỏi.
 
 ### Sửa lỗi
 
@@ -136,6 +137,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Bôi đen và bấm được trong câu trả lời đang viết.** Trước đây chữ vừa bôi đen bị mất ngay vì câu trả lời được vẽ lại liên tục. Một câu trả lời bị lặp dài bất thường cũng không còn làm hỏng khung trò chuyện.
 - **Trợ lý không còn xếp nhầm kho cache lớn nhất vào "mục nhỏ hơn".** Khi trang Dọn dẹp chưa đo xong, câu trả lời nêu tên các mục chưa rõ dung lượng và giờ quét. Lần quét cũ hơn 30 phút thì trợ lý quét lại.
 - **Hỏi trợ lý về một cổng thì cả TCP lẫn UDP đều được kiểm tra.** Trước đây một cổng chỉ dùng UDP bị trả lời là không có chương trình nào dùng. Danh sách dịch vụ và mục khởi động dài giờ cũng được xem đủ thay vì bị cắt giữa chừng.
+- **Nhiều phiên agent cùng dùng được dữ liệu của app.** Tối đa 16 phiên thay vì 4. Khi hết chỗ, agent được báo là app đang bận thay vì "app chưa mở", và khi app mở lại (cập nhật, chạy bằng quyền Admin) agent tự nối lại.
+- **Cài đặt → Agent (MCP) báo đúng khi tệp máy chủ MCP bị mất.** Trước đây vẫn ghi "Có sẵn trong app". Giờ có cảnh báo và nút "Giải nén lại".
 
 ### Bảo mật
 

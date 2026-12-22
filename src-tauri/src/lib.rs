@@ -146,6 +146,7 @@ pub fn run(mcp_exe: &'static [u8]) {
             commands::set_restart_apps,
             commands::open_log,
             commands::mcp_info,
+            commands::mcp_install,
             commands::system_info,
             commands::metrics_history,
             commands::set_interval,

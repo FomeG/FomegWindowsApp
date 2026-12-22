@@ -94,6 +94,8 @@ pub struct Toolbox<'a> {
     cleaner: Option<Cleaner>,
     /// Gửi dòng lệnh của tiến trình, mục khởi động, dịch vụ (đã lọc bí mật): Cài đặt → Trợ lý AI. Tắt = chỉ gửi đường dẫn exe.
     pub command_lines: bool,
+    /// MCP: app đang mở nhưng hết chỗ cho agent, nên đo tại chỗ. Để không nói nhầm là app chưa mở.
+    pub app_busy: bool,
     /// Bật lên thì tool đang chạy thôi đo và trả lời ngay (nút Dừng của trợ lý trong app; MCP không có).
     pub stop: Arc<AtomicBool>,
 }
@@ -107,6 +109,7 @@ impl<'a> Toolbox<'a> {
             scan: None,
             cleaner: None,
             command_lines: true,
+            app_busy: false,
             stop: Arc::default(),
         }
     }
@@ -193,7 +196,7 @@ impl<'a> Toolbox<'a> {
             "hardware" => Ok(hardware()),
             "metrics_history" => {
                 let m = arg_u64(args, "minutes").unwrap_or(10).clamp(1, 360) as u32;
-                self.app.and_then(|a| a.history(m)).ok_or_else(|| "Lịch sử hiệu năng chỉ có khi ứng dụng đang mở.".to_owned())
+                self.app.and_then(|a| a.history(m)).ok_or_else(|| self.only_in_app("Lịch sử hiệu năng"))
             }
             "list_processes" => self.list_processes(args),
             "process_report" => self.process_report(arg_pid(args)?),
@@ -235,7 +238,7 @@ impl<'a> Toolbox<'a> {
             "leftovers" => Ok(crate::core::leftovers::ai_report(&crate::core::leftovers::scan(&self.stop))),
             "environment_variables" => Ok(crate::core::env_vars::ai_report(arg_str(args, "name"))),
             "app_info" => {
-                let base = self.app.map(|a| a.app_info()).unwrap_or_else(|| format!("Vietnamese's Ultimate W App {} (MCP, app chưa mở) · Admin: {}", env!("CARGO_PKG_VERSION"), yes(crate::is_elevated())));
+                let base = self.app.map(|a| a.app_info()).unwrap_or_else(|| format!("Vietnamese's Ultimate W App {} (MCP, {}) · Admin: {}", env!("CARGO_PKG_VERSION"), if self.app_busy { "app đang mở nhưng hết chỗ cho agent" } else { "app chưa mở" }, yes(crate::is_elevated())));
                 // một chỗ cho trợ lý trong app, MCP qua pipe và MCP chạy riêng (AppData::app_info còn trả lời `ping`, phải rẻ)
                 let other = crate::core::elevate::other_user()
                     .map(|o| format!(" · app chạy bằng tài khoản {}, người đang đăng nhập Windows là {}: mục khởi động, biến người dùng, ứng dụng và thư mục người dùng mà app đọc được là của {}", o.running, o.signed_in, o.running))
@@ -592,14 +595,23 @@ impl<'a> Toolbox<'a> {
         Ok(ports::ai_summary(&uses, udp))
     }
 
-    fn disk_usage(&mut self, path: Option<&str>) -> Result<String, String> {
-        match self.app.and_then(|a| a.disk_summary(path)) {
-            Some(s) => Ok(s),
-            None => Ok(match path {
-                Some(p) => format!("Trang Ổ cứng chưa có lần quét nào. Dùng scan_folder để đo {p} ngay, folder_files để xem tệp lớn nằm trực tiếp trong đó."),
-                None => "Trang Ổ cứng chưa có lần quét nào. Dùng drives để xem chỗ trống từng ổ và scan_folder để đo một thư mục.".into(),
-            }),
+    /// Dữ liệu chỉ app có mà không lấy được: nói đúng lý do.
+    fn only_in_app(&self, what: &str) -> String {
+        if self.app_busy {
+            format!("{what} nằm trong ứng dụng. Ứng dụng đang mở nhưng đã đủ số agent kết nối: thử lại sau, hoặc bảo người dùng đóng bớt phiên agent.")
+        } else {
+            format!("{what} chỉ có khi ứng dụng đang mở.")
         }
+    }
+
+    fn disk_usage(&mut self, path: Option<&str>) -> Result<String, String> {
+        let Some(app) = self.app else {
+            return Ok(format!("{} Dùng scan_folder để đo một thư mục ngay.", self.only_in_app("Kết quả quét của trang Ổ cứng")));
+        };
+        Ok(app.disk_summary(path).unwrap_or_else(|| match path {
+            Some(p) => format!("Trang Ổ cứng chưa có lần quét nào. Dùng scan_folder để đo {p} ngay, folder_files để xem tệp lớn nằm trực tiếp trong đó."),
+            None => "Trang Ổ cứng chưa có lần quét nào. Dùng drives để xem chỗ trống từng ổ và scan_folder để đo một thư mục.".into(),
+        }))
     }
 
     fn cleanup_report(&mut self) -> Result<String, String> {
@@ -682,8 +694,9 @@ impl Group {
     }
 }
 
+/// `annotations`: MCP coi tool không ghi gì là có thể đổi / xoá dữ liệu và nói chuyện với bên ngoài.
 fn tool(name: &str, description: &str, schema: Value) -> Value {
-    json!({ "name": name, "description": description, "inputSchema": schema })
+    json!({ "name": name, "description": description, "inputSchema": schema, "annotations": { "readOnlyHint": true, "openWorldHint": false } })
 }
 
 /// Thay cho dòng lệnh khi người dùng tắt "Gửi dòng lệnh".
