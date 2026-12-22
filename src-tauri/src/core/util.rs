@@ -11,6 +11,7 @@ use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{IsValidSid, PSID};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -44,8 +45,32 @@ pub fn expand_env(s: &str) -> String {
     }
 }
 
+/// Thư mục Windows thật theo API (GetSystemWindowsDirectoryW); None khi API lỗi.
+pub fn system_windows_dir() -> Option<String> {
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Thư mục Windows (nhớ sẵn). Đọc từ API, KHÔNG từ biến `windir`: tài khoản thường sửa được biến đó (HKCU\Environment)
+/// mà app chạy quyền Admin dùng thư mục này để mở explorer.exe.
 pub fn windir() -> String {
-    std::env::var("windir").unwrap_or_else(|_| r"C:\Windows".into())
+    static DIR: LazyLock<String> = LazyLock::new(|| system_windows_dir().unwrap_or_else(|| r"C:\Windows".into()));
+    DIR.clone()
+}
+
+/// System32 thật (GetSystemDirectoryW, nhớ sẵn): mở mmc.exe / *.msc bằng đường dẫn tuyệt đối.
+pub fn system_dir() -> PathBuf {
+    static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+        let mut buf = [0u16; 260];
+        let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+        if n > 0 && n < buf.len() {
+            PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+        } else {
+            Path::new(&windir()).join("System32")
+        }
+    });
+    DIR.clone()
 }
 
 /// Mọi giá trị của một khoá registry. Thay cho winreg::enum_values: hàm đó dùng bộ đệm tên cố định 2.048 ký tự rồi

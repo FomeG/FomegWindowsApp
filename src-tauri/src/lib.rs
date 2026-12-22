@@ -41,6 +41,11 @@ pub(crate) fn is_elevated() -> bool {
 pub(crate) static MCP_EXE: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
 
 pub fn run(mcp_exe: &'static [u8]) {
+    // Bản release chạy quyền Admin: bỏ các biến môi trường của tài khoản có thể khiến app nạp mã lạ, ghim windir / SystemRoot. Phải là
+    // việc đầu tiên, khi chưa có luồng nào.
+    if !cfg!(debug_assertions) {
+        crate::core::harden::harden_env();
+    }
     crate::core::crash::install(|| false);
     let _ = MCP_EXE.set(mcp_exe);
     // dữ liệu của tên cũ (QuanLyKhoiDong) -> tên mới; phải trước khi tạo webview
@@ -55,7 +60,7 @@ pub fn run(mcp_exe: &'static [u8]) {
         .setup(move |app| {
             // cửa sổ (tauri.conf.json) đã tạo xong trước khi vào đây: chương trình app mở không thừa hưởng thiết lập WebView2 của app
             if !cfg!(debug_assertions) {
-                crate::core::autostart::clear_webview_env();
+                crate::core::harden::clear_webview_env();
             }
             monitor::spawn(app.handle().clone(), st.clone());
             // Agent bên ngoài (fomeg-windows-app-mcp) hỏi dữ liệu sống của app qua named pipe – chỉ đọc. Kèm giải MCP nhúng ra đĩa.

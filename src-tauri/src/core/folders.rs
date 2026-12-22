@@ -12,7 +12,7 @@ use super::util::{from_wide_buf, wide};
 use super::Item;
 use crate::tr;
 
-fn known_folder(id: &GUID) -> Option<String> {
+pub fn known_folder(id: &GUID) -> Option<String> {
     unsafe {
         let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let s = p.to_string().ok();
