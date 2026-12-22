@@ -66,6 +66,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Freeing a port reports the real state of the port.** A free port is a success even when the program had just exited by itself; if the program starts again and holds the port, the app says so.
 - **AI assistant suggestions to end an app cover all of its processes.** An app with more than 40 processes used to be ended only in part.
 - **Restart keeps the working folder and environment variables.** A program started with a relative path, such as `node server.js`, used to exit right after the restart while the app reported success. The app now says so with the exit code when a program exits right away, and waits up to 30 seconds when the old copy closes slowly.
+- **The window no longer stays blank when WebView2 fails.** If the part that draws the app exits (out of memory, ended from outside), the page reloads by itself; if WebView2 exits as a whole, the app reopens after its running work is done.
 
 ### Security
 

@@ -9,6 +9,7 @@ mod monitor;
 mod state;
 mod tray;
 mod update;
+mod webview_guard;
 mod window_place;
 
 use std::sync::atomic::Ordering;
@@ -106,6 +107,7 @@ pub fn run(mcp_exe: &'static [u8]) {
                 tray::setup(app.handle());
             }
             tray::listen(app.handle().clone());
+            webview_guard::watch(app.handle());
             // Agent bên ngoài (fomeg-windows-app-mcp) hỏi dữ liệu sống của app qua named pipe – chỉ đọc. Kèm giải MCP nhúng ra đĩa.
             crate::core::agent_pipe::spawn(crate::core::agent_pipe::pipe_name(), Arc::new(commands::AppView(st.clone())));
             if !mcp_exe.is_empty() {

@@ -66,6 +66,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Giải phóng cổng báo theo đúng tình trạng của cổng.** Cổng đã trống là thành công, kể cả khi chương trình vừa tự thoát; chương trình mở lại ngay và giữ cổng tiếp thì app nói rõ.
 - **Đề xuất kết thúc ứng dụng của trợ lý AI xử lý đủ mọi tiến trình.** Trước đây ứng dụng có hơn 40 tiến trình chỉ được kết thúc một phần.
 - **Khởi động lại giữ đúng thư mục làm việc và biến môi trường.** Chương trình mở bằng đường dẫn tương đối như `node server.js` trước đây thoát ngay sau khi mở lại mà app vẫn báo thành công. Giờ app báo rõ khi chương trình thoát ngay kèm mã lỗi, và chờ tới 30 giây nếu bản cũ đóng chậm.
+- **Cửa sổ không còn trắng khi WebView2 gặp sự cố.** Phần hiển thị của app thoát giữa chừng (thiếu bộ nhớ, bị kết thúc từ ngoài) thì trang tự tải lại; cả WebView2 thoát thì app tự mở lại sau khi làm xong việc đang chạy.
 
 ### Bảo mật
 

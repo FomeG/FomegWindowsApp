@@ -232,6 +232,11 @@ pub fn on_moved() {
     }
 }
 
+/// Cửa sổ đang nằm ở khay, hoặc chưa hiện lần nào.
+pub fn in_tray() -> bool {
+    HIDDEN.load(Ordering::Relaxed)
+}
+
 /// Mở cùng Windows: cửa sổ nằm ở khay từ đầu.
 pub fn stay_hidden(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(WINDOW) {
@@ -242,6 +247,9 @@ pub fn stay_hidden(app: &AppHandle) {
 
 /// Hiện cửa sổ chính và đưa lên trước (từ icon khay, menu, hoặc khi app được mở lần nữa). Gọi trên luồng cửa sổ.
 pub fn show(app: &AppHandle) {
+    if crate::webview_guard::reopen_if_dead(app) {
+        return;
+    }
     let first = !SHOWN.swap(true, Ordering::Relaxed);
     if let Some(w) = app.get_webview_window(WINDOW) {
         // webview trước, cửa sổ sau: không hiện ra một khung trống

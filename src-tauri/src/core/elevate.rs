@@ -71,6 +71,17 @@ pub fn relaunch(page: &str) -> Result<bool, String> {
     Err(tr!("app.err.relaunch_admin", e = util::win_err(&e)))
 }
 
+/// Mở lại app với đúng quyền đang có (webview đã hỏng, webview_guard.rs). Bên gọi thoát app khi được Ok.
+pub fn reopen() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    crate::tray::release();
+    let r = std::process::Command::new(exe).arg(format!("{AFTER_ARG}{}", std::process::id())).spawn();
+    if r.is_err() {
+        crate::tray::reacquire();
+    }
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Gọi đầu `run()`: bản này được mở lại thay cho bản cũ thì chờ bản cũ và trình duyệt WebView2 của nó thoát (tối đa 8 s).
 pub fn wait_for_previous() {
     let Some(pid) = arg(AFTER_ARG).and_then(|s| s.parse::<u32>().ok()).filter(|&p| p > 4 && p != std::process::id()) else { return };
