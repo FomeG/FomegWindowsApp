@@ -25,7 +25,8 @@ use windows::Win32::Security::{
     TokenIntegrityLevel, TokenIsAppContainer, TokenPrimary, TokenSessionId, TokenUIAccess,
     TokenUser, WinLocalSystemSid, WinMediumLabelSid, LUID_AND_ATTRIBUTES, PSID, SE_DEBUG_NAME,
     SE_PRIVILEGE_ENABLED, SID_AND_ATTRIBUTES, TOKEN_ACCESS_MASK, TOKEN_ADJUST_PRIVILEGES,
-    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES,
+    TOKEN_PRIVILEGES_ATTRIBUTES, TOKEN_QUERY,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
@@ -116,6 +117,11 @@ pub fn enable_debug_privilege() -> bool {
 
 /// Bật một quyền (SeDebug, SeBackup, SeRestore…) cho token ứng dụng nếu token có quyền đó.
 pub fn enable_privilege(name: PCWSTR) -> bool {
+    set_privilege(name, true)
+}
+
+/// Bật / tắt một quyền có trong token ứng dụng.
+pub fn set_privilege(name: PCWSTR, on: bool) -> bool {
     // Handle giả của tiến trình hiện tại không cần đóng.
     let Ok(token) = open_token(
         unsafe { GetCurrentProcess() },
@@ -132,7 +138,7 @@ pub fn enable_privilege(name: PCWSTR) -> bool {
         PrivilegeCount: 1,
         Privileges: [LUID_AND_ATTRIBUTES {
             Luid: luid,
-            Attributes: SE_PRIVILEGE_ENABLED,
+            Attributes: if on { SE_PRIVILEGE_ENABLED } else { TOKEN_PRIVILEGES_ATTRIBUTES(0) },
         }],
     };
     // Windows có thể báo thành công dù token không có quyền này; đọc mã lỗi ngay.

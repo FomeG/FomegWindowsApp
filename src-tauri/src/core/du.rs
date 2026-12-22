@@ -92,6 +92,15 @@ pub(crate) struct Entry<'a> {
     pub attrs: u32,
     /// lần sửa cuối, ms Unix
     pub mtime: i64,
+    /// lúc được tạo trên ổ này, ms Unix
+    pub ctime: i64,
+}
+
+impl Entry<'_> {
+    /// Lần sau cùng giữa lúc tạo và lúc sửa: tệp vừa giải nén mang ngày sửa cũ của gói nén.
+    pub fn touched(&self) -> i64 {
+        self.mtime.max(self.ctime)
+    }
 }
 
 /// Liệt kê một thư mục (đường dẫn kết thúc bằng NUL). Err(mã lỗi Win32) nếu không mở được.
@@ -143,6 +152,7 @@ pub(crate) unsafe fn list_handle(h: *mut c_void, buf: &mut [u64], mut f: impl Fn
                         alloc: rd_i64(48).max(0) as u64,
                         attrs: rd_u32(56),
                         mtime: ft_ms(rd_i64(24)),
+                        ctime: ft_ms(rd_i64(8)),
                     });
                 }
                 if next == 0 {

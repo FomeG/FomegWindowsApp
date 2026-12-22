@@ -23,7 +23,7 @@ use std::ffi::{c_void, OsString};
 use crate::tr;
 use std::os::windows::ffi::OsStringExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock, RwLock};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -272,22 +272,32 @@ const CACHE_NAMES: &[&str] = &[
     "scriptcache",
 ];
 
-/// Thư mục log của ứng dụng: chỉ nhận khi MỌI tệp ở cấp đầu đúng là tệp log (`is_log_file`), để không bao giờ dọn nhầm
-/// một thư mục dữ liệu tình cờ tên "log".
+/// Thư mục log của ứng dụng: chỉ nhận khi có tệp log và MỌI tệp ở ba cấp đầu là tệp log (`only_logs`), để không bao giờ
+/// dọn nhầm một thư mục dữ liệu tình cờ tên "log".
 const LOG_NAMES: &[&str] = &["logs", "log"];
+const LOG_DEPTH: usize = 3;
+/// Số mục xem trong một thư mục log (bước tìm chỉ có ~2,5 s cho cả máy); đủ chừng này mà chưa thấy tệp lạ thì nhận.
+const LOG_ENTRIES: usize = 200;
+/// Chương trình chat lưu LỊCH SỬ TRÒ CHUYỆN trong thư mục "logs" (có khi đuôi .log): không bao giờ coi là log.
+const CHAT_APPS: &[&str] = &[".purple", "hexchat", "mirc", "trillian", "miranda"];
 /// Báo cáo lỗi / bản ghi khi ứng dụng bị treo (Crashpad của Chromium / Electron, Crash Reports của Firefox…).
 const CRASH_NAMES: &[&str] = &["crashpad", "crash reports", "crashreports", "crashes", "crashdumps", "crash dumps"];
 
 /// Tệp log: tên có ".log" (vd. main.log.1) hoặc đuôi nhật ký / bản nén nhật ký thường gặp.
 fn is_log_file(name: &str) -> bool {
     let n = name.to_lowercase();
-    n.contains(".log") || [".txt", ".etl", ".gz", ".zip", ".old", ".bak", ".jsonl", ".dmp", ".trace"].iter().any(|e| n.ends_with(e))
+    n.contains(".log") || [".txt", ".etl", ".gz", ".zip", ".old", ".bak", ".jsonl", ".ndjson", ".dmp", ".trace"].iter().any(|e| n.ends_with(e))
 }
 
 /// Không đi vào: thư viện dự án, kho git, dữ liệu ứng dụng Store (LocalCache có thể chứa dữ liệu thật, vd. Python Store).
 /// Extension / môi trường Python: thư mục tên "cache" trong đó có thể là một phần của extension / thư viện.
 /// Thư mục của chính app này: WebView đang dùng.
 const SKIP_NAMES: &[&str] = &["node_modules", ".git", "localcache", "windowsapps", "extensions", "site-packages", ".venv", "venv", "envs", "filestore", "com.fomeg.windows-app", "com.quanlykhoidong.app"];
+
+/// Plugin của Claude Code / Codex: `plugins\cache` chính là nơi plugin ĐÃ CÀI nằm, không phải bản tải tạm.
+const PLUGIN_HOMES: &[&str] = &[".claude", ".codex"];
+/// Poetry để môi trường Python của dự án trong `pypoetry\Cache\virtualenvs`: chỉ các thư mục con này là cache.
+const POETRY_CACHES: &[&str] = &["cache", "artifacts"];
 
 /// Thư mục hãng: tên nhóm lấy thêm thư mục ứng dụng phía sau (Microsoft OneDrive, NVIDIA Corporation GeForceNOW…).
 const VENDORS: &[&str] = &["google", "microsoft", "mozilla", "nvidia", "nvidia corporation", "adobe", "riot games", "amd", "intel", "logitech", "unity technologies"];
@@ -541,7 +551,7 @@ impl Cleaner {
         // Tạm dừng lượt đo nền. Các mục khác tiếp tục đo từ chỗ cũ sau khi dọn.
         let measure = self.measure.lock().ok().and_then(|g| g.clone());
         let _paused = measure.as_ref().and_then(|m| m.io.write().ok());
-        enable_privileges();
+        let _privileges = Privileges::on();
         let recent_after = now_ms() - RECENT_MS;
         // thư mục gốc được chọn của từng mục (mục chọn một phần: chỉ các chỉ số hợp lệ)
         let chosen: Vec<Vec<usize>> = targets
@@ -965,16 +975,40 @@ fn row(id: String, group: &'static str, name: String, note: String, paths: Vec<S
     ItemOut { id, group, name, note, paths, bytes: 0, files: 0, recent_bytes: 0, recent_files: 0, newest: 0, safety, default_on: on, pending: false, error, kinds: Vec::new(), icon: String::new(), parts: Vec::new() }
 }
 
-/// Thư mục chỉ chứa tệp log ở cấp đầu (thư mục con cho phép: log chia theo ngày). Không đọc được -> không nhận.
+/// Thư mục có tệp log và chỉ có tệp log ở `LOG_DEPTH` cấp đầu (thư mục con cho phép: log chia theo ngày). Không đọc được
+/// -> không nhận.
 fn only_logs(path: &str, buf: &mut [u64]) -> bool {
-    let mut ok = true;
-    du::list_dir(&nul(path), buf, |e| {
-        if e.attrs & ATTR_DIRECTORY == 0 && !is_log_file(&String::from_utf16_lossy(e.name)) {
-            ok = false;
+    let (mut left, mut logs, mut other) = (LOG_ENTRIES, 0, false);
+    let mut stack = vec![(path.to_owned(), 1)];
+    while let Some((dir, depth)) = stack.pop() {
+        let read = du::list_dir(&nul(&dir), buf, |e| {
+            if other || left == 0 {
+                return;
+            }
+            left -= 1;
+            let name = String::from_utf16_lossy(e.name);
+            if e.attrs & ATTR_DIRECTORY == 0 {
+                if is_log_file(&name) { logs += 1 } else { other = true }
+            } else if depth < LOG_DEPTH && e.attrs & ATTR_REPARSE == 0 {
+                stack.push((format!("{dir}\\{name}"), depth + 1));
+            }
+        });
+        if other || read.is_err() {
+            return false;
         }
+        if left == 0 {
+            break;
+        }
+    }
+    logs > 0
+}
+
+/// Thuộc một chương trình chat (`CHAT_APPS`; Miranda có nhiều bản: "Miranda NG", "MirandaIM"…).
+fn is_chat_app(parents: &[String]) -> bool {
+    parents.iter().any(|p| {
+        let p = p.to_lowercase();
+        CHAT_APPS.iter().any(|c| p.starts_with(c))
     })
-    .is_ok()
-        && ok
 }
 
 /// Thư mục `lower` (cha: `parents`) là loại dọn được nào: cache | crash | log (log còn phải qua `only_logs`).
@@ -983,7 +1017,7 @@ fn kind_of(parents: &[String], lower: &str) -> Option<&'static str> {
         Some("cache")
     } else if CRASH_NAMES.contains(&lower) {
         Some("crash")
-    } else if LOG_NAMES.contains(&lower) && !parents.is_empty() {
+    } else if LOG_NAMES.contains(&lower) && !parents.is_empty() && !is_chat_app(parents) {
         Some("log")
     } else {
         None
@@ -1016,6 +1050,20 @@ fn find_caches(path: &str, comps: Vec<String>, skip: &HashSet<String>, until: In
             let lower = name.to_lowercase();
             let child = format!("{dir}\\{name}");
             if SKIP_NAMES.contains(&lower.as_str()) || skip.contains(&child.to_lowercase()) {
+                return;
+            }
+            let parent = comps.last().map(|p| p.to_lowercase()).unwrap_or_default();
+            if lower == "plugins" && PLUGIN_HOMES.contains(&parent.as_str()) {
+                return;
+            }
+            if lower == "cache" && parent == "pypoetry" {
+                for n in POETRY_CACHES {
+                    let p = format!("{child}\\{n}");
+                    if std::path::Path::new(&p).is_dir() {
+                        let c = comps.iter().cloned().chain([name.clone(), (*n).to_owned()]).collect();
+                        hits.push((c, p, "cache"));
+                    }
+                }
                 return;
             }
             let kind = kind_of(&comps, &lower).filter(|&k| k != "log" || only_logs(&child, lbuf));
@@ -1148,7 +1196,7 @@ impl Measure {
                     sz.bytes += e.size;
                     sz.files += 1;
                     sz.newest = sz.newest.max(e.mtime);
-                    if e.mtime >= recent_after {
+                    if e.touched() >= recent_after {
                         sz.recent_bytes += e.size;
                         sz.recent_files += 1;
                     }
@@ -1413,13 +1461,35 @@ impl Drop for Handle {
     }
 }
 
-fn enable_privileges() {
-    static DONE: OnceLock<()> = OnceLock::new();
-    DONE.get_or_init(|| {
-        // Chỉ có khi chạy Admin. Không có thì xoá theo quyền thường (tệp không có quyền sẽ được bỏ qua).
-        super::proc_actions::enable_privilege(SE_BACKUP_NAME);
-        super::proc_actions::enable_privilege(SE_RESTORE_NAME);
-    });
+/// SeBackup + SeRestore (bỏ qua ACL) chỉ bật TRONG LÚC dọn: chúng áp cho cả tiến trình, để bật mãi thì trang Ổ cứng, đo
+/// dung lượng… cũng bỏ qua phân quyền. Đếm số lần đang dọn, lần cuối xong thì tắt.
+/// Chỉ có khi chạy Admin. Không có thì xoá theo quyền thường (tệp không có quyền sẽ được bỏ qua).
+struct Privileges;
+static PRIVILEGES: Mutex<usize> = Mutex::new(0);
+
+impl Privileges {
+    fn on() -> Self {
+        let mut n = PRIVILEGES.lock().unwrap_or_else(|e| e.into_inner());
+        if *n == 0 {
+            Self::set(true);
+        }
+        *n += 1;
+        Privileges
+    }
+    fn set(on: bool) {
+        super::proc_actions::set_privilege(SE_BACKUP_NAME, on);
+        super::proc_actions::set_privilege(SE_RESTORE_NAME, on);
+    }
+}
+
+impl Drop for Privileges {
+    fn drop(&mut self) {
+        let mut n = PRIVILEGES.lock().unwrap_or_else(|e| e.into_inner());
+        *n -= 1;
+        if *n == 0 {
+            Self::set(false);
+        }
+    }
 }
 
 fn open_dir_path(path: &str) -> Option<Handle> {
@@ -1537,7 +1607,7 @@ enum Work {
     /// liệt kê + xoá tệp trong thư mục đã mở
     List(Arc<DirNode>),
     /// mở thư mục con `name` (tương đối với cha) rồi liệt kê
-    Open { parent: Arc<DirNode>, name: Vec<u16>, mtime: i64 },
+    Open { parent: Arc<DirNode>, name: Vec<u16>, touched: i64 },
 }
 
 /// Xoá song song theo THƯ MỤC: mọi luồng lấy việc từ một hàng chung, nên một %TEMP% lớn cũng chia đều.
@@ -1617,13 +1687,13 @@ impl Deleter<'_> {
             };
             match w {
                 Work::List(node) => self.list(node, &mut buf, &mut entries),
-                Work::Open { parent, name, mtime } => {
+                Work::Open { parent, name, touched } => {
                     let child = open_child(parent.h.0, &name, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE, SHARE_ALL, OPT_DIRECTORY_FILE)
                         .filter(|h| attrs_of(h.0).is_some_and(|a| a & ATTR_REPARSE == 0));
                     match child {
                         Some(h) => {
                             let item = parent.item;
-                            let node = Arc::new(DirNode { h, parent: Some(parent), pending: AtomicUsize::new(1), remove: !self.keep_recent || mtime < self.recent_after, item });
+                            let node = Arc::new(DirNode { h, parent: Some(parent), pending: AtomicUsize::new(1), remove: !self.keep_recent || touched < self.recent_after, item });
                             self.list(node, &mut buf, &mut entries);
                         }
                         None => {
@@ -1648,18 +1718,18 @@ impl Deleter<'_> {
 
     fn list(&self, node: Arc<DirNode>, buf: &mut [u64], entries: &mut Vec<(Vec<u16>, u32, u64, i64)>) {
         entries.clear();
-        let listed = unsafe { du::list_handle(node.h.0, buf, |e| entries.push((e.name.to_vec(), e.attrs, e.size, e.mtime))) };
+        let listed = unsafe { du::list_handle(node.h.0, buf, |e| entries.push((e.name.to_vec(), e.attrs, e.size, e.touched()))) };
         let mut c = Counts::default();
         if listed.is_err() && entries.is_empty() {
             c.skipped += 1;
         }
         let mut subs = Vec::new();
-        for (name, attrs, size, mtime) in entries.drain(..) {
+        for (name, attrs, size, touched) in entries.drain(..) {
             if attrs & ATTR_REPARSE != 0 {
                 c.skipped += 1; // liên kết: không đụng tới (cả liên kết lẫn nơi nó trỏ tới)
             } else if attrs & ATTR_DIRECTORY != 0 {
-                subs.push(Work::Open { parent: node.clone(), name, mtime });
-            } else if self.keep_recent && mtime >= self.recent_after {
+                subs.push(Work::Open { parent: node.clone(), name, touched });
+            } else if self.keep_recent && touched >= self.recent_after {
                 c.kept_recent += 1;
             } else {
                 // share = 0: tệp đang được mở ở đâu đó -> mở thất bại -> bỏ qua, không hỏi.
@@ -1672,7 +1742,7 @@ impl Deleter<'_> {
                     _ => {
                         c.skipped += 1;
                         c.skipped_bytes += size;
-                        if mtime >= self.recent_after {
+                        if touched >= self.recent_after {
                             c.skipped_recent_bytes += size;
                         }
                     }
@@ -1808,7 +1878,7 @@ mod tests {
     }
 
     fn clean_one(path: &str, keep_recent: bool) -> Counts {
-        enable_privileges();
+        let _privileges = Privileges::on();
         let tally = Tally { files: AtomicU64::new(0), bytes: AtomicU64::new(0), item: AtomicUsize::new(0) };
         let (c, e) = Deleter::run(1, &[(0, path.to_owned())], now_ms() - RECENT_MS, keep_recent, &tally);
         assert_eq!(tally.files.load(Ordering::Relaxed), c[0].removed + c[0].skipped + c[0].kept_recent, "bộ đếm tiến độ khớp số liệu");
@@ -1884,13 +1954,25 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Đổi ngày tạo + ngày sửa (None = giữ) của một tệp về `days` ngày trước.
+    fn age(p: &std::path::Path, days: u64, created: bool) {
+        use std::os::windows::fs::FileTimesExt;
+        let t = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+        let times = fs::FileTimes::new().set_modified(t);
+        fs::OpenOptions::new().write(true).open(p).unwrap().set_times(if created { times.set_created(t) } else { times }).unwrap();
+    }
+
     #[test]
     fn keep_recent_keeps_new_files() {
         let root = tmp("recent");
-        fs::write(root.join("new.tmp"), b"abc").unwrap();
+        for f in ["new.tmp", "unpacked.dll", "old.tmp"] {
+            fs::write(root.join(f), b"abc").unwrap();
+        }
+        age(&root.join("unpacked.dll"), 400, false); // vừa giải nén: ngày sửa của gói nén, ngày tạo là bây giờ
+        age(&root.join("old.tmp"), 2, true);
         let c = clean_one(root.to_str().unwrap(), true);
-        assert!(root.join("new.tmp").exists());
-        assert_eq!((c.removed, c.kept_recent), (0, 1));
+        assert!(root.join("new.tmp").exists() && root.join("unpacked.dll").exists() && !root.join("old.tmp").exists());
+        assert_eq!((c.removed, c.kept_recent), (1, 2));
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1904,9 +1986,7 @@ mod tests {
         fs::write(other.join("other.tmp"), b"other").unwrap();
         let old = selected.join("old.tmp");
         fs::write(&old, b"ab").unwrap();
-        let old_file = fs::OpenOptions::new().write(true).open(&old).unwrap();
-        old_file.set_modified(SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60)).unwrap();
-        drop(old_file);
+        age(&old, 2, true);
         fs::write(selected.join("recent.tmp"), b"abc").unwrap();
         fs::write(selected.join("delete.tmp"), b"12345").unwrap();
         let old_locked = fs::File::open(&old).unwrap();
@@ -1979,6 +2059,8 @@ mod tests {
         assert_eq!(kind_of(&v(&["BraveSoftware", "Brave-Browser", "User Data"]), "crashpad"), Some("crash"));
         assert_eq!(kind_of(&v(&["discord", "Service Worker"]), "cachestorage"), Some("cache"));
         assert_eq!(kind_of(&v(&["x"]), "settings"), None);
+        assert_eq!(kind_of(&v(&[".purple"]), "logs"), None, "lịch sử chat");
+        assert_eq!(kind_of(&v(&["Miranda NG", "Profiles"]), "logs"), None);
         assert!(is_log_file("main.log") && is_log_file("renderer.log.1") && is_log_file("trace.etl") && is_log_file("old.txt"));
         assert!(!is_log_file("data.db") && !is_log_file("config.json") && !is_log_file("Local State"));
     }
@@ -2033,7 +2115,22 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Thư mục tên "logs" chỉ được nhận khi mọi tệp ở cấp đầu là tệp log.
+    /// `plugins\cache` của Claude Code / Codex là plugin đã cài; Poetry để môi trường Python trong thư mục Cache.
+    #[test]
+    fn installed_plugins_and_virtualenvs_are_not_caches() {
+        let root = tmp("notcache");
+        for d in [r".claude\plugins\cache\x\1.0\cache", r".claude\cache", r".codex\plugins\cache", r"tool\plugins\cache", r"pypoetry\Cache\virtualenvs\app\cache", r"pypoetry\Cache\artifacts", r"pypoetry\Cache\cache"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let (mut b1, mut b2) = (vec![0u64; du::BUF_U64], vec![0u64; 1024]);
+        let base = root.to_string_lossy().into_owned();
+        let mut hits: Vec<String> = find_caches(&base, vec!["x".into()], &HashSet::new(), Instant::now() + Duration::from_secs(5), &mut b1, &mut b2).into_iter().map(|h| h.1[base.len() + 1..].to_owned()).collect();
+        hits.sort();
+        assert_eq!(hits, [r".claude\cache", r"pypoetry\Cache\artifacts", r"pypoetry\Cache\cache", r"tool\plugins\cache"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Thư mục tên "logs" chỉ được nhận khi có tệp log và mọi tệp ở ba cấp đầu là tệp log.
     #[test]
     fn log_folders_need_only_log_files() {
         let root = std::env::temp_dir().join(format!("fomeg_logs_{}", std::process::id()));
@@ -2047,6 +2144,17 @@ mod tests {
         let mut buf = vec![0u64; 1024];
         assert!(only_logs(&good.to_string_lossy(), &mut buf));
         assert!(!only_logs(&bad.to_string_lossy(), &mut buf), "có tệp dữ liệu -> không dọn");
+        // cấp đầu chỉ có thư mục con: xem tiếp bên trong
+        let deep = |name: &str, file: &str| {
+            let d = root.join(name);
+            fs::create_dir_all(d.join("a").join("b")).unwrap();
+            fs::write(d.join("a").join("b").join(file), b"x").unwrap();
+            only_logs(&d.to_string_lossy(), &mut vec![0u64; 1024])
+        };
+        assert!(deep("dated", "run.ndjson"));
+        assert!(!deep("chats", "friend.html"));
+        fs::create_dir_all(root.join("empty").join("sub")).unwrap();
+        assert!(!only_logs(&root.join("empty").to_string_lossy(), &mut buf), "không có tệp log nào");
         let (mut b1, mut b2) = (vec![0u64; du::BUF_U64], vec![0u64; 1024]);
         let hits = find_caches(&root.to_string_lossy(), vec!["fomeg_logs".into()], &HashSet::new(), Instant::now() + Duration::from_secs(5), &mut b1, &mut b2);
         assert_eq!(hits.len(), 1, "chỉ App\\logs: {hits:?}");
