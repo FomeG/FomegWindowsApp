@@ -36,14 +36,12 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Tổng quan không còn biểu đồ "RAM theo thời gian".** Biểu đồ này vẫn có ở trang Hiệu năng.
 - **Mở app nhẹ hơn.** Lúc mở chỉ nạp trang Tổng quan; các trang khác, panel trợ lý AI và popup đề xuất nạp khi dùng lần đầu. Mã giao diện phải nạp lúc khởi động giảm từ 583 KB còn khoảng 263 KB.
 - **Quét cả ổ có thanh tiến độ.** Khi quét gốc một ổ NTFS, dòng trạng thái của trang Ổ cứng hiện phần trăm đã đọc thay vì chỉ có vòng xoay.
-- **Báo bản mới bằng popup.** Khi có bản mới, app hiện popup gồm phiên bản, những thay đổi của bản đó và các nút Cập nhật ngay / Để sau / Bỏ qua bản này; tiến trình tải hiện ngay trong popup.
+- **Báo bản mới bằng popup.** Khi có bản mới, app hiện popup gồm phiên bản, những thay đổi của bản đó và các nút Cập nhật ngay / Để sau / Bỏ qua bản này; tiến trình tải hiện ngay trong popup, kèm nút "Huỷ tải". Popup đợi bạn ngừng gõ mới hiện.
 - **Chọn nguồn mặc định của trang Khởi động dễ hơn.** Ở Cài đặt → Các trang, tích trực tiếp các nguồn muốn thấy khi mở trang (có hai nút chọn nhanh "Như Task Manager" và "Mọi nguồn") thay cho công tắc cũ; nút "Về mặc định" ở trang Khởi động đưa về đúng lựa chọn này.
 - **Lịch sử hiệu năng tốn ít RAM hơn.** 15 phút gần nhất vẫn giữ từng mẫu; phần cũ hơn gộp thành một điểm mỗi 5 giây, giữ giá trị cao nhất nên các đỉnh ngắn vẫn hiện trên biểu đồ.
-- **Hỏi lại trước những việc dễ bấm nhầm.** "Khởi động lại" ở trang Tiến trình luôn hỏi trước và chỉ dùng được khi nhóm có một bản đang chạy; đổi kiểu, chạy hoặc dừng từ 2 dịch vụ, tắt từ 2 mục khởi động và xoá khoá API đã lưu cũng hỏi trước, kèm tên từng mục. Tắt / mở từng mục khởi động vẫn đổi ngay như cũ.
 - **Bộ cài có tiếng Việt và chỉ cài vào Program Files.** Bản cũ nằm ở nơi khác thì chạy bộ cài mới là app được chuyển vào Program Files, giữ nguyên dữ liệu và cài đặt; Cài đặt → Thông tin có nhắc khi app đang nằm ngoài Program Files.
 - **Thu nhỏ hoặc ở khay thì app gần như ngừng hẳn.** Giao diện ngừng mọi việc chạy định kỳ và trả bớt RAM cho Windows, chỉ còn lấy mẫu cho lịch sử hiệu năng theo nhịp bạn chọn trong Cài đặt.
 - **App nhớ cỡ và vị trí cửa sổ.** Mở lại app là cửa sổ ở đúng chỗ cũ, kể cả khi đang phóng to; màn hình phụ đã rút thì cửa sổ được đưa về màn hình còn lại. Cửa sổ thu nhỏ được tới 960 × 520.
-- **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
 - **"Không hỏi lại" khi kết thúc tiến trình có giới hạn.** Lựa chọn này chỉ bỏ câu hỏi cho một hàng thường; kết thúc nhiều hàng, cả cây hoặc tiến trình của Windows thì trang Tiến trình luôn hỏi, và với `svchost` câu hỏi nêu tên các dịch vụ đang chạy bên trong.
 - **Kết thúc tác vụ cho chương trình kịp hỏi lưu tệp.** Chương trình có cửa sổ được yêu cầu đóng trước; sau 5 giây chưa đóng thì app hỏi có kết thúc ngay không. Áp dụng cho Kết thúc tác vụ, Khởi động lại và đề xuất của trợ lý AI; muốn kết thúc ngay thì bấm Shift + Delete hoặc chọn "Kết thúc ngay" trong menu chuột phải.
 - **Trợ lý AI và MCP trả lời nhanh và đúng lúc hơn.** Khi app đang đo, các công cụ xem tiến trình, CPU, RAM, GPU dùng luôn số vừa đo thay vì đo riêng và chờ thêm nửa giây. Số liệu cũ (app đang ẩn hoặc tạm dừng) được ghi rõ là từ bao lâu trước.
@@ -66,12 +64,8 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Biểu đồ Hiệu năng có cả lúc cửa sổ ẩn.** Mở lại cửa sổ sau khi ẩn xuống khay, thu nhỏ hoặc tạm dừng cập nhật, biểu đồ hiện số liệu app đã đo trong lúc đó thay vì một đường thẳng nối qua khoảng trống.
 - **Chọn Không / Huỷ khi Windows hỏi xoá vĩnh viễn được báo đúng.** Khi chuyển vào Thùng rác một thư mục quá lớn (hoặc trên ổ không có Thùng rác), Windows hỏi có xoá vĩnh viễn không; chọn Không / Huỷ thì thư mục được giữ nguyên, app báo "Chưa xoá: thao tác bị huỷ hoặc bỏ qua…" thay cho "bị khoá hoặc không đủ quyền" hay một mã lỗi, và không hỏi lại cho từng thư mục (trang Ổ cứng, popup xoá của trợ lý AI, gỡ cài đặt, tab Còn sót lại).
 - **Không còn tích nhầm được thư mục chung khi gỡ.** Nếu một ứng dụng khai thư mục cài đặt là thư mục chung (như AppData, Program Files trên bất kỳ ổ nào, thư mục Windows, Documents), hoặc là thư mục có ứng dụng khác cài bên trong (như thư viện game Steam), popup gỡ cài đặt hiện thư mục đó là "không dọn" và không cho tích; tab Còn sót lại cũng không liệt kê nó.
-- **Lưu biến môi trường không ghi đè thay đổi của chương trình khác.** Một bộ cài thêm mục vào Path trong lúc bạn đang sửa thì app giữ mục đó, áp phần bạn sửa lên danh sách mới rồi để bạn xem lại trước khi lưu. Hoàn tác một lần thay đổi cũ chỉ bỏ đúng lần đó, và bản đang sửa không mất khi bạn chuyển sang biến hay trang khác.
-- **Không đọc được dữ liệu thì app dừng lại và nói rõ.** Biến môi trường, trạng thái dịch vụ, Thùng rác, thư mục cần xoá hay tệp cài đặt của app không đọc được thì app báo lỗi, thay vì coi như trống rồi ghi đè hoặc báo đã xong.
-- **Hàng không còn trôi khi vừa tắt một mục.** Trang Khởi động và widget "Khởi động tốn RAM nhất" giữ nguyên chỗ của mục bạn vừa tắt, nên bấm thêm lần nữa không tắt nhầm chương trình bên dưới.
-- **Phím bấm nhầm không còn thay đổi máy.** Dùng phím mũi tên hay gõ chữ trên ô kiểu khởi động của dịch vụ chỉ mở danh sách; bấm Esc hoặc bấm ra ngoài thì giữ kiểu cũ. Popup bản mới đợi bạn ngừng gõ mới hiện, và các popup không đặt sẵn con trỏ ở nút xác nhận.
-- **Đề xuất dọn dẹp của trợ lý AI không tích sẵn mục cần cân nhắc.** Các mục như Thùng rác có lời nhắc kèm lý do để bạn tự quyết.
-- **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại; popup bản mới có thêm nút "Huỷ tải".
+- **Hàng ở Tổng quan không còn trôi khi vừa tắt một mục.** Widget "Khởi động tốn RAM nhất" giữ nguyên chỗ của mục bạn vừa tắt, như ở trang Khởi động, nên bấm thêm lần nữa không tắt nhầm chương trình bên dưới.
+- **Đóng danh sách kiểu khởi động mà không chọn thì giữ kiểu cũ.** Ở trang Dịch vụ, đi bằng phím mũi tên trong danh sách đang mở rồi bấm ra ngoài hay bấm Esc thì dịch vụ giữ nguyên kiểu đang có.
 - **Cập nhật không thành thì app vẫn mở.** Khi bạn chọn Không ở câu hỏi của Windows hoặc bộ cài không chạy được, app giữ nguyên cửa sổ và báo lý do thay vì biến mất. App còn mở ở một tài khoản Windows khác thì app nói rõ trước khi tải.
 - **Ô xoá dữ liệu khi gỡ app xoá đúng dữ liệu của app.** Tích ô này trong bộ gỡ thì cấu hình AI, cuộc trò chuyện, lịch sử và log của app được xoá hết thay vì còn nằm lại; chương trình MCP luôn được xoá khi gỡ. Các mục khởi động đang tắt mà app cất giữ thì không bị xoá, bộ gỡ có báo.
 - **Trợ lý AI không đề xuất kết thúc nhầm chương trình.** Windows dùng lại số PID, nên popup đề xuất so cả tên lẫn lúc mở của tiến trình với lúc trợ lý viết: không còn đúng thì hàng đó không chọn được. Đề xuất viết trước lần Windows khởi động gần nhất thì không mục nào được tích sẵn.
@@ -176,10 +170,7 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 - **Cửa sổ có quyền quản trị hỏi bằng hộp thoại của Windows trước việc không lấy lại được.** Xoá vĩnh viễn, đổi biến hệ thống, gỡ gói Store của mọi tài khoản và bật lại mục khởi động của cả máy từ bản sao cũ chỉ chạy sau khi bạn đồng ý ở hộp thoại ghi rõ từng mục. Mục nào bị thay bằng mục khác trong lúc hỏi thì không bị xoá.
 - **Chỉ đổi mục khởi động và dịch vụ đúng như lần quét gần nhất.** Mục đã khác đi từ lúc quét thì app nhắc bấm Làm mới thay vì áp dụng theo thông tin cũ.
-- **App chạy quyền Admin không nhận các biến môi trường có thể bị lợi dụng.** Các biến `WEBVIEW2_*`, `COR_*`, `CORECLR_*`, `DOTNET_STARTUP_HOOKS` của tài khoản bị bỏ qua và `windir` / `SystemRoot` luôn là thư mục Windows thật, để chương trình khác không dùng các biến này khiến app chạy mã của nó với quyền Admin.
 - **Công cụ Windows và thư mục không còn mở qua liên kết tệp của tài khoản.** Dịch vụ (services.msc), Task Scheduler, thư mục Startup (trang Dịch vụ, Khởi động, Lối tắt ở Tổng quan) và "Mở thư mục cài đặt" ở trang Ứng dụng được mở thẳng từ thư mục Windows, nên chương trình đã sửa cách mở tệp `.msc` / thư mục của tài khoản không mượn được app để chạy với quyền Admin.
-- **Che mật khẩu và khoá kỹ hơn trước khi gửi cho trợ lý AI.** Biến môi trường và dòng lệnh được xét cả tên lẫn nội dung (địa chỉ có mật khẩu, chuỗi kết nối, các loại token thường gặp); nút "Hỏi AI" ở trang Tiến trình, Khởi động và Dịch vụ cũng che như vậy. Trợ lý chỉ thấy giá trị của những biến biết chắc là vô hại.
-- **Trợ lý AI và MCP không tự mở đường dẫn mạng.** Các công cụ đo thư mục chỉ nhận thư mục trên ổ của máy này.
 - **Bật lại mục khởi động và hoàn tác biến hệ thống an toàn hơn.** Mục RunOnce / Policy của cả máy khi tắt được cất ở nơi chỉ Admin sửa được, và bật lại không ghi đè mục khác trùng tên. Hoàn tác một biến hệ thống thì app cho xem sẽ thêm lại, bỏ hay thay gì rồi mới hỏi.
 - **Nhãn Microsoft không còn dựa vào lời tự khai.** Mục khởi động và dịch vụ chỉ được coi là của Microsoft khi tệp nằm trong thư mục Windows hoặc có chữ ký số hợp lệ của Microsoft; mục mượn chương trình của Windows (rundll32, cmd…) để chạy thứ khác thì luôn hiện, và cột Nhà phát hành ghi "Qua rundll32.exe" thay cho tên Microsoft. Dòng đếm của trang Khởi động ghi số mục của Microsoft đang ẩn.
 - **Chương trình đặt tên giống tiến trình Windows kết thúc được.** Tên như lsass.exe chỉ được bảo vệ khi chạy từ thư mục hệ thống; chạy từ nơi khác thì ngăn chi tiết của trang Tiến trình có cảnh báo.
@@ -192,7 +183,31 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Bộ cài bản mới được khoá từ lúc kiểm tra tới lúc chạy.** Chương trình khác không thay được tệp bộ cài sau khi app đã kiểm chữ ký.
 - **Báo rõ khi app chạy bằng tài khoản khác.** Nếu ở câu hỏi quyền của Windows bạn nhập mật khẩu của một tài khoản quản trị khác, đầu mỗi trang có dòng ghi dữ liệu đang hiện là của tài khoản nào. Khi đó Dọn dẹp và Còn sót lại không tích sẵn thư mục của tài khoản kia, và app Store cài riêng cho tài khoản đó không gỡ được từ đây.
 - **Không gỡ nhầm app Store của tài khoản khác.** Tab Còn sót lại chỉ cho gỡ gói mà không còn tài khoản nào dùng; gói đang cài cho người khác thì ghi rõ tên họ và không tích được. Ô "chọn tất cả" chỉ tích thư mục, gói phải tích từng cái.
+
+## [0.3.3] - 2026-12-23
+
+Bản sửa lỗi: giữ đúng dữ liệu của bạn khi lưu, hỏi lại trước những việc dễ bấm nhầm và che thông tin riêng kỹ hơn.
+
+### Thay đổi
+
+- **Hỏi lại trước những việc dễ bấm nhầm.** "Khởi động lại" ở trang Tiến trình luôn hỏi trước và chỉ dùng được khi nhóm có một bản đang chạy; đổi kiểu, chạy hoặc dừng từ 2 dịch vụ, tắt từ 2 mục khởi động và xoá khoá API đã lưu cũng hỏi trước, kèm tên từng mục. Tắt / mở từng mục khởi động vẫn đổi ngay như cũ.
+- **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
+
+### Sửa lỗi
+
+- **Lưu biến môi trường không ghi đè thay đổi của chương trình khác.** Một bộ cài thêm mục vào Path trong lúc bạn đang sửa thì app giữ mục đó, áp phần bạn sửa lên danh sách mới rồi để bạn xem lại trước khi lưu. Hoàn tác một lần thay đổi cũ chỉ bỏ đúng lần đó, và bản đang sửa không mất khi bạn chuyển sang biến hay trang khác.
+- **Không đọc được dữ liệu thì app dừng lại và nói rõ.** Biến môi trường, trạng thái dịch vụ, Thùng rác, thư mục cần xoá hay tệp cài đặt của app không đọc được thì app báo lỗi, thay vì coi như trống rồi ghi đè hoặc báo đã xong.
+- **Hàng không còn trôi khi vừa tắt một mục.** Trang Khởi động giữ nguyên chỗ của mục bạn vừa tắt, nên bấm thêm lần nữa không tắt nhầm chương trình bên dưới.
+- **Phím bấm nhầm không còn thay đổi máy.** Dùng phím mũi tên hay gõ chữ trên ô kiểu khởi động của dịch vụ chỉ mở danh sách. Popup đề xuất của trợ lý AI không đặt sẵn con trỏ ở nút xác nhận.
+- **Đề xuất dọn dẹp của trợ lý AI không tích sẵn mục cần cân nhắc.** Các mục như Thùng rác có lời nhắc kèm lý do để bạn tự quyết.
+- **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại.
+
+### Bảo mật
+
+- **Che mật khẩu và khoá kỹ hơn trước khi gửi cho trợ lý AI.** Biến môi trường và dòng lệnh được xét cả tên lẫn nội dung (địa chỉ có mật khẩu, chuỗi kết nối, các loại token thường gặp); nút "Hỏi AI" ở trang Tiến trình, Khởi động và Dịch vụ cũng che như vậy. Trợ lý chỉ thấy giá trị của những biến biết chắc là vô hại.
+- **Trợ lý AI và MCP không tự mở đường dẫn mạng.** Các công cụ đo thư mục chỉ nhận thư mục trên ổ của máy này.
 - **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
+- **App bỏ qua các biến môi trường có thể đổi cách nó chạy.** Các biến `WEBVIEW2_*`, `COR_*`, `CORECLR_*` và `DOTNET_STARTUP_HOOKS` của tài khoản không còn ảnh hưởng tới app.
 
 ## [0.3.2] - 2026-12-22
 
@@ -263,7 +278,8 @@ Bản đầu tiên có bộ cài và tự cập nhật, giao diện hai thứ ti
 
 - **Dọn dẹp bỏ sót thư mục Temp.** Không còn báo nhầm "đi qua liên kết" khi đường dẫn Temp có dạng tên ngắn (`RUNNER~1`).
 
-[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...HEAD
+[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FomeG/FomegWindowsApp/releases/tag/v0.3.0

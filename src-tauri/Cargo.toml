@@ -1,6 +1,6 @@
 [package]
 name = "fomeg-windows-app"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2021"
 description = "Vietnamese's Ultimate W App – Windows startup, services, processes, disk and apps manager (Tauri)"
 

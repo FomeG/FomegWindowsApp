@@ -36,14 +36,12 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Overview no longer has the "RAM over time" chart.** The chart is still on the Performance page.
 - **Lighter startup.** Only the Overview page is loaded at launch; the other pages, the AI assistant panel and the proposal popup load on first use. The UI code loaded at startup dropped from 583 KB to about 263 KB.
 - **Whole-drive scans show progress.** When scanning the root of an NTFS drive, the Disk page's status line shows the percentage read instead of only a spinner.
-- **New versions are announced in a popup.** When an update is found, a popup shows the versions, what changed and the buttons Update now / Later / Skip this version; the download progress is shown right in the popup.
+- **New versions are announced in a popup.** When an update is found, a popup shows the versions, what changed and the buttons Update now / Later / Skip this version; the download progress is shown right in the popup, with a "Cancel download" button. The popup waits until you stop typing.
 - **Easier default sources for the Startup page.** In Settings → Pages, tick the sources you want to see when the page opens (with the presets "Like Task Manager" and "All sources") instead of the old switch; the Startup page's "Reset to default" button returns to this choice.
 - **Performance history uses less RAM.** The last 15 minutes still keep every sample; older data is merged into one point per 5 seconds that keeps the highest value, so short spikes still show on the charts.
-- **The app asks before actions that are easy to trigger by mistake.** "Restart" on the Processes page always asks first and works only when the group has a single running instance; changing the mode of, starting or stopping 2 or more services, disabling 2 or more startup items and deleting a saved API key also ask first and list the names. Switching a single startup item still takes effect right away.
 - **The installer speaks Vietnamese and only installs into Program Files.** If an older copy is somewhere else, running the new installer moves the app into Program Files and keeps its data and settings; Settings → About reminds you while the app is outside Program Files.
 - **Minimized or in the tray, the app almost stops.** The interface stops all periodic work and gives memory back to Windows; only the samples for the performance history go on, at the rate chosen in Settings.
 - **The app remembers the window's size and position.** Open it again and the window is where you left it, maximized too; if a second monitor is gone, the window moves to one that is there. The window can now be as small as 960 × 520.
-- **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
 - **"Don't ask again" when ending a process has limits.** It now skips the question only for one ordinary row; ending several rows, a whole tree or a Windows process on the Processes page always asks, and for `svchost` the question names the services running inside.
 - **End task gives programs the chance to ask about saving.** A program with a window is asked to close first; if it is still open after 5 seconds, the app asks whether to end it now. This applies to End task, Restart and AI assistant suggestions; to end it right away, press Shift + Delete or choose "End now" in the right-click menu.
 - **The AI assistant and MCP answer faster and say how fresh the numbers are.** While the app is measuring, the tools for processes, CPU, RAM and GPU use the numbers it has just taken instead of measuring on their own and waiting another half second. Old numbers (the app hidden or paused) say how long ago they were taken.
@@ -66,12 +64,8 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Performance charts include the time the window was hidden.** After the window was hidden to the tray, minimized or paused, the charts show what the app measured meanwhile instead of a straight line across the gap.
 - **Answering No / Cancel when Windows asks to delete permanently is reported correctly.** When a folder sent to the Recycle Bin is too big for it (or the drive has no Recycle Bin), Windows asks whether to delete it permanently; No / Cancel keeps the folder, the app says "Not deleted: the operation was cancelled or skipped…" instead of "locked or access denied" or an error code, and you are not asked again for each folder (Disk page, the AI assistant's delete popup, uninstall, Leftovers tab).
 - **Shared folders can no longer be ticked by mistake when uninstalling.** If an app declares a shared folder (such as AppData, Program Files on any drive, the Windows folder or Documents) as its install folder, or a folder another app is installed in (such as a Steam game library), the uninstall popup shows it as "not cleaned" and it can't be ticked; the Leftovers tab doesn't list it either.
-- **Saving environment variables no longer overwrites changes made by other programs.** If an installer adds a Path entry while you are editing, the app keeps it, applies your edits to the new list and lets you check it before saving. Undoing an older change takes back only that change, and unsaved edits survive switching to another variable or page.
-- **When data can't be read, the app stops and says so.** If an environment variable, a service's state, the Recycle Bin, a folder to delete or one of the app's own settings files can't be read, the app shows an error instead of treating it as empty and overwriting it or reporting success.
-- **Rows no longer move right after you turn an item off.** The Startup page and the "Heaviest startup items" widget keep the item you just turned off in its place, so a second click can't turn off the program below it.
-- **Stray keystrokes no longer change your PC.** Arrow keys or typing on a service's startup type only open the list; Esc or a click outside keeps the old type. The new version popup waits until you stop typing, and popups no longer start with the confirm button focused.
-- **The AI assistant's cleanup proposals no longer pre-tick items that need a second thought.** Items such as the Recycle Bin come with a note and the reason, so you decide.
-- **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again; the new version popup also has a "Cancel download" button.
+- **Rows on the Overview page no longer move right after you turn an item off.** The "Heaviest startup items" widget keeps the item you just turned off in its place, like the Startup page does, so a second click can't turn off the program below it.
+- **Closing the startup type list without choosing keeps the old type.** On the Services page, moving through the open list with the arrow keys and then clicking outside or pressing Esc leaves the service's type as it was.
 - **The app stays open when an update doesn't go through.** If you answer No to Windows' question or the installer can't run, the app keeps its window and says why instead of disappearing. If the app is also open in another Windows account, it says so before downloading.
 - **The uninstaller's delete data box deletes the app's real data.** With the box ticked, the AI settings, conversations, history and log of the app are removed instead of being left behind; the MCP program is always removed on uninstall. Turned-off startup entries kept by the app are not deleted, and the uninstaller says so.
 - **The AI assistant no longer suggests ending the wrong program.** Windows reuses PIDs, so the suggestion popup now compares both the name and the start time of the process with when the assistant wrote it: if they no longer match, that row cannot be selected. Nothing is pre-checked for suggestions written before the last Windows start.
@@ -176,10 +170,7 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 - **The administrator window asks in a Windows dialog before anything that can't be undone.** Permanent deletion, changes to system variables, removing Store packages for every account and turning on a startup entry of the whole PC from an old copy run only after you agree in a dialog that lists each item. An item that was swapped for another one while the dialog was open is not deleted.
 - **Startup entries and services are changed only as the latest scan saw them.** If an entry has changed since then, the app asks you to refresh instead of acting on old information.
-- **The elevated app ignores environment variables that could be abused.** The account's `WEBVIEW2_*`, `COR_*`, `CORECLR_*` and `DOTNET_STARTUP_HOOKS` variables are dropped and `windir` / `SystemRoot` always point to the real Windows folder, so another program can't use these variables to make the app run its code as administrator.
 - **Windows tools and folders no longer open through the account's file associations.** Services (services.msc), Task Scheduler, the Startup folder (Services and Startup pages, Overview Shortcuts) and "Open install folder" on the Apps page are started straight from the Windows folder, so a program that changed how the account opens `.msc` files or folders can't use the app to run as administrator.
-- **Passwords and keys are hidden more thoroughly before anything goes to the AI assistant.** Environment variables and command lines are checked by name and by content (addresses with a password, connection strings, common token types); "Ask AI" on the Processes, Startup and Services pages hides them the same way. The assistant sees values only for variables known to be harmless.
-- **The AI assistant and MCP don't open network paths on their own.** The folder-measuring tools accept only folders on this PC's drives.
 - **Re-enabling startup entries and undoing system variables is safer.** Machine-wide RunOnce / Policy entries you turn off are stored where only administrators can change them, and turning one back on never overwrites another entry with the same name. Before undoing a change to a system variable, the app shows what is added back, removed or replaced and asks first.
 - **The Microsoft label no longer relies on what a program says about itself.** Startup items and services count as Microsoft only when the file is in the Windows folder or has a valid Microsoft signature; an entry that uses a Windows program (rundll32, cmd…) to run something else is always shown, and its Publisher column says "Through rundll32.exe" instead of Microsoft. The count line of the Startup page says how many Microsoft items are hidden.
 - **Programs named like a Windows process can be ended.** Names such as lsass.exe are protected only when they run from the system folder; when they run from somewhere else, the details pane of the Processes page shows a warning.
@@ -192,7 +183,31 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **An update's installer is locked from the check until it runs.** Other programs can't replace the installer file after the app has verified its signature.
 - **Clear notice when the app runs under another account.** If you type another administrator's password at the Windows prompt, a line at the top of every page says whose data is shown. In that case Cleanup and Leftovers don't tick folders of that account for you, and Store apps installed only for that account can't be uninstalled from here.
 - **Store apps of other accounts can't be removed by mistake.** The Leftovers tab only offers to remove packages no account uses any more; a package installed for someone else shows their name and can't be ticked. "Select all" ticks folders only, packages are ticked one by one.
+
+## [0.3.3] - 2026-12-23
+
+Bug fixes: your data stays right when you save, the app asks before easy-to-misclick actions, and private details are hidden more thoroughly.
+
+### Changed
+
+- **The app asks before actions that are easy to trigger by mistake.** "Restart" on the Processes page always asks first and works only when the group has a single running instance; changing the mode of, starting or stopping 2 or more services, disabling 2 or more startup items and deleting a saved API key also ask first and list the names. Switching a single startup item still takes effect right away.
+- **An API key stays with its server.** In Settings → AI assistant, the app asks before the Base URL moves to another server; unless you tick "Keep using the saved key with the new address", the old key is deleted. http:// addresses work only for this PC and the local network; everything else must be https://.
+
+### Fixed
+
+- **Saving environment variables no longer overwrites changes made by other programs.** If an installer adds a Path entry while you are editing, the app keeps it, applies your edits to the new list and lets you check it before saving. Undoing an older change takes back only that change, and unsaved edits survive switching to another variable or page.
+- **When data can't be read, the app stops and says so.** If an environment variable, a service's state, the Recycle Bin, a folder to delete or one of the app's own settings files can't be read, the app shows an error instead of treating it as empty and overwriting it or reporting success.
+- **Rows no longer move right after you turn an item off.** The Startup page keeps the item you just turned off in its place, so a second click can't turn off the program below it.
+- **Stray keystrokes no longer change your PC.** Arrow keys or typing on a service's startup type only open the list. The AI assistant's proposal popup no longer starts with the confirm button focused.
+- **The AI assistant's cleanup proposals no longer pre-tick items that need a second thought.** Items such as the Recycle Bin come with a note and the reason, so you decide.
+- **Downloading an update no longer hangs when the connection drops.** After 60 seconds without data, the app shows an error so you can try again.
+
+### Security
+
+- **Passwords and keys are hidden more thoroughly before anything goes to the AI assistant.** Environment variables and command lines are checked by name and by content (addresses with a password, connection strings, common token types); "Ask AI" on the Processes, Startup and Services pages hides them the same way. The assistant sees values only for variables known to be harmless.
+- **The AI assistant and MCP don't open network paths on their own.** The folder-measuring tools accept only folders on this PC's drives.
 - **The app uses only Windows' own components.** System libraries and the MSI uninstaller are always opened from the Windows folder, and the app's window uses the app's own WebView2 settings.
+- **The app ignores environment variables that could change how it runs.** The account's `WEBVIEW2_*`, `COR_*`, `CORECLR_*` and `DOTNET_STARTUP_HOOKS` variables no longer affect the app.
 
 ## [0.3.2] - 2026-12-22
 
@@ -263,7 +278,8 @@ First release with an installer and auto update, in two languages.
 
 - **Cleanup skipped Temp folders.** No more false "goes through a link" errors when the Temp path uses a short name (`RUNNER~1`).
 
-[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...HEAD
+[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FomeG/FomegWindowsApp/releases/tag/v0.3.0
