@@ -60,7 +60,6 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 - **Trợ lý AI trả lời dài không còn giật.** Chữ đang chạy được gom lại và vẽ tối đa khoảng 16 lần mỗi giây thay vì vẽ lại cả câu trả lời sau từng mẩu chữ.
 - **Cửa sổ không còn khựng khi hỏi ổ đĩa.** Kiểm tra đường dẫn (ví dụ mục Path trỏ tới ổ mạng đã ngắt), mở nhánh trong lúc quét Ổ cứng, đóng kết quả quét và mở log không còn chạy trên luồng của cửa sổ.
-- **App tự mở lại sau khi cập nhật.** Trước đây cập nhật xong app đóng hẳn và phải tự mở lại bằng tay.
 - **Mở lại từ thanh tác vụ là có số mới ngay.** Trước đây các con số có thể đứng yên tới 5 giây, hoặc tới một phút tuỳ cài đặt.
 - **Cửa sổ không còn mở to hơn màn hình laptop.** Trên màn hình nhỏ hoặc đặt tỉ lệ 125–150%, thanh trạng thái và thông báo từng nằm khuất dưới thanh tác vụ.
 - **Thoát app không còn cắt ngang việc đang chạy.** Khi đang xoá tệp, dọn dẹp, đổi dịch vụ hay chờ trình gỡ, app hỏi trước khi thoát; "Cập nhật ngay" và "Mở lại bằng quyền Admin" đợi việc đó xong.
@@ -195,6 +194,29 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 - **Không gỡ nhầm app Store của tài khoản khác.** Tab Còn sót lại chỉ cho gỡ gói mà không còn tài khoản nào dùng; gói đang cài cho người khác thì ghi rõ tên họ và không tích được. Ô "chọn tất cả" chỉ tích thư mục, gói phải tích từng cái.
 - **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
 
+## [0.3.2] - 2026-12-22
+
+Bản sửa lỗi: app không còn tự đóng trên một số máy, và cẩn thận hơn trước khi xoá.
+
+### Thay đổi
+
+- **Menu chuột phải của trang Ổ cứng dùng menu của app.** Khi app chạy bằng quyền quản trị, chuột phải mở menu của app (mở, quét, hỏi AI, sao chép đường dẫn, xoá, Thuộc tính) thay cho menu của Windows, vì mục do phần mềm khác thêm vào menu Windows cũng sẽ chạy bằng quyền quản trị.
+
+### Sửa lỗi
+
+- **App không còn tự đóng khi đường dẫn có dấu tiếng Việt.** Trước đây một mục khởi động nằm trong thư mục có dấu (ví dụ D:\Phần mềm), hoặc một tên rất dài trong registry, có thể làm app đóng ngay lúc mở. Nếu bản cũ đóng trước khi kịp cập nhật, hãy tải bộ cài 0.3.2 và cài đè.
+- **App gặp lỗi thì báo và ghi lại.** Thay vì cửa sổ biến mất, app hiện thông báo kèm nơi lưu tệp log có chi tiết lỗi.
+- **App tự mở lại sau khi cập nhật.** Trước đây cập nhật xong app đóng hẳn và phải tự mở lại bằng tay. Áp dụng từ lần cập nhật lên 0.3.2.
+- **Còn sót lại không chọn nhầm thư mục của app đang cài.** Trang Ứng dụng chỉ tích sẵn thư mục trùng hẳn tên với app đã gỡ và không app nào khác dùng; app cài lại, app trùng tên, app Store và trang web cài thành app được phân biệt đúng. Ngay trước khi dọn, app đọc lại danh sách ứng dụng và giữ lại thư mục đang được dùng.
+- **Thư mục hệ thống được chặn xoá ở mọi nơi.** Trang Ổ cứng, đề xuất của trợ lý AI và Còn sót lại dùng chung một danh sách chặn, nhận ra cả đường dẫn viết theo cách khác (tên rút gọn, liên kết). Thư mục cài của chương trình và thư mục cá nhân có lời nhắc và không được tích sẵn trong đề xuất của AI.
+- **Bỏ mục trùng trong Path giữ lại một bản.** Nhận đề xuất "bỏ mục trùng" của trợ lý AI trước đây xoá mọi bản của thư mục đó khỏi Path. Path hệ thống cũng không lưu được nếu sẽ mất System32.
+- **Popup đề xuất hiện kết quả kiểm tra lại.** Mỗi dòng cho biết giá trị hiện tại, thư mục còn hay mất; dòng ghi đè cả Path hoặc một giá trị bí mật không được tích sẵn.
+- **Dọn dẹp không đụng plugin, môi trường Python và lịch sử chat.** Plugin đã cài của Claude Code và Codex, môi trường ảo của Poetry và thư mục "logs" của các app chat không còn bị coi là cache hay log. "Giữ tệp mới" giờ giữ cả tệp vừa giải nén mang ngày cũ.
+
+### Bảo mật
+
+- **Cập nhật thư viện đọc dữ liệu JSON.** Sửa một lỗi có thể làm app đóng khi nhận dữ liệu lạ.
+
 ## [0.3.1] - 2026-11-27
 
 Thêm trang Biến môi trường và Có gì mới, dọn dẹp theo từng ứng dụng và quét cả ổ nhanh hơn khoảng 10 lần.
@@ -241,6 +263,7 @@ Bản đầu tiên có bộ cài và tự cập nhật, giao diện hai thứ ti
 
 - **Dọn dẹp bỏ sót thư mục Temp.** Không còn báo nhầm "đi qua liên kết" khi đường dẫn Temp có dạng tên ngắn (`RUNNER~1`).
 
-[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...HEAD
+[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FomeG/FomegWindowsApp/releases/tag/v0.3.0

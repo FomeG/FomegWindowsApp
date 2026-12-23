@@ -60,7 +60,6 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 - **Long AI replies no longer stutter.** Streamed text is batched and drawn at most about 16 times a second instead of re-drawing the whole reply after every chunk.
 - **The window no longer freezes on disk checks.** Checking a path (e.g. a Path entry on a disconnected network drive), expanding folders during a Disk scan, closing a scan and opening the log no longer run on the window's thread.
-- **The app reopens after updating.** It used to stay closed after an update and had to be started by hand.
 - **Fresh numbers as soon as you restore the window from the taskbar.** They used to stay frozen for up to 5 seconds, or up to a minute depending on the settings.
 - **The window no longer opens larger than a laptop screen.** On small screens or at 125–150% scaling, the status bar and notifications used to sit under the taskbar.
 - **Quitting no longer cuts off running work.** While the app deletes files, cleans up, changes services or waits for an uninstaller, it asks before quitting; "Update now" and "Restart as administrator" wait until that work is done.
@@ -195,6 +194,29 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 - **Store apps of other accounts can't be removed by mistake.** The Leftovers tab only offers to remove packages no account uses any more; a package installed for someone else shows their name and can't be ticked. "Select all" ticks folders only, packages are ticked one by one.
 - **The app uses only Windows' own components.** System libraries and the MSI uninstaller are always opened from the Windows folder, and the app's window uses the app's own WebView2 settings.
 
+## [0.3.2] - 2026-12-22
+
+Bug fixes: the app no longer closes by itself on some PCs, and takes more care before deleting.
+
+### Changed
+
+- **The right-click menu on the Disk page is the app's own.** While the app runs as administrator, right-click opens the app's menu (open, scan, ask AI, copy path, delete, Properties) instead of the Windows one, because items other software adds to the Windows menu would also run as administrator.
+
+### Fixed
+
+- **The app no longer closes when a path has accented letters.** A startup entry in a folder such as D:\Phần mềm, or a very long name in the registry, could close the app right after it opened. If your version closes before it can update, download the 0.3.2 installer and install it over the old one.
+- **When the app hits an error, it says so and keeps a record.** Instead of the window just disappearing, a message shows where the log file with the details is.
+- **The app reopens after an update.** Updating used to close the app and leave you to open it by hand. This applies from the update to 0.3.2.
+- **Leftovers no longer preselects folders of installed apps.** The Apps page preselects only folders that exactly match the name of an uninstalled app and that no other app uses; reinstalled apps, apps with the same name, Store apps and websites installed as apps are told apart. Right before cleaning, the app reads the app list again and keeps folders that are in use.
+- **System folders are protected from deletion everywhere.** The Disk page, the AI assistant's proposals and Leftovers share one block list, which also recognizes paths written another way (short names, links). Program folders and personal folders carry a note and are not preselected in AI proposals.
+- **Removing duplicate Path entries keeps one copy.** Accepting the AI assistant's "remove duplicate" proposal used to remove every copy of that folder from Path. The system Path also can't be saved if it would lose System32.
+- **The proposal popup shows what it checked.** Each line tells the current value and whether the folder still exists; lines that overwrite the whole Path or a secret value are not preselected.
+- **Cleanup leaves plugins, Python environments and chat history alone.** Installed Claude Code and Codex plugins, Poetry virtual environments and the "logs" folders of chat apps are no longer treated as cache or logs. "Keep recent files" now also keeps files that were just unpacked with an old date.
+
+### Security
+
+- **Updated the library that reads JSON data.** Fixes a bug that could close the app when it receives unusual data.
+
 ## [0.3.1] - 2026-11-27
 
 Adds the Environment variables and What’s new pages, per-app cleanup, and whole-drive scans about 10× faster.
@@ -241,6 +263,7 @@ First release with an installer and auto update, in two languages.
 
 - **Cleanup skipped Temp folders.** No more false "goes through a link" errors when the Temp path uses a short name (`RUNNER~1`).
 
-[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...HEAD
+[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FomeG/FomegWindowsApp/releases/tag/v0.3.0
