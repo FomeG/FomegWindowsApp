@@ -646,9 +646,10 @@ impl Cleaner {
             m.fill(i as usize, &mut targets[i as usize]);
         }
         for t in targets.iter_mut().filter(|t| t.id == RECYCLE_ID) {
-            let (s, _) = query_recycle();
+            let (s, err) = query_recycle();
             t.bytes = s.bytes;
             t.files = s.files;
+            t.error = err;
         }
         if let Ok(mut g) = self.plan.lock() {
             if let Some(p) = g.as_mut().filter(|p| p.id == id) {
@@ -1431,9 +1432,9 @@ fn query_recycle() -> (Size, Option<String>) {
 }
 
 fn empty_recycle() -> ItemResult {
-    let mut r = ItemResult { id: RECYCLE_ID.into(), ..Default::default() };
-    let (before, _) = query_recycle();
-    if before.files == 0 {
+    let r = ItemResult { id: RECYCLE_ID.into(), ..Default::default() };
+    let (before, unread) = query_recycle();
+    if unread.is_none() && before.files == 0 {
         return r;
     }
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -1441,12 +1442,21 @@ fn empty_recycle() -> ItemResult {
     if com.is_ok() {
         unsafe { CoUninitialize() };
     }
-    let (after, _) = query_recycle();
-    r.removed = before.files.saturating_sub(after.files);
-    r.bytes = before.bytes.saturating_sub(after.bytes);
-    r.skipped = after.files;
-    if res.is_err() && r.removed == 0 {
-        r.error = Some(tr!("cleanup.err.empty_recycle"));
+    let (after, unread_after) = query_recycle();
+    recycle_result(r, (&before, unread.is_some()), (&after, unread_after.is_some()), res.is_ok())
+}
+
+/// Kết quả dọn Thùng rác từ số đo trước / sau (kèm cờ "không đọc được") và câu trả lời của Windows. Không đo được thì không
+/// đoán là đã dọn: chỉ tin khi Windows báo xong.
+fn recycle_result(mut r: ItemResult, before: (&Size, bool), after: (&Size, bool), emptied: bool) -> ItemResult {
+    let unknown = before.1 || after.1;
+    if emptied || !unknown {
+        r.removed = before.0.files.saturating_sub(after.0.files);
+        r.bytes = before.0.bytes.saturating_sub(after.0.bytes);
+        r.skipped = after.0.files;
+    }
+    if !emptied && r.removed == 0 {
+        r.error = Some(if unknown { tr!("cleanup.err.recycle_unknown") } else { tr!("cleanup.err.empty_recycle") });
     }
     r
 }
@@ -2038,6 +2048,21 @@ mod tests {
         let none: HashMap<String, Vec<usize>> = [("cache:app".to_string(), vec![9])].into();
         assert!(cleaner.apply(1, &["cache:app".into()], &none, false, |_| {}).is_err(), "không chỉ số hợp lệ -> không dọn gì");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn recycle_bin_is_not_reported_clean_when_unread() {
+        let size = |files| Size { files, bytes: files * 10, ..Default::default() };
+        let run = |b: (u64, bool), a: (u64, bool), ok| {
+            let r = recycle_result(ItemResult::default(), (&size(b.0), b.1), (&size(a.0), a.1), ok);
+            (r.removed, r.bytes, r.error.is_some())
+        };
+        assert_eq!(run((5, false), (0, false), true), (5, 50, false));
+        assert_eq!(run((5, false), (5, false), false), (0, 0, true));
+        assert_eq!(run((5, false), (2, false), false), (3, 30, false), "Windows báo lỗi nhưng đã xoá được một phần");
+        assert_eq!(run((5, false), (0, true), false), (0, 0, true), "không đo lại được + Windows báo lỗi: không đoán là đã dọn");
+        assert_eq!(run((0, true), (0, false), true), (0, 0, false), "Windows báo xong, không biết đã dọn bao nhiêu");
+        assert_eq!(run((0, true), (0, true), false), (0, 0, true));
     }
 
     #[test]

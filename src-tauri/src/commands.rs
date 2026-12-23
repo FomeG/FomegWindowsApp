@@ -121,7 +121,7 @@ pub async fn leftovers_remove_packages(names: Vec<String>) -> Result<Vec<serde_j
 /// Không nhắc phần còn sót của app đã gỡ này nữa.
 #[tauri::command]
 pub async fn leftovers_forget(name: String) -> Result<(), String> {
-    blocking(move || crate::core::leftovers::forget(&name)).await
+    blocking(move || crate::core::leftovers::forget(&name)).await?
 }
 
 /// Lần đo dung lượng đang chạy (gọi đo mới / rời trang = dừng lần cũ).
@@ -677,6 +677,12 @@ pub async fn ai_get_config() -> Result<ai::AiConfigView, String> {
     blocking(ai::get_config).await
 }
 
+/// Che mật khẩu / khoá trong dòng lệnh trước khi giao diện đưa nó vào câu hỏi cho trợ lý (cùng quy tắc với các tool).
+#[tauri::command]
+pub async fn mask_secrets(text: String) -> String {
+    crate::core::secrets::redact(&text)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)] // mỗi trường cài đặt là một tham số tuỳ chọn của command
 pub async fn ai_set_config(
@@ -688,6 +694,7 @@ pub async fn ai_set_config(
     effort: Option<String>,
     base_url: Option<String>,
     api_key: Option<String>,
+    keep_key: Option<bool>,
 ) -> Result<ai::AiConfigView, String> {
     let update = ai::AiConfigUpdate {
         provider,
@@ -698,6 +705,7 @@ pub async fn ai_set_config(
         effort,
         base_url,
         api_key,
+        keep_key,
     };
     blocking(move || ai::set_config(update)).await?
 }
@@ -1021,6 +1029,11 @@ pub async fn du_lookup(state: St<'_>, paths: Vec<String>) -> Result<Vec<DuLookup
                 let Some(path) = du::normalize_abs(&raw) else {
                     return DuLookup { path: raw, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.not_absolute")), warn: None };
                 };
+                // đường dẫn mạng do trợ lý đề xuất: chỉ đụng tới khi nằm trong thư mục người dùng đang quét (mở nó là Windows đăng nhập vào
+                // máy đó)
+                if path.starts_with(r"\\") && !scan.as_ref().is_some_and(|s| s.covers(&path)) {
+                    return DuLookup { path, exists: false, is_dir: false, size: None, files: None, blocked: Some(tr!("du.err.network")), warn: None };
+                }
                 let meta = std::fs::symlink_metadata(&path).ok();
                 let exists = meta.is_some();
                 let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
@@ -1077,7 +1090,10 @@ fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) ->
         }
         match du::entry_info(&path) {
             Some(i) => todo.push((path, Some(i))),
-            None => out.push(DuDeleted { path, ok: false, error: Some(tr!("du.err.gone")), inexact: false }),
+            None => {
+                let e = if shell::gone(&path) { tr!("du.err.gone") } else { tr!("du.err.unreadable") };
+                out.push(DuDeleted { path, ok: false, error: Some(e), inexact: false });
+            }
         }
     }
     let all: Vec<String> = todo.iter().map(|t| t.0.clone()).collect();
@@ -1090,7 +1106,7 @@ fn delete_paths(scan: Option<&du::Scan>, paths: Vec<String>, permanent: bool) ->
                 error = Some(e);
             }
         }
-        let ok = !shell::exists(path);
+        let ok = shell::gone(path);
         if !ok && error.is_none() {
             error = Some(batch.as_ref().err().cloned().unwrap_or_else(|| tr!("du.err.not_deleted")));
         }
@@ -1168,15 +1184,16 @@ pub async fn env_list() -> Result<crate::core::env_vars::ListOut, String> {
     blocking(crate::core::env_vars::list).await
 }
 
-/// Đặt (`value`) hoặc xoá (`value: null`) biến `name` của `scope` (user|system). None = giá trị không đổi.
+/// Đặt (`value`) hoặc xoá (`value: null`) biến `name` của `scope` (user|system). `base` = giá trị gốc giao diện đang giữ (null =
+/// chưa có biến); trong Windows đã khác -> không ghi, trả `conflict`.
 #[tauri::command]
-pub async fn env_set(scope: String, name: String, value: Option<String>) -> Result<Option<crate::core::env_vars::Change>, String> {
-    blocking(move || crate::core::env_vars::set(&scope, &name, value)).await?
+pub async fn env_set(scope: String, name: String, value: Option<String>, base: Option<String>) -> Result<crate::core::env_vars::Outcome, String> {
+    blocking(move || crate::core::env_vars::set(&scope, &name, value, base.as_deref())).await?
 }
 
 /// Hoàn tác thay đổi `id` của lịch sử.
 #[tauri::command]
-pub async fn env_restore(id: u64) -> Result<Option<crate::core::env_vars::Change>, String> {
+pub async fn env_restore(id: u64) -> Result<crate::core::env_vars::Outcome, String> {
     blocking(move || crate::core::env_vars::restore(id)).await?
 }
 

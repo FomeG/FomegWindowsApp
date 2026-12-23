@@ -51,6 +51,8 @@
   /** Mỗi khoá một hàng: hai hàng trùng khoá làm Svelte dừng vẽ cả danh sách. */
   const unique = (list) => { const seen = new Set(); return list.filter((x) => !seen.has(x.key) && seen.add(x.key)); };
 
+  $effect(() => box?.focus());
+
   async function load(r) {
     const kind = REVIEW_KINDS[r.kind];
     if (!kind) return;
@@ -66,7 +68,8 @@
       toasts.error(t('ai.review.check_failed'), [errText(e)]);
     } finally {
       loading = false;
-      queueMicrotask(() => box?.querySelector('button.btn')?.focus());
+      // không bao giờ focus nút xác nhận: Space / Enter đang giữ sẽ chạy luôn khi chưa kịp xem
+      queueMicrotask(() => { if (box && !box.contains(document.activeElement)) box.focus(); });
     }
   }
 
@@ -118,7 +121,8 @@
     else if (e.key === 'Tab' && box) {
       const nodes = [...box.querySelectorAll('button:not(:disabled), input:not(:disabled)')];
       if (!nodes.length) return;
-      const i = nodes.indexOf(document.activeElement);
+      let i = nodes.indexOf(document.activeElement);
+      if (i < 0 && e.shiftKey) i = 0; // chưa focus gì: Shift+Tab -> nút cuối
       e.preventDefault();
       nodes[(i + (e.shiftKey ? -1 : 1) + nodes.length) % nodes.length]?.focus();
     }
@@ -129,7 +133,7 @@
 
 {#if open && K}
   <div class="modal-backdrop" role="presentation" onclick={close}></div>
-  <div class="modal del-review" bind:this={box} role="dialog" aria-modal="true" aria-labelledby="act-title">
+  <div class="modal del-review" bind:this={box} tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="act-title">
     <h2 id="act-title">{typeof K.title === 'function' ? K.title(open) : K.title}</h2>
     <p class="muted small">{typeof K.hint === 'function' ? K.hint(open) : K.hint}</p>
 
@@ -144,7 +148,7 @@
         {@const img = (procs.iconV, r.exe ? procs.icons.get(r.exe) : null)}
         {@const open = expanded.has(r.key)}
         <label class="del-row" class:off={!!r.blocked || r.status === 'ok'} title={r.label}>
-          <input type="checkbox" checked={r.checked} disabled={!!r.blocked || r.status === 'ok' || busy} onclick={(e) => rowCheck(e, i)} />
+          <input type="checkbox" checked={r.checked} disabled={!!r.blocked || r.status === 'ok' || busy || loading} onclick={(e) => rowCheck(e, i)} />
           <span class="del-ico" class:img={!!r.exe}>{#if img}<img src={img} width="18" height="18" alt="" />{:else}<Glyph name={r.icon} size={r.exe ? 16 : 14} />{/if}</span>
           <span class="del-main">
             <span class="del-path ellipsis" class:plain={K.plainLabel}>{r.label}</span>

@@ -11,6 +11,7 @@ use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{IsValidSid, PSID};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -44,8 +45,32 @@ pub fn expand_env(s: &str) -> String {
     }
 }
 
+/// Thư mục Windows thật theo API (GetSystemWindowsDirectoryW); None khi API lỗi.
+pub fn system_windows_dir() -> Option<String> {
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Thư mục Windows (nhớ sẵn). Đọc từ API, KHÔNG từ biến `windir`: tài khoản thường sửa được biến đó (HKCU\Environment)
+/// mà app chạy quyền Admin dùng thư mục này để mở explorer.exe.
 pub fn windir() -> String {
-    std::env::var("windir").unwrap_or_else(|_| r"C:\Windows".into())
+    static DIR: LazyLock<String> = LazyLock::new(|| system_windows_dir().unwrap_or_else(|| r"C:\Windows".into()));
+    DIR.clone()
+}
+
+/// System32 thật (GetSystemDirectoryW, nhớ sẵn): mở mmc.exe / *.msc bằng đường dẫn tuyệt đối.
+pub fn system_dir() -> PathBuf {
+    static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+        let mut buf = [0u16; 260];
+        let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+        if n > 0 && n < buf.len() {
+            PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+        } else {
+            Path::new(&windir()).join("System32")
+        }
+    });
+    DIR.clone()
 }
 
 /// Mọi giá trị của một khoá registry. Thay cho winreg::enum_values: hàm đó dùng bộ đệm tên cố định 2.048 ký tự rồi
@@ -256,6 +281,51 @@ pub fn is_ms_publisher(p: &str) -> bool {
 
 pub fn data_dir() -> Option<PathBuf> {
     std::env::var("LOCALAPPDATA").ok().map(|d| Path::new(&d).join("fomeg-windows-app"))
+}
+
+/// Windows trả lời rõ là KHÔNG CÓ tệp / thư mục này (mã 2, 3). Trước khi xoá, ghi đè hay báo "xong", mọi lỗi khác (không đủ
+/// quyền, bị khoá, ổ mạng không phản hồi) nghĩa là "không biết" -> dừng lại. Không dùng ErrorKind::NotFound: nó gộp cả ổ đĩa
+/// không hợp lệ và máy mạng không tới được.
+pub fn absent(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(2 | 3))
+}
+
+/// Như absent, cho registry (1018 = khoá đang bị xoá).
+pub fn reg_absent(e: &std::io::Error) -> bool {
+    absent(e) || e.raw_os_error() == Some(1018)
+}
+
+/// Đọc tệp JSON của app. Chưa có -> giá trị mặc định; nội dung hỏng -> đổi tên thành .bad (không mất dữ liệu) rồi coi như chưa
+/// có; không đọc được -> Err, nơi gọi KHÔNG được ghi đè tệp.
+pub fn read_json<T: serde::de::DeserializeOwned + Default>(p: &Path) -> std::io::Result<T> {
+    let b = match std::fs::read(p) {
+        Ok(b) => b,
+        Err(e) if absent(&e) => return Ok(T::default()),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice(&b) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            log_line(&format!("Tệp hỏng, giữ lại bản .bad: {} ({e})", p.display()));
+            std::fs::rename(p, p.with_extension("json.bad"))?;
+            Ok(T::default())
+        }
+    }
+}
+
+/// Ghi trọn tệp: tệp tạm (tên có PID vì app và chương trình MCP cùng ghi thư mục này) -> đẩy xuống đĩa -> đổi tên. Lỗi giữa
+/// chừng thì tệp cũ còn nguyên.
+pub fn write_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+    let r = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).and_then(|()| std::fs::rename(&tmp, p));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 /// Thư mục log người dùng chọn (Cài đặt → Nhật ký), lưu một dòng trong `<data_dir>\log_dir.txt`.
@@ -520,6 +590,26 @@ mod tests {
     }
 
     /// Tên giá trị registry dài tới giới hạn của Windows (16.383 ký tự) đọc được đủ, đúng thứ tự, đúng dữ liệu.
+    #[test]
+    fn unreadable_is_not_absent() {
+        let dir = std::env::temp_dir().join(format!("fomeg-json-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("h.json");
+        assert_eq!(read_json::<Vec<u32>>(&p).unwrap(), Vec::<u32>::new(), "chưa có tệp");
+        write_atomic(&p, b"[1,2]").unwrap();
+        write_atomic(&p, b"[1,2,3]").unwrap();
+        assert_eq!(read_json::<Vec<u32>>(&p).unwrap(), [1, 2, 3]);
+        std::fs::write(&p, b"[1,2").unwrap();
+        assert!(read_json::<Vec<u32>>(&p).unwrap().is_empty());
+        assert_eq!(std::fs::read(dir.join("h.json.bad")).unwrap(), b"[1,2", "bản hỏng được giữ lại");
+        // có đó mà không đọc / ghi được (ở đây: là thư mục) -> báo lỗi, không coi là trống, không để lại tệp tạm
+        std::fs::create_dir(&p).unwrap();
+        assert!(read_json::<Vec<u32>>(&p).is_err());
+        assert!(write_atomic(&p, b"[]").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn long_registry_names_are_read_whole() {
         // hive riêng trong tệp tạm: không đụng registry của máy

@@ -725,15 +725,17 @@ fn seen_path() -> Option<std::path::PathBuf> {
 fn removed_path() -> Option<std::path::PathBuf> {
     util::data_dir().map(|d| d.join("apps_removed.json"))
 }
-fn load<T: for<'de> Deserialize<'de> + Default>(p: Option<std::path::PathBuf>) -> T {
-    p.and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// Err = tệp có đó mà không đọc được: đừng ghi đè lên nó.
+fn load<T: serde::de::DeserializeOwned + Default>(p: Option<std::path::PathBuf>) -> std::io::Result<T> {
+    p.map_or_else(|| Ok(T::default()), |p| util::read_json(&p))
 }
-fn save<T: Serialize>(p: Option<std::path::PathBuf>, v: &T) {
-    if let (Some(p), Ok(b)) = (p, serde_json::to_vec(v)) {
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(p, b);
+fn save<T: Serialize>(p: Option<std::path::PathBuf>, v: &T) -> std::io::Result<()> {
+    let Some(p) = p else { return Ok(()) };
+    util::write_atomic(&p, &serde_json::to_vec(v)?)
+}
+fn log_history(r: std::io::Result<()>) {
+    if let Err(e) = r {
+        util::log_line(&format!("Không cập nhật được lịch sử ứng dụng đã gỡ: {e}"));
     }
 }
 
@@ -751,11 +753,14 @@ fn complete(unread: &[String]) -> bool {
 pub fn note_seen(list: &apps::ListOut) {
     let _g = HISTORY.lock();
     let now: Vec<Ident> = list.apps.iter().map(Ident::of).collect();
-    let (seen, removed) = update_history(load(seen_path()), load(removed_path()), now, &list.unread, chrono::Utc::now().timestamp_millis());
-    save(seen_path(), &seen);
-    if let Some(h) = removed {
-        save(removed_path(), &h);
-    }
+    log_history((|| {
+        let (seen, removed) = update_history(load(seen_path())?, load(removed_path())?, now, &list.unread, chrono::Utc::now().timestamp_millis());
+        // "đã gỡ" trước: ghi dở thì lần sau vẫn tính lại được từ "đã thấy" cũ
+        if let Some(h) = removed {
+            save(removed_path(), &h)?;
+        }
+        save(seen_path(), &seen)
+    })());
 }
 
 /// (đã thấy, đã gỡ) lần trước + danh sách lần này -> (đã thấy, đã gỡ nếu có thay đổi). App vắng mặt chỉ tính là đã gỡ
@@ -805,17 +810,18 @@ pub fn note_removed(app: &App) {
         return;
     }
     let _g = HISTORY.lock();
-    let mut h: Vec<Ident> = load(removed_path());
-    add_removed(&mut h, vec![i], chrono::Utc::now().timestamp_millis());
-    save(removed_path(), &h);
+    log_history(load::<Vec<Ident>>(removed_path()).and_then(|mut h| {
+        add_removed(&mut h, vec![i], chrono::Utc::now().timestamp_millis());
+        save(removed_path(), &h)
+    }));
 }
 
 /// Quên một app đã gỡ (người dùng bấm "Bỏ qua").
-pub fn forget(name: &str) {
+pub fn forget(name: &str) -> Result<(), String> {
     let _g = HISTORY.lock();
-    let mut h: Vec<Ident> = load(removed_path());
+    let mut h: Vec<Ident> = load(removed_path()).map_err(|e| e.to_string())?;
     h.retain(|x| x.name != name);
-    save(removed_path(), &h);
+    save(removed_path(), &h).map_err(|e| e.to_string())
 }
 
 // ---------------- phần còn sót ----------------
@@ -889,7 +895,7 @@ pub fn scan() -> ScanOut {
     let (list, incomplete) = (read.apps, !complete(&read.unread));
     let cx = ctx(&list);
     let (owners, ents) = (&cx.owners, &cx.ents);
-    let removed: Vec<Ident> = load(removed_path());
+    let removed: Vec<Ident> = load(removed_path()).unwrap_or_default();
     let mut out = Vec::new();
     let mut buf = vec![0u64; du::BUF_U64];
 

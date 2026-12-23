@@ -164,7 +164,7 @@ const clean = {
     const by = new Map(cleanup.items.map((it) => [it.id.toLowerCase(), it]));
     return items.map((x) => {
       const it = by.get(x.key);
-      const blocked = !it ? t('ai.review.clean.not_in_scan') : it.error && !it.paths.length && it.id !== 'recycle' ? it.error : !it.pending && it.bytes === 0 ? t('ai.review.clean.empty') : '';
+      const blocked = !it ? t('ai.review.clean.not_in_scan') : it.error && !it.paths.length && it.id !== 'recycle' ? it.error : !it.pending && it.bytes === 0 && !it.error ? t('ai.review.clean.empty') : '';
       return {
         key: it?.id ?? x.key,
         label: it?.name ?? x.label,
@@ -173,7 +173,10 @@ const clean = {
         // icon thật của ứng dụng (đã tải khi quét)
         exe: it?.icon || undefined,
         blocked,
-        checked: !blocked,
+        // mục "Cân nhắc" (Thùng rác, tải về của Windows Update…): đề xuất của trợ lý không tích sẵn, nói rõ lý do của app
+        warn: it?.safety === 'caution',
+        sub: it?.safety === 'caution' ? `${t('cleanup.safety.caution')}: ${it.note || ''}` : '',
+        checked: !blocked && it?.safety !== 'caution',
         // dung lượng thật sự dọn được (trừ tệp mới khi "giữ tệp mới", tệp khoá lần trước): cùng số với trang Dọn dẹp
         it,
         size: it ? freeableFor(it, cleanup.keepRecent) : 0,
@@ -284,7 +287,8 @@ const envVars = {
       let blocked = '';
       let sub = '';
       let warn = false;
-      if (x.scope === 'system' && !env.canSystem) blocked = t('env.need_admin');
+      if (env.error || env.errors[x.scope]) blocked = env.error || env.errors[x.scope]; // không đọc được khác với "chưa có"
+      else if (x.scope === 'system' && !env.canSystem) blocked = t('env.need_admin');
       else if (x.op === 'del') blocked = !v ? t('ai.review.env.not_found') : v.protected ? t('env.protected_tip') : '';
       else if (x.op === 'remove') {
         const same = sameEntries(v, x.value);
@@ -323,6 +327,7 @@ const envVars = {
       const { scope, name } = rows[0].x;
       const v = env.find(scope, name);
       try {
+        if (env.error || env.errors[scope]) throw env.error || env.errors[scope];
         await env.set(scope, v?.name || name, applyOps(v, rows.map((r) => r.x)), { quiet: true });
         for (const r of rows) out.set(r.key, { ok: true });
       } catch (e) {
@@ -384,7 +389,7 @@ const services = {
       const rows = chosen.filter((r) => r.op === op);
       const svcs = rows.map((r) => store.servicesById.get(r.svc.id) || r.svc);
       const res = op === 'stop' || op === 'start'
-        ? await store.control(svcs, op, { quiet: true })
+        ? await store.control(svcs, op, { confirmed: true, quiet: true })
         : await store.setMode(svcs, op, { confirmed: true, quiet: true });
       for (const r of rows) {
         const e = res.get(r.svc.key1);

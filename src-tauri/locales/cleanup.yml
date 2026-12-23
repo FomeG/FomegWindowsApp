@@ -84,6 +84,9 @@ cleanup.err.need_admin:
 cleanup.err.read_recycle:
   vi: 'Không đọc được Thùng rác.'
   en: 'Could not read the Recycle Bin.'
+cleanup.err.recycle_unknown:
+  vi: 'Không đọc được hoặc không dọn được Thùng rác; có thể nó đã trống sẵn.'
+  en: 'The Recycle Bin could not be read or emptied; it may already be empty.'
 cleanup.err.empty_recycle:
   vi: 'Windows không cho dọn Thùng rác lúc này.'
   en: 'Windows does not allow emptying the Recycle Bin right now.'

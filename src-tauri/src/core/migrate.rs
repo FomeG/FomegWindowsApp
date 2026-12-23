@@ -14,7 +14,7 @@ use super::util;
 
 const OLD_DIR: &str = "QuanLyKhoiDong";
 const OLD_WEBVIEW: &str = "com.quanlykhoidong.app";
-const NEW_WEBVIEW: &str = "com.fomeg.windows-app";
+pub(crate) const NEW_WEBVIEW: &str = "com.fomeg.windows-app";
 const OLD_REG: &str = r"Software\QuanLyKhoiDong";
 const OLD_MCP: [&str; 2] = ["qlkd-mcp.exe", "qlkd-mcp.exe.old"];
 

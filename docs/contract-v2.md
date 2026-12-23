@@ -151,10 +151,14 @@ Each provider keeps its own settings; only one is active.
 ```
   `model` may be `""` (OpenAI/custom start empty — the user picks one from `ai_list_models`). `base_url` `""` = use the default.
   `effort` is only meaningful for Anthropic (`low|medium|high|xhigh|max`); `""` for others.
-- `ai_set_config({ provider?, include_context?, tools?, target?, model?, effort?, base_url?, api_key? })` → same shape as get.
+- `mask_secrets({ text })` → the text with passwords / tokens replaced (same rules as the agent tools). The UI calls it before it puts a
+  command line into a question for the assistant.
+- `ai_set_config({ provider?, include_context?, tools?, target?, model?, effort?, base_url?, api_key?, keep_key? })` → same shape as get.
   `tools` (default true) lets the assistant call the read-only agent tools (see "Agent tools").
   `provider` switches the active provider. `target` (a provider id) selects which provider's settings `model/effort/base_url/api_key`
-  apply to (default: the active provider). `api_key: ""` deletes that provider's key. Keys are DPAPI-encrypted per provider in
+  apply to (default: the active provider). A `base_url` with another scheme, host or port deletes the saved key unless the same call has
+  a new `api_key` or `keep_key: true` (the user agreed in the UI). `http://` is accepted only for this PC and the local network. The key
+  in the environment variable is used only with the provider's default address. `api_key: ""` deletes that provider's key. Keys are DPAPI-encrypted per provider in
   `%LOCALAPPDATA%\fomeg-windows-app\ai.json` (the old single-key format is migrated to the anthropic entry).
   Invalid input (bad URL, unknown provider/effort) rejects with a Vietnamese error string.
 - `ai_list_models({ provider })` → `["model-a", "model-b", ...]` sorted; uses that provider's saved base URL + key
@@ -215,7 +219,7 @@ Files are NOT kept in the tree: `du_files` lists one folder's files on demand (t
 | `du_exists` | `path` | bool (after a native-menu command) |
 | `du_open` | `path, is_dir` | folder → opens it in Explorer; file → Explorer with the file selected |
 | `du_menu` | `path, is_dir, shift` | error while the app is elevated (menu commands run with the app's rights and any program can add one), and the page opens its own menu. Otherwise the native Explorer context menu at the cursor (plus app items "Quét thư mục này", "Hỏi trợ lý AI về thư mục này", "Sao chép đường dẫn"; "Rename" removed, also "Delete" / "Cut" on paths `delete_blocked` blocks). `{kind:"none"}` \| `{kind:"app", id:"scan"\|"ask_ai"\|"copy_path"}` \| `{kind:"shell", verb}` |
-| `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn? }]`; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder): the review popup shows it and does not pre-tick the row |
+| `du_lookup` | `paths[]` (≤ 200) | `[{ path (normalized), exists, is_dir, size, files, blocked?, warn? }]`; a network path (`\\server\share`) outside the current scan is `blocked` without being touched; folder `size`/`files` come from the current scan (`null` if outside it); `blocked` = Vietnamese reason it can't be deleted (not absolute, missing, `delete_blocked`); `warn` = deletable but worth a look (a program's own folder, a personal folder): the review popup shows it and does not pre-tick the row |
 | `du_delete_paths` | `paths[], permanent` | `[{ path, ok, error?, inexact? }]`. One `SHFileOperation` for the batch, retried per item on failure; refuses relative paths and those `delete_blocked` blocks; the current scan tree is synced (see "Tree sync") |
 | `du_sync_paths` | `paths[]` (first 20 used) | `{ inexact: string[] }`. Called after an operation outside the app that changed the disk (Windows context menu delete / cut / paste). Applies the same tree-sync rules as `du_delete` (no sizes taken beforehand, so the item kind is read from the disk, or from the tree if it is gone). Does not rescan the drive |
 | `du_pick_folder` | – | folder path from the Windows folder picker, or `null` |
@@ -291,7 +295,7 @@ paths) and `dong_cong` (end the programs holding ports). Each line is `target | 
 (max 4 lines + "Xem lại…" button with `data-act` = kind, `data-idx` = action-block index in the message); `parseActionBlocks`
 reads the raw text. Clicking sets `ai.review = { kind, items }` and `ActionReview.svelte` opens: it loads/validates the items
 with that kind's handler in `src/lib/reviewKinds.js` (`load`, `options`, `confirmLabel`, `summary`, `run`, `after`), shows
-per-item checkboxes (pre-checked unless blocked), "Chọn tất cả", the kind's extra options, then runs only the checked ones
+per-item checkboxes (pre-checked unless blocked, or marked `warn`: worth a look, e.g. a "Cân nhắc" cleanup item or a value that would be overwritten), "Chọn tất cả", the kind's extra options, then runs only the checked ones
 and marks each row done / failed. The model never acts by itself, and the backend re-checks every target when acting.
 To add a kind: register it in `aiActions.js` (title, button, parse), add a handler in `reviewKinds.js`, and teach the
 block in `SYSTEM` (`core/ai.rs`).
@@ -300,16 +304,21 @@ block in `SYSTEM` (`core/ai.rs`).
 
 | Command | Args | Returns |
 | --- | --- | --- |
-| `env_list` | – | `{ vars: [Var], can_system: bool, took_ms, history: [Change] }` (history oldest first) |
-| `env_set` | `scope: "user"\|"system"`, `name`, `value: string \| null` (null = delete) | `Change \| null` (null = nothing changed) |
-| `env_restore` | `id` | `Change \| null` – puts back `old` of change `id` (recorded with `undo_of`) |
+| `env_list` | – | `{ vars: [Var], can_system: bool, took_ms, history: [Change], errors: { user, system, history } }` (history oldest first). `errors.*` = translated text when that scope or the undo history could not be read, else `null`; the rest is still returned |
+| `env_set` | `scope: "user"\|"system"`, `name`, `value: string \| null` (null = delete), `base: string \| null` (the raw value the page shows, null = no such variable) | `Outcome` |
+| `env_restore` | `id` | `Outcome` – puts back `old` of change `id` (recorded with `undo_of`), only while the variable still has that change’s `new` |
 
 `Var = { name, scope, value (raw, %VAR% unexpanded), expand (REG_EXPAND_SZ), expanded, list, entries: [Entry], secret, protected, issues }`,
 `Entry = { raw, expanded, exists: bool | null (null = not a local path), dup, other (user entry already in the system variable) }`,
 `Change = { id, at (ms), scope, name, old: Val | null, new: Val | null, undo_of? }`, `Val = { value, expand }`.
-Errors (translated): bad scope / name, protected name deleted, value > 32 766 chars, empty Path, missing history id, no admin
+`Outcome = { change: Change | null, conflict: { current: Val | null } | null }`; both null = nothing changed. **`conflict` = nothing was written**
+because the value in the registry is no longer `base` (an installer added a Path entry while the page was open). The page then reloads and
+applies the unsaved edits to the new list (`rebase` in `env.svelte.js`); the user presses Save again. Undo of an older change asks first and, for
+lists, takes back only that change. The undo step is stored before the registry is written; if it can't be stored, or the current
+value can't be read, nothing is written. The log gets scope + name, never the value.
+Errors (translated): bad scope / name, protected name deleted or saved empty, value > 32 766 chars, empty Path, missing history id, no admin
 for `system`. After every write the backend broadcasts `WM_SETTINGCHANGE "Environment"`. AI: tool `environment_variables`
-(`name` filter, full output, secrets masked) and the `bien_moi_truong` action block.
+(`name` filter, full output; values shown only for names and shapes known to be harmless, secrets by name or shape masked) and the `bien_moi_truong` action block.
 
 ## Apps (trang Ứng dụng) — `core/apps.rs`
 

@@ -79,9 +79,12 @@ export const procSetPriority = (pid, level) => call('proc_set_priority', { pid, 
 export const getIcons = (paths) => call('get_icons', { paths });
 
 export const aiGetConfig = () => call('ai_get_config');
-/** api_key '' = xoá khoá của target (mặc định là nhà cung cấp đang dùng). */
-export function aiSetConfig({ provider, include_context, tools, target, model, effort, base_url, api_key }) {
-  const fields = { provider, include_context, tools, target, model, effort, base_url, api_key };
+/** Che mật khẩu / token trong một đoạn văn bản (dòng lệnh) trước khi đưa vào câu hỏi cho trợ lý. */
+export const maskSecrets = (text) => call('mask_secrets', { text });
+/** api_key '' = xoá khoá của target (mặc định là nhà cung cấp đang dùng).
+ *  base_url sang máy chủ khác thì backend xoá khoá đã lưu, trừ khi keep_key = true (người dùng đã đồng ý). */
+export function aiSetConfig({ provider, include_context, tools, target, model, effort, base_url, api_key, keep_key }) {
+  const fields = { provider, include_context, tools, target, model, effort, base_url, api_key, keep_key };
   return call('ai_set_config', Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
 }
 export const aiListModels = (provider) => call('ai_list_models', { provider });
@@ -118,11 +121,12 @@ export const cleanupScan = () => call('cleanup_scan');
 export const cleanupApply = (id, items, keepRecent, parts = {}) => call('cleanup_apply', { id, items, keepRecent, parts });
 
 // ---------- Biến môi trường (docs/contract-v2.md "Env") ----------
-/** { vars: [Var], can_system, took_ms, history: [Change] } */
+/** { vars: [Var], can_system, took_ms, history: [Change], errors: { user, system, history } } */
 export const envList = () => call('env_list');
-/** Đặt (`value` chuỗi) hoặc xoá (`value` null) biến; trả Change hoặc null nếu không đổi gì. */
-export const envSet = (scope, name, value) => call('env_set', { scope, name, value });
-/** Hoàn tác thay đổi `id` của lịch sử. */
+/** Đặt (`value` chuỗi) hoặc xoá (`value` null) biến. `base` = giá trị gốc đang hiện (null = chưa có). Trả { change, conflict }: conflict =
+ *  { current } khi giá trị trong Windows đã khác base (chưa ghi gì); cả hai null = không đổi gì. */
+export const envSet = (scope, name, value, base) => call('env_set', { scope, name, value, base });
+/** Hoàn tác thay đổi `id` của lịch sử; trả như envSet (conflict: biến đã đổi tiếp sau thay đổi đó). */
 export const envRestore = (id) => call('env_restore', { id });
 
 // ---------- Ứng dụng đã cài (docs/contract-v2.md "Apps") ----------

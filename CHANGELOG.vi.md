@@ -8,6 +8,31 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-23
+
+Bản sửa lỗi: giữ đúng dữ liệu của bạn khi lưu, hỏi lại trước những việc dễ bấm nhầm và che thông tin riêng kỹ hơn.
+
+### Thay đổi
+
+- **Hỏi lại trước những việc dễ bấm nhầm.** "Khởi động lại" ở trang Tiến trình luôn hỏi trước và chỉ dùng được khi nhóm có một bản đang chạy; đổi kiểu, chạy hoặc dừng từ 2 dịch vụ, tắt từ 2 mục khởi động và xoá khoá API đã lưu cũng hỏi trước, kèm tên từng mục. Tắt / mở từng mục khởi động vẫn đổi ngay như cũ.
+- **Khoá API gắn với máy chủ của nó.** Ở Cài đặt → Trợ lý AI, đổi Base URL sang máy chủ khác thì app hỏi trước; không chọn "Vẫn dùng khoá đã lưu với địa chỉ mới" thì khoá cũ bị xoá. Địa chỉ http:// chỉ dùng được cho máy này và mạng nội bộ, còn lại phải là https://.
+
+### Sửa lỗi
+
+- **Lưu biến môi trường không ghi đè thay đổi của chương trình khác.** Một bộ cài thêm mục vào Path trong lúc bạn đang sửa thì app giữ mục đó, áp phần bạn sửa lên danh sách mới rồi để bạn xem lại trước khi lưu. Hoàn tác một lần thay đổi cũ chỉ bỏ đúng lần đó, và bản đang sửa không mất khi bạn chuyển sang biến hay trang khác.
+- **Không đọc được dữ liệu thì app dừng lại và nói rõ.** Biến môi trường, trạng thái dịch vụ, Thùng rác, thư mục cần xoá hay tệp cài đặt của app không đọc được thì app báo lỗi, thay vì coi như trống rồi ghi đè hoặc báo đã xong.
+- **Hàng không còn trôi khi vừa tắt một mục.** Trang Khởi động giữ nguyên chỗ của mục bạn vừa tắt, nên bấm thêm lần nữa không tắt nhầm chương trình bên dưới.
+- **Phím bấm nhầm không còn thay đổi máy.** Dùng phím mũi tên hay gõ chữ trên ô kiểu khởi động của dịch vụ chỉ mở danh sách. Popup đề xuất của trợ lý AI không đặt sẵn con trỏ ở nút xác nhận.
+- **Đề xuất dọn dẹp của trợ lý AI không tích sẵn mục cần cân nhắc.** Các mục như Thùng rác có lời nhắc kèm lý do để bạn tự quyết.
+- **Tải bản mới không còn treo khi mất mạng.** Quá 60 giây không nhận được dữ liệu thì app báo lỗi để bạn thử lại.
+
+### Bảo mật
+
+- **Che mật khẩu và khoá kỹ hơn trước khi gửi cho trợ lý AI.** Biến môi trường và dòng lệnh được xét cả tên lẫn nội dung (địa chỉ có mật khẩu, chuỗi kết nối, các loại token thường gặp); nút "Hỏi AI" ở trang Tiến trình, Khởi động và Dịch vụ cũng che như vậy. Trợ lý chỉ thấy giá trị của những biến biết chắc là vô hại.
+- **Trợ lý AI và MCP không tự mở đường dẫn mạng.** Các công cụ đo thư mục chỉ nhận thư mục trên ổ của máy này.
+- **App chỉ dùng thành phần có sẵn của Windows.** Thư viện hệ thống và trình gỡ MSI luôn được mở từ thư mục Windows, và cửa sổ của app dùng thiết lập WebView2 riêng của app.
+- **App bỏ qua các biến môi trường có thể đổi cách nó chạy.** Các biến `WEBVIEW2_*`, `COR_*`, `CORECLR_*` và `DOTNET_STARTUP_HOOKS` của tài khoản không còn ảnh hưởng tới app.
+
 ## [0.3.2] - 2026-12-22
 
 Bản sửa lỗi: app không còn tự đóng trên một số máy, và cẩn thận hơn trước khi xoá.
@@ -77,7 +102,8 @@ Bản đầu tiên có bộ cài và tự cập nhật, giao diện hai thứ ti
 
 - **Dọn dẹp bỏ sót thư mục Temp.** Không còn báo nhầm "đi qua liên kết" khi đường dẫn Temp có dạng tên ngắn (`RUNNER~1`).
 
-[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...HEAD
+[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FomeG/FomegWindowsApp/releases/tag/v0.3.0

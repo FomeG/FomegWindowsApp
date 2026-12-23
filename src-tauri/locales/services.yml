@@ -33,6 +33,9 @@ services.err.critical_stop:
 services.err.bad_mode:
   vi: 'Kiểu khởi động không hợp lệ: %{mode}'
   en: 'Invalid startup type: %{mode}'
+services.err.status_unknown:
+  vi: 'Đã gửi lệnh nhưng không đọc được trạng thái dịch vụ. Hãy làm mới danh sách để xem lại.'
+  en: 'The command was sent, but the state of the service could not be read. Refresh the list to check.'
 services.err.stopped_after_start:
   vi: 'Dịch vụ dừng ngay sau khi khởi động.'
   en: 'The service stopped right after starting.'
