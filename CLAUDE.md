@@ -88,7 +88,7 @@ cargo test --release --test tick -- --ignored --nocapture   # timing only
 - Filesystem walks: `du::list_dir`, ≤ 6 threads, never follow junctions/symlinks, always a time budget.
 
 ### Changelog and release
-- Every user-visible change adds its line to `## [Unreleased]` of BOTH `CHANGELOG.vi.md` (`Thêm mới`, `Thay đổi`, `Ngừng hỗ trợ`, `Đã gỡ bỏ`, `Sửa lỗi`, `Bảo mật`) and `CHANGELOG.md` (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`), same order and count. Format: `- **Short bold lead.** What the user sees and where (page / button names as in the UI), numbers when measured.` Never list CI, refactors, renames, docs or test-only changes.
+- Every user-visible change is covered in `## [Unreleased]` of BOTH `CHANGELOG.vi.md` (`Thêm mới`, `Thay đổi`, `Ngừng hỗ trợ`, `Đã gỡ bỏ`, `Sửa lỗi`, `Bảo mật`) and `CHANGELOG.md` (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`), same order and count. Format: `- **Short bold lead.** What the user sees and where (page / button names as in the UI), numbers when measured.` Never list CI, refactors, renames, docs or test-only changes. **Keep a version short: about 25 lines.** Small fixes on the same page share one line: extend that line instead of adding a new one.
 - Release notes / preparing a version: use the `/changelog` skill. Work on `dev` and open a PR into `main`; `main` publishes `v<version>` (see `docs/auto-update-plan.md`). Never commit the signing key.
 
 ### Editing

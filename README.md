@@ -424,4 +424,4 @@ Không cần `--release` khi chạy test: bản đó biên dịch lâu hơn nhi�
 - [`docs/i18n.md`](docs/i18n.md): cách thêm chữ cho hai ngôn ngữ.
 - [`docs/agent-tools-plan.md`](docs/agent-tools-plan.md): bộ công cụ của trợ lý và MCP.
 - [`docs/auto-update-plan.md`](docs/auto-update-plan.md): phát hành, ký bản cập nhật, CI. Làm việc trên nhánh `dev`, mở PR vào `main`; đổi phiên bản bằng `npm run bump`.
-- [`CHANGELOG.vi.md`](CHANGELOG.vi.md) / [`CHANGELOG.md`](CHANGELOG.md): nhật ký thay đổi. Mỗi thay đổi người dùng thấy được ghi vào `[Unreleased]` của cả hai tệp.
+- [`CHANGELOG.vi.md`](CHANGELOG.vi.md) / [`CHANGELOG.md`](CHANGELOG.md): nhật ký thay đổi. Thay đổi người dùng thấy được ghi ngắn gọn vào `[Unreleased]` của cả hai tệp (khoảng 25 dòng mỗi bản, lỗi nhỏ gộp theo trang).

@@ -37,8 +37,11 @@ One-sentence summary of the release (optional; becomes the Release heading).
    security problem), internal tests.
 3. **Write** both files under `## [Unreleased]` (or under the version if it was already bumped). Plain words from the user's
    side, no function / file names; name pages and buttons as the UI does (Vietnamese labels from `src/lib/i18n/vi`, English
-   from `src/lib/i18n/en`). One change per line, bold lead ending with a period. Vietnamese first, then translate the same
+   from `src/lib/i18n/en`). One line per feature, bold lead ending with a period. Vietnamese first, then translate the same
    items into English (not word for word – natural English).
+   **Keep a version to about 25 lines, one or two short sentences each.** Group small fixes by page into one line, leave out
+   what almost nobody would hit, and extend an existing line before adding a new one. If `[Unreleased]` has grown past that,
+   condense it before the release (the long text stays in git history).
 4. **Release** (only when the user asks for a version): `npm run bump <x.y.z|patch|minor|major>` turns `[Unreleased]` into
    `[x.y.z] - date` in both files and fixes the compare links at the bottom. Add the summary line if missing.
 5. **Check:** `npm run notes [version]` prints the Release body – both languages present, no empty sections, no `- ` stubs.
