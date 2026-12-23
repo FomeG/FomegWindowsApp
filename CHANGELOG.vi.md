@@ -8,6 +8,10 @@ Bản tiếng Anh: [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-23
+
+Bản sửa lỗi: giữ đúng dữ liệu của bạn khi lưu, hỏi lại trước những việc dễ bấm nhầm và che thông tin riêng kỹ hơn.
+
 ### Thay đổi
 
 - **Hỏi lại trước những việc dễ bấm nhầm.** "Khởi động lại" ở trang Tiến trình luôn hỏi trước và chỉ dùng được khi nhóm có một bản đang chạy; đổi kiểu, chạy hoặc dừng từ 2 dịch vụ, tắt từ 2 mục khởi động và xoá khoá API đã lưu cũng hỏi trước, kèm tên từng mục. Tắt / mở từng mục khởi động vẫn đổi ngay như cũ.
@@ -98,7 +102,8 @@ Bản đầu tiên có bộ cài và tự cập nhật, giao diện hai thứ ti
 
 - **Dọn dẹp bỏ sót thư mục Temp.** Không còn báo nhầm "đi qua liên kết" khi đường dẫn Temp có dạng tên ngắn (`RUNNER~1`).
 
-[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...HEAD
+[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FomeG/FomegWindowsApp/releases/tag/v0.3.0

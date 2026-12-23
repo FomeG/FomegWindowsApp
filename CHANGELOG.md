@@ -8,6 +8,10 @@ Vietnamese version: [CHANGELOG.vi.md](CHANGELOG.vi.md).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-23
+
+Bug fixes: your data stays right when you save, the app asks before easy-to-misclick actions, and private details are hidden more thoroughly.
+
 ### Changed
 
 - **The app asks before actions that are easy to trigger by mistake.** "Restart" on the Processes page always asks first and works only when the group has a single running instance; changing the mode of, starting or stopping 2 or more services, disabling 2 or more startup items and deleting a saved API key also ask first and list the names. Switching a single startup item still takes effect right away.
@@ -98,7 +102,8 @@ First release with an installer and auto update, in two languages.
 
 - **Cleanup skipped Temp folders.** No more false "goes through a link" errors when the Temp path uses a short name (`RUNNER~1`).
 
-[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...HEAD
+[unreleased]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FomeG/FomegWindowsApp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FomeG/FomegWindowsApp/releases/tag/v0.3.0
